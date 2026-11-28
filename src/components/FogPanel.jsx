@@ -11,6 +11,7 @@ export default function FogPanel({ roomId }) {
   const [, setTick] = useState(0);
   const [tool, setTool] = useState(null); // null | 'reveal' | 'hide'
   const [brush, setBrush] = useState(3);
+  const [quarteirao, setQuarteirao] = useState(false); // um clique limpa/cobre o pedaço inteiro do mapa
   const [error, setError] = useState('');
 
   // Redesenha quando a névoa, a trava ou o mapa mudam.
@@ -26,8 +27,8 @@ export default function FogPanel({ roomId }) {
 
   // Liga/desliga o pincel no mapa.
   useEffect(() => {
-    window.dispatchEvent(new CustomEvent('vtt:fog-edit', { detail: { editing: Boolean(tool), mode: tool || 'reveal', brush } }));
-  }, [tool, brush]);
+    window.dispatchEvent(new CustomEvent('vtt:fog-edit', { detail: { editing: Boolean(tool), mode: tool || 'reveal', brush, quarteirao } }));
+  }, [tool, brush, quarteirao]);
 
   // Ao fechar o painel, o pincel desliga.
   useEffect(() => () => window.dispatchEvent(new CustomEvent('vtt:fog-edit', { detail: { editing: false } })), []);
@@ -92,11 +93,16 @@ export default function FogPanel({ roomId }) {
           <div className="flex items-center gap-1 text-[10px] text-zinc-500">
             Tamanho do pincel:
             {[1, 3, 5].map((size) => (
-              <button key={size} type="button" onClick={() => setBrush(size)}
-                className={`rounded border px-2 py-0.5 text-[11px] font-bold ${brush === size ? 'border-sky-500 text-white' : 'border-zinc-700 text-zinc-400'}`}>
+              <button key={size} type="button" onClick={() => { setBrush(size); setQuarteirao(false); }}
+                className={`rounded border px-2 py-0.5 text-[11px] font-bold ${!quarteirao && brush === size ? 'border-sky-500 text-white' : 'border-zinc-700 text-zinc-400'}`}>
                 {size}×{size}
               </button>
             ))}
+            <button type="button" onClick={() => setQuarteirao((v) => !v)}
+              title="Um clique revela (ou cobre) o pedaço inteiro do mapa onde você clicar"
+              className={`rounded border px-2 py-0.5 text-[11px] font-bold ${quarteirao ? 'border-sky-500 text-white' : 'border-zinc-700 text-zinc-400'}`}>
+              🧱 Quarteirão
+            </button>
           </div>
 
           <div className="grid grid-cols-2 gap-1">
@@ -111,7 +117,7 @@ export default function FogPanel({ roomId }) {
           </div>
 
           {tool && (
-            <p className="text-[11px] text-sky-200">Clique e arraste no mapa para {tool === 'reveal' ? 'revelar' : 'cobrir'}. Clique no botão de novo para parar.</p>
+            <p className="text-[11px] text-sky-200">{quarteirao ? `Clique num quarteirão do mapa para ${tool === 'reveal' ? 'revelar' : 'cobrir'} ele inteiro.` : `Clique e arraste no mapa para ${tool === 'reveal' ? 'revelar' : 'cobrir'}.`} Clique no botão de novo para parar.</p>
           )}
           <p className="text-[10px] text-zinc-600">
             Você vê a névoa transparente; os jogadores veem preto e não enxergam quem está dentro dela. Cada mapa tem a sua névoa.

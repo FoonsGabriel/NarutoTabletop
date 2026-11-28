@@ -44,16 +44,19 @@
   /* Sessão Zero: mapa de batalha de vinil, ficha pautada e cores de pincel atômico. */
   --font-marcador: 'Permanent Marker', 'Comic Sans MS', cursive;
   --font-sz: 'Atkinson Hyperlegible', ui-sans-serif, system-ui, sans-serif;
-  --color-sz-mapa: #1d242b;
-  --color-sz-grade: #2a333c;
-  --color-sz-ficha: #f7f7f3;
-  --color-sz-pauta: #bcd3ea;
-  --color-sz-tinta: #20262c;
-  --color-sz-texto: #e8edf2;
-  --color-sz-suave: #aebbc7;
-  --color-sz-vermelho: #e5484d;
-  --color-sz-azul: #2f6fae;
-  --color-sz-verde: #3fa66b;
+  /* 25/11: identidade "pergaminho ninja" (guia no Canva). Os nomes ficaram, as cores mudaram:
+     fundo de pergaminho, tinta escura, e o "azul" (ação principal) virou o vermelho do selo. */
+  --color-sz-mapa: #f2e6cc;      /* Pergaminho */
+  --color-sz-grade: #e4ca99;     /* Papel envelhecido */
+  --color-sz-ficha: #fbf4e4;
+  --color-sz-pauta: #e4ca99;
+  --color-sz-tinta: #1e1a17;     /* Tinta */
+  --color-sz-texto: #1e1a17;
+  --color-sz-suave: #6b4a2e;     /* Madeira */
+  --color-sz-vermelho: #b3261e;  /* Selo vermelho */
+  --color-sz-azul: #b3261e;
+  --color-sz-verde: #4f7a3a;     /* Verde folha */
+  --color-sz-chama: #e8792b;     /* Laranja chama */
 
   --color-pergaminho: #ece3cf;
   --color-tinta: #16130f;
@@ -115,44 +118,171 @@
   }
 }
 
+/*
+ * Mesa clara (design "pergaminho" do Canva, modo claro). Liga/desliga em ⚙️ Opções da mesa.
+ * Truque: a mesa usa a escala zinc do Tailwind; aqui ela é invertida (escuro ↔ claro),
+ * então fundos viram papel e textos viram tinta sem mexer em cada componente.
+ * O vermelho do selo continua igual. O mapa (PixiJS) não muda.
+ */
+html.mesa-clara {
+  --color-zinc-50: #16130f;
+  --color-zinc-100: #1e1a17;
+  --color-zinc-200: #2a241d;
+  --color-zinc-300: #3a3128;
+  --color-zinc-400: #4a3e31;
+  --color-zinc-500: #5a4c3d;
+  --color-zinc-600: #7a6850;
+  --color-zinc-700: #d2bb8f;
+  --color-zinc-800: #e6d5b0;
+  --color-zinc-900: #fbf4e4;
+  --color-zinc-950: #f2e6cc;
+  --color-red-950: #fbe4df;
+  --color-red-900: #f6c4b9;
+  --color-red-100: #7d1a14;
+  --color-red-200: #962717;
+  --color-red-300: #b8321f;
+  --color-red-400: #b8321f;
+}
+/* Mesa clara: letras claras (feitas para fundo escuro) viram escuras; fundos escuros coloridos viram claros. */
+html.mesa-clara {
+  --color-white: #1e1a17;
+  --color-slate-100: var(--color-slate-800); --color-slate-200: var(--color-slate-800); --color-slate-300: var(--color-slate-700); --color-slate-400: var(--color-slate-700); --color-slate-900: var(--color-slate-50); --color-slate-950: var(--color-slate-50);
+  --color-gray-100: var(--color-gray-800); --color-gray-200: var(--color-gray-800); --color-gray-300: var(--color-gray-700); --color-gray-400: var(--color-gray-700); --color-gray-900: var(--color-gray-50); --color-gray-950: var(--color-gray-50);
+  --color-neutral-100: var(--color-neutral-800); --color-neutral-200: var(--color-neutral-800); --color-neutral-300: var(--color-neutral-700); --color-neutral-400: var(--color-neutral-700); --color-neutral-900: var(--color-neutral-50); --color-neutral-950: var(--color-neutral-50);
+  --color-stone-100: var(--color-stone-800); --color-stone-200: var(--color-stone-800); --color-stone-300: var(--color-stone-700); --color-stone-400: var(--color-stone-700); --color-stone-900: var(--color-stone-50); --color-stone-950: var(--color-stone-50);
+  --color-orange-100: var(--color-orange-800); --color-orange-200: var(--color-orange-800); --color-orange-300: var(--color-orange-700); --color-orange-400: var(--color-orange-700); --color-orange-900: var(--color-orange-50); --color-orange-950: var(--color-orange-50);
+  --color-amber-100: var(--color-amber-800); --color-amber-200: var(--color-amber-800); --color-amber-300: var(--color-amber-700); --color-amber-400: var(--color-amber-700); --color-amber-900: var(--color-amber-50); --color-amber-950: var(--color-amber-50);
+  --color-yellow-100: var(--color-yellow-800); --color-yellow-200: var(--color-yellow-800); --color-yellow-300: var(--color-yellow-700); --color-yellow-400: var(--color-yellow-700); --color-yellow-900: var(--color-yellow-50); --color-yellow-950: var(--color-yellow-50);
+  --color-lime-100: var(--color-lime-800); --color-lime-200: var(--color-lime-800); --color-lime-300: var(--color-lime-700); --color-lime-400: var(--color-lime-700); --color-lime-900: var(--color-lime-50); --color-lime-950: var(--color-lime-50);
+  --color-green-100: var(--color-green-800); --color-green-200: var(--color-green-800); --color-green-300: var(--color-green-700); --color-green-400: var(--color-green-700); --color-green-900: var(--color-green-50); --color-green-950: var(--color-green-50);
+  --color-emerald-100: var(--color-emerald-800); --color-emerald-200: var(--color-emerald-800); --color-emerald-300: var(--color-emerald-700); --color-emerald-400: var(--color-emerald-700); --color-emerald-900: var(--color-emerald-50); --color-emerald-950: var(--color-emerald-50);
+  --color-teal-100: var(--color-teal-800); --color-teal-200: var(--color-teal-800); --color-teal-300: var(--color-teal-700); --color-teal-400: var(--color-teal-700); --color-teal-900: var(--color-teal-50); --color-teal-950: var(--color-teal-50);
+  --color-cyan-100: var(--color-cyan-800); --color-cyan-200: var(--color-cyan-800); --color-cyan-300: var(--color-cyan-700); --color-cyan-400: var(--color-cyan-700); --color-cyan-900: var(--color-cyan-50); --color-cyan-950: var(--color-cyan-50);
+  --color-sky-100: var(--color-sky-800); --color-sky-200: var(--color-sky-800); --color-sky-300: var(--color-sky-700); --color-sky-400: var(--color-sky-700); --color-sky-900: var(--color-sky-50); --color-sky-950: var(--color-sky-50);
+  --color-blue-100: var(--color-blue-800); --color-blue-200: var(--color-blue-800); --color-blue-300: var(--color-blue-700); --color-blue-400: var(--color-blue-700); --color-blue-900: var(--color-blue-50); --color-blue-950: var(--color-blue-50);
+  --color-indigo-100: var(--color-indigo-800); --color-indigo-200: var(--color-indigo-800); --color-indigo-300: var(--color-indigo-700); --color-indigo-400: var(--color-indigo-700); --color-indigo-900: var(--color-indigo-50); --color-indigo-950: var(--color-indigo-50);
+  --color-violet-100: var(--color-violet-800); --color-violet-200: var(--color-violet-800); --color-violet-300: var(--color-violet-700); --color-violet-400: var(--color-violet-700); --color-violet-900: var(--color-violet-50); --color-violet-950: var(--color-violet-50);
+  --color-purple-100: var(--color-purple-800); --color-purple-200: var(--color-purple-800); --color-purple-300: var(--color-purple-700); --color-purple-400: var(--color-purple-700); --color-purple-900: var(--color-purple-50); --color-purple-950: var(--color-purple-50);
+  --color-fuchsia-100: var(--color-fuchsia-800); --color-fuchsia-200: var(--color-fuchsia-800); --color-fuchsia-300: var(--color-fuchsia-700); --color-fuchsia-400: var(--color-fuchsia-700); --color-fuchsia-900: var(--color-fuchsia-50); --color-fuchsia-950: var(--color-fuchsia-50);
+  --color-pink-100: var(--color-pink-800); --color-pink-200: var(--color-pink-800); --color-pink-300: var(--color-pink-700); --color-pink-400: var(--color-pink-700); --color-pink-900: var(--color-pink-50); --color-pink-950: var(--color-pink-50);
+  --color-rose-100: var(--color-rose-800); --color-rose-200: var(--color-rose-800); --color-rose-300: var(--color-rose-700); --color-rose-400: var(--color-rose-700); --color-rose-900: var(--color-rose-50); --color-rose-950: var(--color-rose-50);
+}
+/* Telas da marca (entrada e escolha de sistema) no tema ESCURO: pergaminho vira papel escuro. */
+html:not(.mesa-clara) {
+  --color-sz-mapa: #16130f;
+  --color-sz-grade: #4a3a2a;
+  --color-sz-ficha: #221d18;
+  --color-sz-pauta: #4a3a2a;
+  --color-sz-tinta: #efe3c8;
+  --color-sz-texto: #efe3c8;
+  --color-sz-suave: #c9a77f;
+}
+html:not(.mesa-clara) .sz-mapa {
+  background-image:
+    radial-gradient(ellipse at center, rgba(22, 19, 15, 0) 55%, rgba(0, 0, 0, 0.45) 100%),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='28' viewBox='0 0 56 28'%3E%3Cg fill='none' stroke='%23c9a77f' stroke-opacity='0.06' stroke-width='1.2'%3E%3Cpath d='M0 28a28 28 0 0 1 56 0M8 28a20 20 0 0 1 40 0M16 28a12 12 0 0 1 24 0M-28 28a28 28 0 0 1 56 0M28 28a28 28 0 0 1 56 0'/%3E%3C/g%3E%3C/svg%3E");
+}
+html:not(.mesa-clara) .sz-ficha {
+  background: linear-gradient(90deg, #1b1713, #221d18 7%, #221d18 93%, #1b1713);
+  border-color: #4a3a2a;
+  box-shadow: 0 14px 30px rgba(0, 0, 0, 0.5);
+}
+html:not(.mesa-clara) .sz-ficha input {
+  background: #16130f;
+  border-color: #4a3a2a;
+  color: #efe3c8;
+}
+html:not(.mesa-clara) .sz-ficha [role='alert'] {
+  background: #2b0b07;
+  color: #f6c4b9;
+}
+html:not(.mesa-clara) .sz-mapa .text-slate-500,
+html:not(.mesa-clara) .sz-mapa .text-slate-600 {
+  color: #a89a80;
+}
+
+html.mesa-clara body {
+  background: #f2e6cc;
+  color: #1e1a17;
+}
+html.mesa-clara .faixa-bandana {
+  background: linear-gradient(180deg, #fbf4e4, #efe0bf);
+  box-shadow: inset 0 -3px 0 #6b4a2e, 0 4px 14px rgba(60, 35, 10, 0.25);
+}
+html.mesa-clara select option {
+  background: #fbf4e4;
+  color: #1e1a17;
+}
+/* Botões vermelhos continuam com letra clara. */
+html.mesa-clara .bg-red-500,
+html.mesa-clara .bg-red-600,
+html.mesa-clara .bg-red-700,
+html.mesa-clara .bg-red-800 {
+  color: #fbf4e4;
+  --color-white: #fbf4e4;
+  --color-zinc-50: #fbf4e4;
+  --color-zinc-100: #fbf4e4;
+}
+
 @layer components {
-  /* Sessão Zero: o mapa de batalha (quadrados de 1 polegada, como no vinil da mesa). */
+  /* Sessão Zero: pergaminho envelhecido (bordas mais escuras) com ondas seigaiha bem leves. */
   .sz-mapa {
     background-color: var(--color-sz-mapa);
     background-image:
-      linear-gradient(var(--color-sz-grade) 1px, transparent 1px),
-      linear-gradient(90deg, var(--color-sz-grade) 1px, transparent 1px);
-    background-size: 48px 48px;
-    background-position: -1px -1px;
+      radial-gradient(ellipse at center, rgba(242, 230, 204, 0) 55%, rgba(170, 130, 70, 0.28) 100%),
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='28' viewBox='0 0 56 28'%3E%3Cg fill='none' stroke='%236b4a2e' stroke-opacity='0.07' stroke-width='1.2'%3E%3Cpath d='M0 28a28 28 0 0 1 56 0M8 28a20 20 0 0 1 40 0M16 28a12 12 0 0 1 24 0M-28 28a28 28 0 0 1 56 0M28 28a28 28 0 0 1 56 0'/%3E%3C/g%3E%3C/svg%3E");
     color: var(--color-sz-texto);
     font-family: var(--font-sz);
   }
   .sz-mapa :focus-visible {
-    outline-color: #7fb6e6;
+    outline-color: #b3261e;
   }
 
-  /* Ficha pautada (cartão de anotação): linhas azuis e a margem vermelha no alto. */
+  /* Cartão de pergaminho: papel claro, borda de papel envelhecido, bastões de madeira em cima e embaixo
+     e um traço de pincel vermelho abaixo do título. */
   .sz-ficha {
     position: relative;
-    background-color: var(--color-sz-ficha);
-    background-image: linear-gradient(transparent 31px, var(--color-sz-pauta) 31px, var(--color-sz-pauta) 32px);
-    background-size: 100% 32px;
+    background: linear-gradient(90deg, #f1e3c4, var(--color-sz-ficha) 7%, var(--color-sz-ficha) 93%, #f1e3c4);
     color: var(--color-sz-tinta);
+    border: 1px solid #d8c39a;
     border-radius: 3px;
-    box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
+    border-top: 9px solid #6b4a2e;
+    border-bottom: 9px solid #6b4a2e;
+    box-shadow: 0 14px 30px rgba(60, 35, 10, 0.28);
   }
   .sz-ficha::before {
     content: '';
     position: absolute;
-    left: 0;
-    right: 0;
-    top: 3.25rem;
-    height: 2px;
-    background: var(--color-sz-vermelho);
-    opacity: 0.75;
+    left: 1.25rem;
+    width: 38%;
+    top: 3.1rem;
+    height: 4px;
+    border-radius: 4px 2px 6px 1px;
+    background: linear-gradient(90deg, var(--color-sz-vermelho), rgba(179, 38, 30, 0.15));
   }
   .sz-ficha :focus-visible {
-    outline-color: var(--color-sz-azul);
+    outline-color: var(--color-sz-vermelho);
+  }
+
+  /* Selo vermelho com kanji (marca Sessão Zero). */
+  .sz-selo {
+    display: inline-grid;
+    place-items: center;
+    border: 2px solid var(--color-sz-vermelho);
+    color: var(--color-sz-vermelho);
+    font-family: var(--font-display);
+    font-weight: 800;
+    line-height: 1;
+    border-radius: 3px;
+    padding: 0.2em 0.15em;
+    writing-mode: vertical-rl;
+    transform: rotate(-3deg);
+  }
+
+  /* Animações (GSAP): esconde o que vai entrar animado só até a animação começar.
+     Se o GSAP não carregar, a tela tira esta classe sozinha depois de 2,5 s. */
+  .sz-anim [data-anim] {
+    opacity: 0;
   }
 
   /* Título escrito com pincel atômico. */

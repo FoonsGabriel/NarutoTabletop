@@ -1,6 +1,11 @@
 import { lazy, Suspense } from 'react';
 import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import Login from './pages/Login.jsx';
+import { aplicarTema } from './services/Tema';
+import DicaPergaminho from './components/DicaPergaminho.jsx';
+
+// Tema claro/escuro escolhido (guardado no navegador) vale desde a primeira tela.
+aplicarTema();
 
 // A sala (mapa, PixiJS, fichas) é o pedaço pesado: só baixa quando alguém entra nela.
 // Assim a tela de login abre rápido, principalmente no celular.
@@ -33,6 +38,8 @@ function App() {
           <Route path="/fichas/:sistema/:fichaId" element={<EditarFicha />} />
         </Routes>
       </Suspense>
+      {/* Dica de pergaminho (tooltip do Canva) em todas as telas, só com mouse. */}
+      <DicaPergaminho />
     </BrowserRouter>
   );
 }

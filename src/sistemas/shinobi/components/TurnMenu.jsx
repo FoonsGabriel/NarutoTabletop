@@ -1,14 +1,16 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { bloodIntensity } from '../../../canvas/Blood.js';
 import { supabase } from '../../../services/supabase/client';
 import { buildRollRow, rollDice } from '../../../services/Rolls';
-import { ACTION_TYPES, actionsForRound, freeSlots, perdaPorCondicao, slotsFor, useAction as registerAction } from '../services/Combat';
+import { ACTION_TYPES, actionsForRound, freeSlots, perdaPorCondicao, slotsFor, passarTurno, useAction as registerAction } from '../services/Combat';
 import { condicoesDe, limitesDoTurno, novaCondicao, podeKawarimi } from '../data/Condicoes';
 import { applySituation, combatProfile, damageUpdate, forecast, resolveAttack, vitalityState } from '../services/Attack';
 import { deslocamentoBlocos, movementBudget } from '../services/Movement';
 import { jutsuList } from '../services/Jutsus';
 import JutsuPanel from './JutsuPanel.jsx';
 import ManobrasPanel from './ManobrasPanel.jsx';
+import ArteArma from './ArteArma.jsx';
+import { armasDaFicha, motivoNaoSaca, sacar } from '../services/Maos';
 import { fxFor } from '../../../canvas/AttackFx';
 import { uid } from '../../../services/Uid';
 import { trackedUpdate } from '../../../services/Undo';
@@ -92,6 +94,20 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
   const strict = Boolean(combatState.strict);
   const canStandard = (!strict || slotsFor('padrao', actionState) !== null) && !(strict && limites.semAtaque);
 
+  // Botão "Usar" dos Jutsus conhecidos (ficha compacta): na vez deste personagem, abre o jutsu aqui.
+  const [jutsuPedido, setJutsuPedido] = useState(null);
+  useEffect(() => {
+    const ouvir = (e) => {
+      if (!actor || !canAct || e.detail?.characterId !== actor.id) return;
+      e.detail.aceito = true; // a ficha fica sabendo que o menu do turno atendeu
+      setMinimized(false);
+      setJutsuPedido({ key: e.detail.key, n: Date.now() });
+      setStep('jutsus');
+    };
+    window.addEventListener('vtt:usar-jutsu', ouvir);
+    return () => window.removeEventListener('vtt:usar-jutsu', ouvir);
+  }, [actor, canAct]);
+
   // ---------- Configuração: o dano entra sozinho ou o Mestre confirma ----------
   useEffect(() => {
     supabase.from('rooms').select('hud_settings').eq('id', roomId).single()
@@ -110,8 +126,15 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
   };
 
   // ---------- Canal ao vivo: pedidos para o Mestre e efeitos no mapa ----------
-  const showFx = useCallback(({ tokenId, text, color, blood }) => {
+  const showFx = useCallback(({ tokenId, text, color, blood, genjutsu, selo, kuchiyose, cartao, visual }) => {
+    if (kuchiyose) engineRef.current?.efeitoKuchiyose?.({ tokenId, pontos: kuchiyose.pontos || [] });
+    if (visual) engineRef.current?.efeitoVisual?.(visual, tokenId);
+    if (selo) engineRef.current?.mostrarSeloCla?.(tokenId, selo);
+    // Poder ligado (Sharingan, areia, manto…): cartão explicando, para todos.
+    if (cartao) window.dispatchEvent(new CustomEvent('vtt:cartao-poder', { detail: cartao }));
     if (text) engineRef.current?.showFloatingText(tokenId, text, color);
+    // Genjutsu pegou: ondas roxas no alvo (todos veem) e a tela de quem caiu na ilusão distorce.
+    if (genjutsu) engineRef.current?.efeitoGenjutsu?.(tokenId);
     // Sangue: quanto mais dano em relação à Vitalidade do alvo, mais sangue.
     if (blood?.intensity > 0) engineRef.current?.blood?.splash(tokenId, blood);
   }, [engineRef]);
@@ -245,6 +268,24 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
     });
   };
 
+  // Arma guardada (regras do livro): sacar gasta a Parcial (pág. 266) e já segue para o ataque.
+  const parcialLivre = !strict || slotsFor('parcial', actionState) !== null;
+  const sacarEAtacar = async (option) => {
+    const motivo = motivoNaoSaca(actor, option.uid);
+    if (motivo) { alert(motivo); return; }
+    const next = registerAction('parcial', actionState, strict);
+    if (!next) { alert('Sem ação Parcial sobrando para sacar a arma.'); return; }
+    setBusy(true);
+    try {
+      await onActionsSaved(currentCombatant, next);
+      await sacar(actor.id, option.uid);
+      await postChat(`${actor.name} sacou ${option.nome} (ação Parcial).`);
+    } finally {
+      setBusy(false);
+    }
+    chooseAttack({ ...option, naMao: true });
+  };
+
   const chooseAttack = (option) => {
     if (!actorTokenId) {
       alert('O token deste personagem não está no mapa.');
@@ -363,6 +404,7 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
     // Kawarimi no Jutsu (pág. 125): ninguém rola; o golpe acerta um tronco.
     let res;
     if (usedDefense === 'kawarimi' && await gastarKawarimi(target.character)) {
+      broadcastFx({ tokenId: target.token.id, visual: { tipo: 'fumaca', variante: 'tronco' } }); // puff + tronco no lugar
       res = { attackDice: [0, 0], attackTotal: 0, defenseRolls: [], defenseTotal: null, hit: false, critico: false, falhaCritica: false, grau: 0, dano: 0, reason: `Kawarimi! ${target.character.name} trocou de lugar com um tronco e pode andar até o deslocamento dele.`, kawarimi: true };
     } else {
       res = resolveAttack({ modo: situation.modo, maxGrau: profile.maxGrau, target: targetProfile, defense: usedDefense === 'kawarimi' ? 'esquiva' : usedDefense });
@@ -483,7 +525,7 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
   // ---------------------------------------------------------------
 
   const gmPending = (defenseRequests.length > 0 || (isGM && pending.length > 0)) && (
-    <div className="pointer-events-auto absolute right-16 top-2 z-30 w-72 max-w-[calc(100%-5rem)] space-y-2">
+    <div className="pointer-events-auto absolute right-16 top-2 z-30 w-72 max-w-[calc(100%-5rem)] space-y-2 md:right-[5.25rem]">
       {defenseRequests.map((request) => (
         <DefenseRequestCard key={request.id} request={request} onAnswer={answerDefense} />
       ))}
@@ -491,9 +533,23 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
     </div>
   );
 
+  // Celular (design do Canva): a ordem de turnos fica logo acima deste cartão; avisa a altura em --vtt-menu.
+  const cartaoRef = useRef(null);
+  const cartaoVisivel = Boolean((canAct && profile) || (isGM && ehDeJogador && combatState.active && !controlando));
+  useLayoutEffect(() => {
+    const root = document.documentElement.style;
+    const el = cartaoRef.current;
+    if (!cartaoVisivel || !el) { root.setProperty('--vtt-menu', '0px'); return undefined; }
+    const medir = () => root.setProperty('--vtt-menu', `${(cartaoRef.current?.offsetHeight || 0) + 8}px`);
+    medir();
+    const obs = new ResizeObserver(medir);
+    obs.observe(el);
+    return () => { obs.disconnect(); root.setProperty('--vtt-menu', '0px'); };
+  }, [cartaoVisivel, canAct]);
+
   const vezDoJogador = isGM && ehDeJogador && combatState.active && !controlando && (
-    <div className="pointer-events-none absolute inset-x-0 bottom-2 z-20 flex justify-center px-2">
-      <div className="pointer-events-auto flex items-center gap-3 rounded-xl border-2 border-zinc-700 bg-zinc-950/95 px-3 py-2 text-sm text-zinc-100 shadow-2xl">
+    <div className="pointer-events-none absolute inset-x-0 bottom-2 z-20 flex justify-center px-2 md:bottom-[calc(var(--vtt-baixo,0px)+0.5rem)] md:pl-[calc(var(--vtt-left,0px)+5rem)] md:pr-[calc(var(--vtt-right,0px)+0.5rem)]">
+      <div ref={cartaoRef} className="pointer-events-auto flex items-center gap-3 rounded-xl border-2 border-zinc-700 bg-zinc-950/95 px-3 py-2 text-sm text-zinc-100 shadow-2xl">
         <span>Vez de <b>{actor.name}</b>. O jogador escolhe as ações.</span>
         <button type="button" onClick={() => setControlando(true)} title="Para jogador ausente ou com problema: você faz o turno por ele"
           className="shrink-0 rounded border border-amber-600 px-2 py-1 text-xs font-bold text-amber-200 hover:bg-amber-900/50">🎮 Controlar personagem</button>
@@ -510,13 +566,15 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
   return (
     <>
       {gmPending}
-      <div className="pointer-events-none absolute inset-x-0 bottom-2 z-20 flex justify-center px-2 md:pl-[calc(var(--vtt-left,0px)+0.5rem)] md:pr-[calc(var(--vtt-right,0px)+0.5rem)]">
-        <div className="pointer-events-auto w-full max-w-xl rounded-xl border-2 border-zinc-700 bg-zinc-950/95 text-zinc-100 shadow-[0_10px_40px_rgba(0,0,0,0.7),inset_0_2px_0_rgba(236,106,15,0.5)] backdrop-blur">
+      <div className="pointer-events-none absolute inset-x-0 bottom-2 z-20 flex justify-center px-2 md:bottom-[calc(var(--vtt-baixo,0px)+0.5rem)] md:pl-[calc(var(--vtt-left,0px)+5rem)] md:pr-[calc(var(--vtt-right,0px)+0.5rem)]">
+        <div ref={cartaoRef} className="pointer-events-auto w-full max-w-xl rounded-xl border-2 border-zinc-700 bg-zinc-950/95 text-zinc-100 shadow-[0_10px_40px_rgba(0,0,0,0.7),inset_0_2px_0_rgba(236,106,15,0.5)] backdrop-blur">
           {/* Cabeçalho */}
           <div className="flex items-center justify-between gap-2 border-b border-zinc-800 px-3 py-2">
             <div className="min-w-0">
               <p className="text-[10px] font-bold uppercase tracking-wider text-amber-400">Turno de</p>
               <p className="titulo-shinobi truncate text-xl leading-tight text-zinc-50">{actor.name}</p>
+              <BarrasPersonagem actor={actor} />
+              <NasMaos actor={actor} />
             </div>
             <div className="flex items-center gap-1">
               {['padrao', 'movimento', 'parcial'].map((slot) => (
@@ -566,6 +624,20 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
                   onClick={() => alert(`Arraste ${actor.name} no mapa, ou toque nele e marque o caminho bloco a bloco.\n\nDeslocamento: ${deslocBlocks} blocos por ação de Movimento${strict ? ` · restam ${moveLeft} nesta rodada.` : '.'}`)} />
                 <BigButton icon="🌀" label="Jutsus" sub={`${jutsuCount} na ficha · Chakra ${actor.chakra_current ?? 0}`} disabled={!jutsuCount} onClick={() => setStep('jutsus')} />
                 <BigButton icon="🥷" label="Manobras" sub="Fintar, Agarrar, Defesa total…" onClick={() => setStep('manobras')} />
+                {/* Celular (design do Canva): botão grande aqui. No PC ele fica na ordem de turnos, embaixo. */}
+                {currentCombatant && !isGM && (
+                  <button type="button" disabled={busy}
+                    onClick={async () => {
+                      if (!window.confirm('Encerrar o turno? A vez passa para o próximo da fila.')) return;
+                      setBusy(true);
+                      await passarTurno(roomId, currentCombatant.id);
+                      setBusy(false);
+                    }}
+                    title="Terminei: passar a vez para o próximo da fila"
+                    className="col-span-2 rounded-xl bg-red-700 py-3 text-base font-black uppercase md:hidden tracking-wide text-white shadow-[0_3px_0_#7d1a14] hover:bg-red-600 disabled:opacity-50">
+                    ⏭ Encerrar turno
+                  </button>
+                )}
               </div>
             )}
 
@@ -579,12 +651,14 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
                 currentCombatant={currentCombatant}
                 onActionsSaved={onActionsSaved}
                 postChat={postChat}
+                broadcastFx={broadcastFx}
                 onBack={resetFlow}
               />
             )}
 
             {step === 'jutsus' && (
               <JutsuPanel
+                inicial={jutsuPedido}
                 roomId={roomId}
                 playerId={playerId}
                 playerName={playerName}
@@ -620,19 +694,28 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
             {step === 'attacks' && (
               <div className="space-y-1">
                 <BackButton onClick={resetFlow} />
-                {profile.attacks.map((option) => (
-                  <button key={option.key} type="button" onClick={() => chooseAttack(option)}
-                    className="flex w-full items-center justify-between gap-2 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-left hover:border-red-600">
-                    <span className="min-w-0">
-                      <span className="block text-sm font-bold">⚔️ {option.nome}</span>
-                      <span className="block truncate text-[11px] text-zinc-400">{option.modo.rotulo} · alcance {option.modo.alcanceBlocos} bl.{option.modo.avisos?.length ? ` · ⚠ ${option.modo.avisos[0]}` : ''}</span>
-                    </span>
-                    <span className="shrink-0 text-right">
-                      <span className="block text-sm font-black text-red-300">2d8+{option.modo.precisao}</span>
-                      <span className="block text-[11px] text-zinc-400">dano base {option.modo.danoBase}</span>
-                    </span>
-                  </button>
-                ))}
+                {profile.attacks.map((option) => {
+                  const guardada = strict && Boolean(option.uid) && !option.naMao; // capanga/criatura: ataque sem arma da ficha
+                  const bloqueio = guardada ? (motivoNaoSaca(actor, option.uid) || (parcialLivre ? '' : 'Sem ação Parcial para sacar')) : '';
+                  return (
+                    <button key={option.key} type="button" disabled={busy || Boolean(bloqueio)} onClick={() => (guardada ? sacarEAtacar(option) : chooseAttack(option))}
+                      title={guardada ? 'Arma guardada: sacar gasta a ação Parcial (pág. 266) e depois você ataca' : undefined}
+                      className={`flex w-full items-center gap-2 rounded-lg border px-2 py-1.5 text-left hover:border-red-600 disabled:opacity-45 ${guardada ? 'border-dashed border-zinc-600 bg-zinc-950' : 'border-zinc-700 bg-zinc-900'}`}>
+                      <span className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-md border ${option.naMao && option.uid && option.uid !== 'desarmado' ? 'border-red-700 bg-red-950/40' : 'border-zinc-700 bg-zinc-950'}`}>
+                        <ArteArma arma={option.arma} tamanho={42} />
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-sm font-bold">{option.nome}{option.naMao && option.uid && option.uid !== 'desarmado' ? <span className="ml-1 text-[10px] font-bold text-red-300">✋ na mão</span> : null}</span>
+                        <span className="block truncate text-[11px] text-zinc-400">{option.modo.rotulo} · alcance {option.modo.alcanceBlocos} bl.{option.modo.avisos?.length ? ` · ⚠ ${option.modo.avisos[0]}` : ''}</span>
+                        {guardada && <span className="block text-[11px] font-bold text-amber-400">{bloqueio ? `🎒 Guardada · ${bloqueio}` : '🎒 Guardada · sacar (Parcial) e atacar'}</span>}
+                      </span>
+                      <span className="shrink-0 text-right">
+                        <span className="block text-sm font-black text-red-300">2d8+{option.modo.precisao}</span>
+                        <span className="block text-[11px] text-zinc-400">dano base {option.modo.danoBase}</span>
+                      </span>
+                    </button>
+                  );
+                })}
                 {!profile.attacks.length && <p className="text-xs text-zinc-500">Nenhum ataque na ficha. Adicione armas na aba Equipamento.</p>}
               </div>
             )}
@@ -849,5 +932,43 @@ function PendingCard({ item, onResolve }) {
         <button type="button" onClick={() => onResolve(item, null)} className="rounded border border-zinc-700 px-2 py-1.5 text-zinc-300 hover:text-white">Anular</button>
       </div>
     </div>
+  );
+}
+
+/** Cartão do personagem no menu do turno: barras de Vida e Chakra (design do celular no Canva). */
+function BarrasPersonagem({ actor }) {
+  const barra = (rotulo, atual, max, cor) => {
+    const m = Math.max(1, Number(max) || 1);
+    const v = Math.max(0, Number(atual ?? 0));
+    return (
+      <span className="flex min-w-0 items-center gap-1">
+        <span className="w-6 shrink-0 text-[9px] font-black text-zinc-400">{rotulo}</span>
+        <span className="h-1.5 w-16 overflow-hidden rounded-full bg-zinc-800 sm:w-20">
+          <span className={`block h-full ${cor}`} style={{ width: `${Math.min(1, v / m) * 100}%` }} />
+        </span>
+        <span className="text-[10px] font-bold tabular-nums text-zinc-300">{v}/{m}</span>
+      </span>
+    );
+  };
+  return (
+    <span className="mt-0.5 flex flex-wrap gap-x-3 gap-y-0.5">
+      {barra('VIDA', actor.hp_current, actor.hp_max, 'bg-red-600')}
+      {barra('CH', actor.chakra_current, actor.chakra_max, 'bg-sky-500')}
+    </span>
+  );
+}
+
+/** O que está nas mãos agora (desenho pequeno de cada arma empunhada). */
+function NasMaos({ actor }) {
+  const armas = armasDaFicha(actor);
+  if (!armas.length) return null; // sem armas na ficha (capanga, criatura): nada a mostrar
+  const naMao = armas.filter((x) => x.naMao);
+  return (
+    <span className="mt-0.5 flex items-center gap-1 text-[10px] text-zinc-400" title="Armas nas mãos (sacar ou guardar: Manobras → Sacar arma, ação Parcial)">
+      <span className="font-black">✋</span>
+      {naMao.length
+        ? naMao.map((x) => <span key={x.uid} className="flex items-center gap-0.5 font-bold text-zinc-200"><ArteArma arma={x.arma} tamanho={18} />{x.arma.nome}</span>)
+        : <span>mãos vazias</span>}
+    </span>
   );
 }

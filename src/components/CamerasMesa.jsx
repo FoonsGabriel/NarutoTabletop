@@ -27,7 +27,7 @@ export default function CamerasMesa({ isGM }) {
 
   return (
     // No celular fica no alto, abaixo de Ficha/Combate/Dados (o menu do turno ocupa a parte de baixo).
-    <div className="pointer-events-auto absolute right-2 top-56 z-20 flex flex-col-reverse items-end gap-1 md:bottom-2 md:top-auto md:flex-col">
+    <div className="pointer-events-auto absolute right-2 top-[17rem] z-20 flex flex-col-reverse items-end gap-1 md:bottom-[calc(var(--vtt-baixo,0px)+0.5rem)] md:top-auto md:flex-col">
       {aberto && (
         <div className="flex max-w-[calc(100vw-1rem)] flex-wrap justify-end gap-1 md:max-w-[50vw]">
           {estado.cameraOn && <Quadro stream={estado.camStream} nome="Você" espelhar />}

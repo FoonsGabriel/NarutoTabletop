@@ -3,6 +3,7 @@ import { CATEGORIAS_CENARIO, CENARIO, EFEITOS_CENARIO, spriteDoItem, urlDoItem }
 import { supabase } from '../services/supabase/client';
 import { uploadImage } from '../services/Storage';
 import MapBuilder from './MapBuilder.jsx';
+import ItensRapidos from './ItensRapidos.jsx';
 import { activeMapId, getEngine, lightOnMap, spawnPoints, terrainFor, withActiveMap } from '../canvas/Spawn';
 import { patchSceneEnv } from '../services/SceneEnv';
 
@@ -104,8 +105,16 @@ export default function ScenePanel({ roomId, parts = ALL_PARTS }) {
     // Lê a sala de novo antes de gravar, para não apagar o que outros painéis guardaram.
     const { data: fresh } = await supabase.from('rooms').select('scene_env').eq('id', roomId).single();
     const terrainMaps = changes.terrain_maps ?? fresh?.scene_env?.terrain_maps;
-    applyLocal({ ...own, ...(terrainMaps ? { terrain_maps: terrainMaps } : {}) }, fresh?.scene_env?.active_map_id ?? activeMapId());
-    const merged = { ...(fresh?.scene_env || {}), ...own, ...(terrainMaps ? { terrain_maps: terrainMaps } : {}) };
+    // Luzes: mudar clima/horário NÃO regrava a lista (antes a cópia antiga deste navegador apagava
+    // luzes colocadas por outro — 27/11). Mexendo nas luzes, guarda também as que este navegador ainda não viu.
+    const naSala = Array.isArray(fresh?.scene_env?.lights) ? fresh.scene_env.lights : [];
+    let lights = naSala;
+    if (changes.lights) {
+      const conhecidas = new Set((envRef.current?.lights || []).map((l) => l.id));
+      lights = [...changes.lights, ...naSala.filter((l) => !conhecidas.has(l.id) && !changes.lights.some((c) => c.id === l.id))];
+    }
+    applyLocal({ ...own, lights, ...(terrainMaps ? { terrain_maps: terrainMaps } : {}) }, fresh?.scene_env?.active_map_id ?? activeMapId());
+    const merged = { ...(fresh?.scene_env || {}), ...own, lights, ...(terrainMaps ? { terrain_maps: terrainMaps } : {}) };
     const { error } = await supabase.from('rooms').update({ scene_env: merged }).eq('id', roomId);
     setEnvError(error ? error.message : '');
   };
@@ -470,6 +479,8 @@ export default function ScenePanel({ roomId, parts = ALL_PARTS }) {
             );
           })}
         </div>
+        <ItensRapidos roomId={roomId} busy={busy} />
+
         {CENARIO.some((item) => item.categoria === propTab && missing[item.key]) && (
           <p className="text-[10px] text-amber-300/80">Itens apagados: coloque a imagem em <b>public/props/</b> com o nome indicado (passe o mouse no item).</p>
         )}

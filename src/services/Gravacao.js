@@ -42,6 +42,31 @@ let atual = null; // { parar }
 let arquivoEscolhido = null;
 
 const mudar = (novo) => { estado = { ...estado, ...novo }; ouvintes.forEach((fn) => fn(estado)); };
+
+// ---------------------------------------------------------------------------------------------
+// ⚙️ Ajustes da gravação (pedido do Gabriel, 26/11). Guardados no navegador; dá para mudar
+// no meio da gravação (o vídeo muda na hora).
+//  - nevoaJogador: no vídeo a névoa fica fechada como os JOGADORES veem (o Mestre vê através).
+//  - abertura: cartaz de abertura (~5 s) com Sessão Zero, nome da mesa e data.
+//  - vinheta: cartaz de encerramento (~4 s) ao parar.
+// ---------------------------------------------------------------------------------------------
+const AJUSTES_PADRAO = { nevoaJogador: true, abertura: true, vinheta: true };
+let ajustes = (() => {
+  try { return { ...AJUSTES_PADRAO, ...JSON.parse(localStorage.getItem('ajustesGravacao') || '{}') }; } catch { return { ...AJUSTES_PADRAO }; }
+})();
+let nomeMesa = '';
+const ouvintesAjustes = new Set();
+export const ajustesGravacao = () => ajustes;
+export function mudarAjustesGravacao(novo) {
+  ajustes = { ...ajustes, ...novo };
+  try { localStorage.setItem('ajustesGravacao', JSON.stringify(ajustes)); } catch { /* só não lembra */ }
+  ouvintesAjustes.forEach((fn) => fn(ajustes));
+}
+export function onAjustesGravacao(fn) { ouvintesAjustes.add(fn); fn(ajustes); return () => ouvintesAjustes.delete(fn); }
+/** A mesa avisa o nome dela (aparece na abertura e na vinheta). */
+export function definirNomeMesa(nome) { nomeMesa = nome || ''; }
+const ABERTURA_MS = 5000;
+const VINHETA_MS = 4000;
 export const estadoGravacao = () => estado;
 export function onGravacao(fn) { ouvintes.add(fn); fn(estado); return () => ouvintes.delete(fn); }
 
@@ -74,6 +99,12 @@ export async function gravarTelaLive(fonte) {
       video: montagem.track, audio: audio.track,
       aoParar: () => { montagem.parar(); audio.parar(); voiceCall.setGravando(false); },
     });
+    // Vinheta: ao parar, o cartaz de encerramento entra no vídeo antes de fechar o arquivo.
+    if (atual) atual.antesDeParar = async () => {
+      if (!ajustes.vinheta) return;
+      montagem.comecarVinheta();
+      await new Promise((r) => setTimeout(r, VINHETA_MS));
+    };
   } catch (e) {
     voiceCall.setGravando(false);
     if (e?.name !== 'AbortError') mudar({ estado: 'parado', aviso: `Não deu para gravar: ${e.message}` });
@@ -132,7 +163,8 @@ export function cancelarEscolha() {
 export async function pararGravacao() {
   if (!atual) return;
   mudar({ estado: 'salvando' });
-  await atual.parar();
+  try { await atual.antesDeParar?.(); } catch { /* sem vinheta */ }
+  await atual?.parar();
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -275,6 +307,60 @@ function criarMontagem({ engineRef, gmId, gmNome = 'Mestre', obterLayout }) {
     c.fillText(t, x, y);
     c.shadowColor = 'transparent'; c.shadowBlur = 0; c.shadowOffsetY = 0;
   };
+  // Névoa como os jogadores veem: desenha a névoa da mesa, fechada, por cima do mapa do vídeo.
+  // (A tela do Mestre continua vendo através; só o vídeo muda.)
+  const nevoaComoJogador = (vmapa, b) => {
+    const eng = engineRef.current;
+    const fog = eng?.fog;
+    if (!fog?.active || !fog.canvas || !eng.viewport || !eng.app?.screen?.width) return;
+    const fw = vmapa.videoWidth; const fh = vmapa.videoHeight;
+    const esc = Math.max(b.w / fw, b.h / fh);
+    const sx = (fw - b.w / esc) / 2; const sy = (fh - b.h / esc) / 2;
+    const res = fw / eng.app.screen.width; // pixels do canvas por pixel da tela
+    const s = eng.viewport.scale.x;
+    const mundoW = fog.cols * fog.g; const mundoH = fog.rows * fog.g;
+    const x0 = b.x + ((eng.viewport.x) * res - sx) * esc;
+    const y0 = b.y + ((eng.viewport.y) * res - sy) * esc;
+    c.save();
+    c.beginPath(); c.rect(b.x, b.y, b.w, b.h); c.clip();
+    c.imageSmoothingEnabled = true;
+    c.drawImage(fog.canvas, x0, y0, mundoW * s * res * esc, mundoH * s * res * esc);
+    c.restore();
+  };
+
+  // Cartaz de abertura / vinheta de encerramento (pergaminho escuro com a marca Sessão Zero).
+  const cartaz = (tipo, alpha, t) => {
+    if (alpha <= 0) return;
+    c.save();
+    c.globalAlpha = Math.max(0, Math.min(1, alpha));
+    const g = c.createRadialGradient(W / 2, H / 2, 100, W / 2, H / 2, W * 0.7);
+    g.addColorStop(0, '#221d18'); g.addColorStop(1, '#0d0b09');
+    c.fillStyle = g; c.fillRect(0, 0, W, H);
+    // Traço de pincel vermelho que corre (0,6 s).
+    const traco = Math.min(1, t / 600);
+    c.fillStyle = '#b3261e';
+    c.fillRect(W / 2 - 360, H / 2 + 70, 720 * traco, 10);
+    c.textAlign = 'center';
+    c.font = '400 120px "Permanent Marker", cursive';
+    c.fillStyle = '#efe3c8';
+    c.fillText('Sessão Zero', W / 2, H / 2 + 30);
+    // Selo 忍者
+    c.save();
+    c.translate(W / 2 + 430, H / 2 - 40); c.rotate(-0.07);
+    c.strokeStyle = '#b3261e'; c.lineWidth = 6; c.strokeRect(-38, -70, 76, 140);
+    c.fillStyle = '#b3261e'; c.font = '800 54px "Shippori Mincho B1", serif';
+    c.fillText('忍', 0, -12); c.fillText('者', 0, 52);
+    c.restore();
+    const d = new Date();
+    const data = d.toLocaleDateString('pt-BR', { day: '2-digit', month: 'long', year: 'numeric' });
+    c.font = '800 46px "Shippori Mincho B1", serif'; c.fillStyle = '#c9a77f';
+    c.fillText(tipo === 'abertura' ? (nomeMesa || 'Sessão de RPG') : 'Fim da sessão', W / 2, H / 2 + 160);
+    c.font = '500 30px "Atkinson Hyperlegible", system-ui, sans-serif'; c.fillStyle = '#a89a80';
+    c.fillText(tipo === 'abertura' ? data : (nomeMesa ? `${nomeMesa} · ${data}` : data), W / 2, H / 2 + 215);
+    c.textAlign = 'left';
+    c.restore();
+  };
+
   const quadro = (b, borda) => {
     arredondado(b.x, b.y, b.w, b.h, 10);
     c.fillStyle = '#18181b'; c.fill();
@@ -346,7 +432,10 @@ function criarMontagem({ engineRef, gmId, gmNome = 'Mestre', obterLayout }) {
     const bmapa = caixa(L.mapa);
     fecha = quadro(bmapa, '#27272a');
     const vmapa = mapa();
-    if (vmapa) cobrir(vmapa, bmapa.x, bmapa.y, bmapa.w, bmapa.h);
+    if (vmapa) {
+      cobrir(vmapa, bmapa.x, bmapa.y, bmapa.w, bmapa.h);
+      if (ajustes.nevoaJogador) nevoaComoJogador(vmapa, bmapa);
+    }
     fecha();
 
     // Personagens
@@ -385,18 +474,30 @@ function criarMontagem({ engineRef, gmId, gmNome = 'Mestre', obterLayout }) {
     });
     if (!lista.length) { c.textAlign = 'center'; texto('Nenhum personagem de jogador nesta mesa.', bp.x + bp.w / 2, bp.y + bp.h / 2, 22, '#71717a', 'system-ui, sans-serif', 500); c.textAlign = 'left'; }
 
+    // Abertura (começo do vídeo) e vinheta (ao parar): cartaz por cima de tudo.
+    const agora = performance.now();
+    if (ajustes.abertura && agora - inicio < ABERTURA_MS) {
+      const t = agora - inicio;
+      cartaz('abertura', t < ABERTURA_MS - 800 ? 1 : (ABERTURA_MS - t) / 800, t);
+    }
+    if (vinhetaDesde) cartaz('vinheta', Math.min(1, (agora - vinhetaDesde) / 600), agora - vinhetaDesde);
+
     // Vídeos de quem saiu da chamada: para de tocar.
     const vivos = new Set([mapaStream?.stream?.id, estadoVoz.camStream?.id, ...(estadoVoz.videos || []).map((v) => v.stream?.id)]);
     videos.forEach((v, id) => { if (!vivos.has(id)) { v.srcObject = null; v.remove(); videos.delete(id); } });
   };
 
   document.fonts?.load?.('800 40px "Shippori Mincho B1"').catch(() => {});
+  document.fonts?.load?.('400 40px "Permanent Marker"').catch(() => {});
+  const inicio = performance.now();
+  let vinhetaDesde = 0;
   desenhar();
   const track = tela.captureStream(FPS).getVideoTracks()[0];
   const pararRelogio = criarRelogio(1000 / FPS, () => { try { desenhar(); } catch (e) { console.warn('Gravação: erro ao desenhar', e); } });
 
   return {
     track,
+    comecarVinheta: () => { vinhetaDesde = performance.now(); },
     parar: () => {
       pararRelogio();
       track.stop();

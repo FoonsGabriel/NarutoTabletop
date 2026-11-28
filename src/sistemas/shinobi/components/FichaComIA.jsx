@@ -81,6 +81,7 @@ export default function FichaComIA({ nc = 4, papel = 'geral', livre = false, lib
           <div className="space-y-3 text-sm">
             <p className="rounded-md bg-zinc-950 px-3 py-2 text-zinc-400"><b className="text-zinc-200">Você pediu:</b> {pedido}</p>
             {resultado.explicacao && <p className="text-zinc-200">{resultado.explicacao}</p>}
+            {temMudanca && <p className="text-[11px] text-zinc-500">Os números que valem são os dos quadros abaixo: o site confere as regras e pode ter ajustado o que a IA escreveu acima.</p>}
             {temMudanca && <Diferencas ficha={ficha} mudancas={mudancas} nomes={resultado.nomes || {}} rotulosPericias={rotulosPericias} />}
             {resultado.avisos?.length > 0 && (
               <ul className="list-disc space-y-1 rounded-md border border-amber-700 bg-amber-950/40 py-2 pl-7 pr-3 text-amber-100">

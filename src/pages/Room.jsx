@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import BarraTopo from '../components/BarraTopo.jsx';
+import BarraFerramentas from '../components/BarraFerramentas.jsx';
 import { useParams, useNavigate } from 'react-router-dom';
 import { supabase } from '../services/supabase/client';
 import { buildRollRow, rollDice } from '../services/Rolls';
@@ -20,14 +22,14 @@ import { sistemaDaMesa } from '../sistemas/Sistemas';
 import DiceRollerAnimation from '../components/DiceRollerAnimation.jsx';
 import CamerasMesa from '../components/CamerasMesa.jsx';
 import TelaLive from '../components/TelaLive.jsx';
-import BotaoGravar from '../components/BotaoGravar.jsx';
+import { definirNomeMesa } from '../services/Gravacao';
 import MedirConexao from '../components/MedirConexao.jsx';
 import { lerLayoutLive } from '../services/Live';
-import UndoButton from '../components/UndoButton.jsx';
 import { initUndo } from '../services/Undo';
 import { getSfxVolume, isMuted, onMuteChange, setMuted, setSfxVolume } from '../services/Sfx';
 import { aplicarMusica, encerrarMusica, liberarMusica, onMusica, setMudoMusica, setVolumeMusica } from '../services/Musica';
 import VoiceChat from '../components/VoiceChat.jsx';
+import CartaoPoder from '../components/CartaoPoder.jsx';
 
 export default function Room() {
   const { id } = useParams();
@@ -36,6 +38,8 @@ export default function Room() {
   const engineRef = useRef(null);
 
   const [roomData, setRoomData] = useState(null);
+  // O nome da mesa aparece na abertura e na vinheta da gravação.
+  useEffect(() => { definirNomeMesa(roomData?.name); }, [roomData?.name]);
   const [editingToken, setEditingToken] = useState(null);
   const [contextMenu, setContextMenu] = useState(null);
   const [deletingToken, setDeletingToken] = useState(false);
@@ -51,6 +55,8 @@ export default function Room() {
   // jogadores também passam a vê-la (cada um pode voltar à tela normal só no seu aparelho).
   const [telaLive, setTelaLive] = useState(false);
   const [liveTodos, setLiveTodos] = useState(false);
+  const [moverDireto, setMoverDireto] = useState(false); // Mestre: bonecos aparecem no destino, sem andar
+  const [mapaLayout, setMapaLayout] = useState(null);    // para a lista "Ir para" dos mapas grandes
   // Arrumação da tela de gravação (Modo live parte 3): a salva na mesa + o rascunho enquanto o
   // Mestre arruma. Vale para todos e para a gravação.
   const [layoutSalvo, setLayoutSalvo] = useState(() => lerLayoutLive(null));
@@ -79,8 +85,9 @@ export default function Room() {
   const [confirmarMov, setConfirmarMov] = useState(null); // { blocos, responder } — andar vai gastar a ação Padrão
   // Painel lateral (Chat, Dados, Ficha…): no celular começa fechado e abre por cima do mapa.
   const [panelOpen, setPanelOpen] = useState(false); // menu ☰ (Chat, Ambientação, Tokens, Regras)
+  const [pedidoMenu, setPedidoMenu] = useState(null); // barras: abrir o ☰ numa aba/quadro (Cena, Mapas, Música, Névoa…)
+  const abrirNoMenu = (secao, alvo) => { setPanelOpen(true); setPedidoMenu({ secao, alvo, n: Date.now() }); };
   const [unread, setUnread] = useState(0);              // mensagens novas com o menu fechado
-  const [opcoesAbertas, setOpcoesAbertas] = useState(false);
   // Minha tela: esconder nomes/vida/chakra acima dos tokens só neste aparelho.
   const [hudLocal, setHudLocalState] = useState(() => {
     try { return JSON.parse(window.localStorage.getItem('vtt_hud_local') || '{}'); } catch { return {}; }
@@ -99,6 +106,16 @@ export default function Room() {
   const [lowPower, setLowPower] = useState(() => {
     try { return window.localStorage.getItem('vtt_modo_leve') === '1'; } catch { return false; }
   });
+  // ⚙️ Configurações gerais mudaram (modo leve, o que aparece em cima dos bonecos): aplica na mesa.
+  useEffect(() => {
+    const mudou = (e) => {
+      const d = e.detail || {};
+      if ('modoLeve' in d) { setLowPower(d.modoLeve); engineRef.current?.setLowPower(d.modoLeve); }
+      if (d.hudLocal) { hudLocalRef.current = d.hudLocal; setHudLocalState(d.hudLocal); engineRef.current?.setHudLocal(d.hudLocal); }
+    };
+    window.addEventListener('vtt:config', mudou);
+    return () => window.removeEventListener('vtt:config', mudou);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [combatants, setCombatants] = useState([]);
   const turnTargetRef = useRef(null);
   const groundKeyRef = useRef(''); // qual mapa está carregado (para trocar ao vivo)
@@ -125,6 +142,8 @@ export default function Room() {
         if (active && data) setCombatState({ active: data.combat_active, turn: data.combat_turn, round: data.combat_round || 0, strict: data.combat_strict ?? true });
         if (active) aplicarMusica(data?.scene_env?.musica); // entrou na sala: já cai na música certa
         if (active) setLiveTodos(Boolean(data?.hud_settings?.live_todos));
+        if (active) setMoverDireto(Boolean(data?.hud_settings?.mover_direto));
+        if (active) setMapaLayout(data?.map_layout || null);
         if (active) setLayoutSalvo(lerLayoutLive(data?.hud_settings?.live_layout));
       });
     loadCombatants();
@@ -146,6 +165,7 @@ export default function Room() {
         setCombatState({ active: sala.combat_active, turn: sala.combat_turn, round: sala.combat_round || 0, strict: sala.combat_strict ?? true });
         if (mudou('hud_settings')) engineRef.current?.setHud(sala.hud_settings); // Mestre mudou a visibilidade do HUD
         if (mudou('hud_settings')) setLiveTodos(Boolean(sala.hud_settings?.live_todos)); // Mestre mostrou/tirou a tela de gravação
+        if (mudou('hud_settings')) setMoverDireto(Boolean(sala.hud_settings?.mover_direto));
         if (mudou('hud_settings')) setLayoutSalvo(lerLayoutLive(sala.hud_settings?.live_layout)); // Mestre arrumou a tela de gravação
         if (mudou('scene_env')) {
           engineRef.current?.setSceneEnv(sala.scene_env); // clima e horário
@@ -155,10 +175,25 @@ export default function Room() {
         }
 
         // Mestre trocou o mapa (imagem única ou pedaços): recarrega só o chão, sem reiniciar a sala.
-        const groundKey = JSON.stringify([sala.map_url, sala.map_layout]);
-        if (groundKey !== groundKeyRef.current) {
-          groundKeyRef.current = groundKey;
-          engineRef.current?.reloadGround(sala);
+        const trocarChao = (s) => {
+          const groundKey = JSON.stringify([s.map_url, s.map_layout]);
+          if (groundKey !== groundKeyRef.current) {
+            groundKeyRef.current = groundKey;
+            engineRef.current?.reloadGround(s);
+            setMapaLayout(s.map_layout || null);
+          }
+        };
+        // map_layout vazio no aviso pode ser "não mudou" OU "o Mestre trocou para imagem única".
+        // Antes valia sempre o primeiro, e a troca de pedaços para imagem continuava mostrando os pedaços.
+        // Na dúvida, confere no banco.
+        if (payload.new?.map_layout === null && anterior.map_layout) {
+          supabase.from('rooms').select('map_url, map_layout').eq('id', id).single().then(({ data: chao }) => {
+            if (!chao || !active) return;
+            salaRef.current = { ...salaRef.current, map_url: chao.map_url, map_layout: chao.map_layout };
+            trocarChao(salaRef.current);
+          });
+        } else {
+          trocarChao(sala);
         }
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'room_combat', filter: `room_id=eq.${id}` }, loadCombatants)
@@ -387,6 +422,7 @@ export default function Room() {
           return owner && owner === playerId;
         });
         if (mine) engine.centerOn(Number(mine.x), Number(mine.y));
+        else engine.focarMapa(); // sem personagem: começa no meio do mapa
       }
     };
 
@@ -407,6 +443,20 @@ export default function Room() {
             .on('broadcast', { event: 'mark' }, ({ payload }) => payload && engine.marks?.add(payload))
             .subscribe();
           engine.marks.onMark = (mark) => marksChannel?.send({ type: 'broadcast', event: 'mark', payload: mark });
+          // 🧹 Limpar (Mestre): apaga de uma vez os itens de cenário dentro do retângulo.
+          const itensNaArea = (r) => Object.values(engine.tokens || {}).filter((t) => {
+            const ehItem = t.mode === 'prop' || t.data?.sprite?.mode === 'prop' || t.data?.is_clone;
+            const { x, y } = t.container || {};
+            return ehItem && !t.data?.character_id && x >= r.x1 && x <= r.x2 && y >= r.y1 && y <= r.y2;
+          });
+          engine.marks.onContarLimpar = (r) => itensNaArea(r).length;
+          engine.marks.onLimpar = async (r) => {
+            const ids = itensNaArea(r).map((t) => t.data.id);
+            if (!ids.length) return;
+            ids.forEach((tid) => engine.removeToken(tid)); // some na hora para você
+            const { error: erroLimpar } = await supabase.from('map_tokens').delete().in('id', ids).eq('room_id', id);
+            if (erroLimpar) alert('Não consegui apagar os itens: ' + erroLimpar.message);
+          };
         }
 
         // Conecta o Realtime antes de buscar os dados existentes,
@@ -602,9 +652,8 @@ export default function Room() {
     const tokenName =
       engineRef.current?.characters[token.character_id]?.name || token.name || 'este token';
 
-    if (!window.confirm(`Tirar "${tokenName}" do mapa?`)) {
-      return;
-    }
+    // Sem "tem certeza?": tirar do mapa não apaga a ficha (e o item pode ser colocado de novo).
+    void tokenName;
 
     setDeletingToken(true);
 
@@ -767,63 +816,32 @@ export default function Room() {
     : '';
 
   return (
-    <div className="relative flex h-[100dvh] w-screen flex-col overflow-hidden bg-zinc-950 text-white">
+    <div className="relative flex h-[100dvh] w-screen flex-col overflow-hidden bg-zinc-950 text-zinc-50">
 
-      {/* Barra superior */}
-      <div className={`faixa-bandana z-40 h-12 shrink-0 items-center justify-between gap-2 px-2 md:h-14 md:px-4 ${live ? 'hidden' : 'flex'}`}>
-
-        <div className="flex min-w-0 items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setPanelOpen((open) => !open)}
-            title={panelOpen ? 'Fechar o menu' : 'Menu: Chat, Ambientação, Tokens e Regras'}
-            className={`relative shrink-0 rounded border px-2.5 py-1.5 text-sm font-bold ${panelOpen ? 'border-red-700 bg-red-950/60 text-red-200' : 'border-zinc-700 bg-zinc-800 text-zinc-200 hover:bg-zinc-700'}`}
-          >
-            {panelOpen ? '✕' : '☰'}
-            {!panelOpen && unread > 0 && (
-              <span className="absolute -right-1.5 -top-1.5 min-w-[1.1rem] rounded-full bg-red-600 px-1 text-[10px] leading-[1.1rem] text-white">{unread > 9 ? '9+' : unread}</span>
-            )}
-          </button>
-
-          <h1 className="titulo-shinobi flex min-w-0 items-center gap-2 truncate text-lg text-zinc-50 md:text-2xl">
-            <span className="hanko h-6 w-6 shrink-0 text-sm md:h-7 md:w-7 md:text-base" aria-hidden="true">忍</span>
-            <span className="truncate">{roomData ? roomData.name : 'Carregando Mesa...'}</span>
-            {isGM && (
-              <span className="shrink-0 rounded border border-red-700 bg-red-950/70 px-2 py-0.5 align-middle font-sans text-xs font-extrabold text-red-200">
-                Mestre
-              </span>
-            )}
-          </h1>
-        </div>
-
-        <div className="flex shrink-0 items-center gap-2">
-          {isGM && <UndoButton />}
-          {isGM && (
-            <div className="hidden md:block"><BotaoGravar engineRef={engineRef} gmId={roomData?.gm_id} obterLayout={obterLayoutLive} /></div>
-          )}
-          {isGM && (
-            <button type="button" onClick={() => setTelaLive(true)} title="Tela de gravação: mesa de um lado, câmeras e personagens do outro, sem botões"
-              className="hidden shrink-0 rounded border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-sm hover:bg-zinc-700 md:block">
-              🎬 Tela de gravação{liveTodos ? ' (todos vendo)' : ''}
-            </button>
-          )}
-          {!isGM && liveTodos && saiuDaLive && (
-            <button type="button" onClick={() => setSaiuDaLive(false)} className="shrink-0 rounded border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-sm hover:bg-zinc-700">
-              🎬 Ver a live
-            </button>
-          )}
-          <button
-            onClick={() => navigate(`/lobby/${sistemaDaMesa(roomData)}`)}
-            className="shrink-0 rounded bg-zinc-800 px-3 py-1.5 text-sm transition-colors hover:bg-zinc-700 md:px-4 md:py-2"
-          >
-            Sair
-          </button>
-        </div>
+      {/* Barra do topo (design do Canva) */}
+      {/* Na tela de gravação ela só some (continua montada, como antes). */}
+      <div className={live ? 'hidden' : 'contents'}>
+        <BarraTopo
+          roomData={roomData}
+          isGM={isGM}
+          engineRef={engineRef}
+          combatState={combatState}
+          unread={unread}
+          panelOpen={panelOpen}
+          onToggleMenu={() => setPanelOpen((open) => !open)}
+          onAbrirNoMenu={abrirNoMenu}
+          obterLayoutLive={obterLayoutLive}
+          liveTodos={liveTodos}
+          saiuDaLive={saiuDaLive}
+          onAbrirLive={() => setTelaLive(true)}
+          onVerLive={() => setSaiuDaLive(false)}
+          onSair={() => navigate(`/lobby/${sistemaDaMesa(roomData)}`)}
+        />
       </div>
 
       {/* Mapa (os painéis ficam por cima dele) */}
       <div className="relative flex flex-1 overflow-hidden">
-        {!live && <InitiativeBar combatants={combatants} combatState={combatState} engineRef={engineRef} />}
+        {!live && <InitiativeBar combatants={combatants} combatState={combatState} engineRef={engineRef} roomId={id} isGM={isGM} playerId={playerId} />}
         {live && (
           <TelaLive engineRef={engineRef} gmId={roomData?.gm_id} isGM={isGM} roomId={id} liveTodos={liveTodos}
             layout={layoutLive} onRascunho={setLayoutRascunho} obterLayout={obterLayoutLive}
@@ -878,20 +896,23 @@ export default function Room() {
             }}
           />
           {slowHint && !lowPower && (
-            <div className={`absolute left-1/2 ${combatState.active ? 'top-16' : 'top-2'} z-30 flex w-max max-w-[calc(100%-6rem)] -translate-x-1/2 items-center gap-2 rounded-lg border border-amber-600 bg-zinc-950/95 px-2 py-1.5 text-[11px] text-amber-100 shadow-xl`}>
+            <div className={`absolute left-1/2 top-2 z-30 flex w-max max-w-[calc(100%-6rem)] -translate-x-1/2 items-center gap-2 rounded-lg border border-amber-600 bg-zinc-950/95 px-2 py-1.5 text-[11px] text-amber-100 shadow-xl`}>
               <span>🐢 Está lento por aqui ({slowHint} FPS).</span>
               <button type="button" onClick={() => { setLowPower(true); engineRef.current?.setLowPower(true); setSlowHint(null); }}
                 className="rounded bg-amber-600 px-2 py-0.5 font-bold text-black hover:bg-amber-500">Ligar modo leve</button>
               <button type="button" onClick={() => setSlowHint(null)} className="px-1 text-zinc-400 hover:text-white" title="Fechar">✕</button>
             </div>
           )}
-          {/* Opções do mapa: Marcar e a música sempre à mão; o resto fica dentro do ⚙️ para não poluir a tela. */}
-          <div className="absolute left-2 top-28 z-10 flex flex-col-reverse items-start gap-1 md:bottom-2 md:top-auto md:flex-col">
-            {/* No celular fica no alto, à esquerda, para o menu do turno não cobrir. */}
-            <MusicToggle />
-            {opcoesAbertas && (
+          {/* Barra de ferramentas da esquerda (M2): Mover, Marcar, Mesa e, do Mestre, Névoa, Itens e NPCs. */}
+          <CartaoPoder />
+          <BarraFerramentas
+            engineRef={engineRef}
+            isGM={isGM}
+            onAbrirNoMenu={abrirNoMenu}
+            avisosMesa={`${dangerZone ? '☠️' : ''}${lowPower ? '⚡' : ''}`}
+            extra={<MusicToggle />}
+            painelMesa={(
               <div className="flex flex-col items-start gap-1 rounded-lg border border-zinc-700 bg-zinc-950/90 p-1.5 shadow-xl backdrop-blur">
-                <SoundToggle />
                 <button
                   type="button"
                   onClick={() => { const next = !dangerZone; setDangerZone(next); engineRef.current?.setDangerZone(next); }}
@@ -900,34 +921,34 @@ export default function Room() {
                 >
                   ☠️<span className="hidden sm:inline"> Zona de perigo:</span><span className="sm:hidden"> Perigo</span> {dangerZone ? 'ligada' : 'desligada'}
                 </button>
-                <button
-                  type="button"
-                  onClick={() => { const next = !lowPower; setLowPower(next); engineRef.current?.setLowPower(next); }}
-                  title="Menos efeitos e 30 quadros por segundo, para máquinas fracas (vale só neste aparelho)"
-                  className={`rounded border px-2 py-1 text-[11px] font-bold backdrop-blur ${lowPower ? 'border-amber-600 bg-amber-950/70 text-amber-200' : 'border-zinc-700 bg-zinc-900/70 text-zinc-400 hover:text-white'}`}
-                >
-                  ⚡<span className="hidden sm:inline"> Modo leve:</span><span className="sm:hidden"> Leve</span> {lowPower ? 'ligado' : 'desligado'}
-                </button>
-                <div className="flex items-center gap-1" title="Esconde o que aparece acima dos tokens só na sua tela. Não mostra nada que o Mestre escondeu.">
-                  <span className="text-[11px] font-bold text-zinc-400">👁️ Minha tela:</span>
-                  {[['show_names', 'Nomes'], ['show_hp', 'Vida'], ['show_chakra', 'Chakra']].map(([key, label]) => (
-                    <button key={key} type="button" onClick={() => alternarHudLocal(key)}
-                      className={`rounded border px-1.5 py-0.5 text-[10px] font-bold ${hudLocal[key] === false ? 'border-zinc-700 text-zinc-500 line-through' : 'border-sky-700 bg-sky-950/60 text-sky-200'}`}>
-                      {label}
-                    </button>
-                  ))}
-                </div>
+                {Array.isArray(mapaLayout?.lugares) && mapaLayout.lugares.length > 0 && (
+                  <select value="" onChange={(e) => {
+                    const lugar = mapaLayout.lugares[Number(e.target.value)];
+                    const escala = Number(mapaLayout.scale) > 0 ? Number(mapaLayout.scale) : 1;
+                    if (lugar) engineRef.current?.centerOn(lugar.x * escala, lugar.y * escala);
+                  }}
+                    title="Leva a câmera até um lugar do mapa (só na sua tela)"
+                    className="rounded border border-zinc-700 bg-zinc-900/90 px-2 py-1 text-[11px] font-bold text-zinc-200">
+                    <option value="">📍 Ir para…</option>
+                    {mapaLayout.lugares.map((l, i) => <option key={l.nome} value={i}>{l.nome}</option>)}
+                  </select>
+                )}
+                {isGM && (
+                  <button type="button" onClick={async () => {
+                    const next = !moverDireto;
+                    setMoverDireto(next);
+                    const { data } = await supabase.from('rooms').select('hud_settings').eq('id', id).single();
+                    await supabase.from('rooms').update({ hud_settings: { ...(data?.hud_settings || {}), mover_direto: next } }).eq('id', id);
+                  }}
+                    title="Ligado: ao soltar o boneco ele aparece direto no destino (para todos), sem andar bloco a bloco"
+                    className={`rounded border px-2 py-1 text-[11px] font-bold backdrop-blur ${moverDireto ? 'border-emerald-600 bg-emerald-950/70 text-emerald-200' : 'border-zinc-700 bg-zinc-900/70 text-zinc-400 hover:text-white'}`}>
+                    ⏩<span className="hidden sm:inline"> Mover direto:</span><span className="sm:hidden"> Direto</span> {moverDireto ? 'ligado' : 'desligado'}
+                  </button>
+                )}
                 <MedirConexao roomId={id} />
               </div>
             )}
-            <div className="flex items-center gap-1">
-              <MarkToggle engineRef={engineRef} />
-              <button type="button" onClick={() => setOpcoesAbertas((v) => !v)} title="Som, zona de perigo, modo leve e o que aparece na sua tela"
-                className={`rounded border px-2 py-1 text-[11px] font-bold backdrop-blur ${opcoesAbertas ? 'border-sky-600 bg-sky-950/70 text-sky-100' : 'border-zinc-700 bg-zinc-900/70 text-zinc-400 hover:text-white'}`}>
-                ⚙️<span className="hidden sm:inline"> Opções</span>{dangerZone ? ' ☠️' : ''}{lowPower ? ' ⚡' : ''}
-              </button>
-            </div>
-          </div>
+          />
           <VoiceChat roomId={id} playerId={playerId} playerName={playerName} isGM={isGM} />
           <CamerasMesa isGM={isGM} />
 
@@ -940,6 +961,7 @@ export default function Room() {
             menuOpen={panelOpen}
             onCloseMenu={() => setPanelOpen(false)}
             onUnreadChange={setUnread}
+            pedido={pedidoMenu}
           />
           </div>
         </div>
@@ -1216,27 +1238,3 @@ function MusicToggle() {
   );
 }
 
-/** 📍 Marcar: tocar no mapa = ping, arrastar = seta (todos veem). Toque duplo faz ping sem ligar. */
-function MarkToggle({ engineRef }) {
-  const [on, setOn] = useState(false);
-  const toggle = (value) => {
-    setOn(value);
-    engineRef.current?.marks?.setMode(value);
-  };
-  useEffect(() => {
-    if (!on) return undefined;
-    const esc = (e) => { if (e.key === 'Escape') toggle(false); };
-    window.addEventListener('keydown', esc);
-    return () => window.removeEventListener('keydown', esc);
-  }, [on]); // eslint-disable-line react-hooks/exhaustive-deps
-  return (
-    <button
-      type="button"
-      onClick={() => toggle(!on)}
-      title="Marcar no mapa: toque = ping, arraste = seta (todos veem). Dica: toque duplo no mapa faz um ping rápido."
-      className={`rounded border px-2 py-1 text-[11px] font-bold backdrop-blur ${on ? 'border-red-500 bg-red-950/70 text-red-100' : 'border-zinc-700 bg-zinc-900/70 text-zinc-400 hover:text-white'}`}
-    >
-      📍 {on ? 'Marcando (Esc sai)' : 'Marcar'}
-    </button>
-  );
-}

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { acharSistema } from '../sistemas/Sistemas';
 import FundoShinobi from '../sistemas/shinobi/components/FundoShinobi';
+import Configuracoes from '../components/Configuracoes';
 import MenuSessao from '../components/MenuSessao';
 import Chatbot from '../components/Chatbot';
 import {
@@ -65,6 +66,7 @@ export default function MinhasFichas() {
           ]} />
           <span className="hanko h-8 w-8 text-lg" aria-hidden="true">忍</span>
           <span className="titulo-shinobi text-xl text-zinc-100 sm:text-2xl">Minhas fichas</span>
+          <Configuracoes className="ml-auto" />
         </div>
       </header>
 

@@ -196,3 +196,37 @@ export function useAction(type, state, strict) {
 export function undoLastAction(state) {
   return { ...state, log: state.log.slice(0, -1) };
 }
+
+/**
+ * Passa a vez para o próximo da fila (o mesmo que "Próximo turno ▶" do painel Combate).
+ * Usado pela ordem de turnos embaixo do mapa: Mestre (Próximo turno) e jogador na sua vez (Encerrar turno).
+ * Lê a fila e o turno atuais do banco antes, para dois cliques seguidos não pularem ninguém.
+ * Devolve o que os modos ativos fizeram no início do turno (lista de textos) ou null se não passou.
+ */
+export async function passarTurno(roomId, turnoEsperado) {
+  const [{ data: sala }, { data: fila }] = await Promise.all([
+    supabase.from('rooms').select('combat_active, combat_round, combat_turn').eq('id', roomId).single(),
+    supabase.from('room_combat').select('*').eq('room_id', roomId),
+  ]);
+  if (!sala?.combat_active || !fila?.length) return null;
+  // Alguém já passou o turno (ex.: Mestre e jogador clicaram juntos): não passa de novo.
+  if (turnoEsperado !== undefined && (sala.combat_turn ?? null) !== (turnoEsperado ?? null)) return null;
+
+  const ordem = sortCombatants(fila);
+  const atual = ordem.findIndex((c) => c.id === sala.combat_turn);
+  const comeco = atual < 0;
+  const ultimo = atual === ordem.length - 1;
+  const proximo = comeco ? ordem[0] : ordem[ultimo ? 0 : atual + 1];
+  const rodada = Number(sala.combat_round) || 1;
+
+  const { error } = await supabase.from('rooms').update({
+    combat_turn: proximo.id,
+    combat_round: !comeco && ultimo ? rodada + 1 : rodada,
+  }).eq('id', roomId);
+  if (error) {
+    alert('Erro ao passar o turno: ' + error.message);
+    return null;
+  }
+  // Início do turno: modos ativos descontam dreno e duração.
+  return applyTurnStartEffects(proximo.character_id);
+}

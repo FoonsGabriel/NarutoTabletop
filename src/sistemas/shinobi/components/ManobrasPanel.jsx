@@ -7,6 +7,9 @@ import { slotsFor, useAction as registerAction } from '../services/Combat';
 import { applySituation, combatProfile, forecast, resolveAttack } from '../services/Attack';
 import { condicoesDe, novaCondicao } from '../data/Condicoes';
 import { sizeAttackBonus, sizeInfo, sizeOf } from '../data/Tamanhos';
+import ArteArma from './ArteArma.jsx';
+import { pontosPerto } from '../../../canvas/Spawn';
+import { armasDaFicha, guardar, maosLivres, motivoNaoSaca, sacar, salvarMaos } from '../services/Maos';
 
 // =====================================================================
 // Manobras de combate (Livro Básico, págs. 261–268) que não são um ataque comum.
@@ -35,7 +38,7 @@ const MANOBRAS = [
   { id: 'preparar', nome: 'Preparar ação', icone: '⏳', acao: 'padrao', pagina: 265,
     texto: 'Diga o que vai fazer e quando. A ação acontece como reação antes do seu próximo turno.' },
   { id: 'sacar', nome: 'Sacar arma ou objeto', icone: '🎒', acao: 'parcial', pagina: 266,
-    texto: 'Sacar ou guardar arma, kunais (3 por mão), explosivos ou munição.' },
+    texto: 'Sacar ou guardar arma, kunais (3 por mão), explosivos ou munição. Escolha a arma abaixo. Com "📖 regras do livro", só ataca com a arma que está na mão.' },
   { id: 'ajudar', nome: 'Ajudar aliado', icone: '🤝', acao: 'padrao', pagina: 267,
     texto: 'Teste de LM: segurar quem cai, entrar na frente de um ataque… O Mestre decide o resultado.' },
 ];
@@ -78,11 +81,27 @@ function resistido(precA, precB) {
   return { a: [0, 0], b: [0, 0], ta: 0, tb: 0, venceu: false };
 }
 
-export default function ManobrasPanel({ actor, profile, engineRef, actionState, strict, currentCombatant, onActionsSaved, postChat, onBack }) {
+export default function ManobrasPanel({ actor, profile, engineRef, actionState, strict, currentCombatant, onActionsSaved, postChat, onBack, broadcastFx }) {
+  // Token de quem age (para as animações dos jutsus básicos).
+  const meuTokenId = () => Object.values(engineRef.current?.tokens || {}).find((t) => t.data.character_id === actor.id && !t.data.is_clone)?.data.id || null;
+  const animar = (visual) => { const id = meuTokenId(); if (id) broadcastFx?.({ tokenId: id, visual }); };
+  /** Bunshin (pág. 123): 1 ou 2 clones ilusórios — tokens iguais ao seu, ao lado, saindo da fumaça. */
+  const clonesIlusorios = async (qtd) => {
+    const me = engineRef.current?.tokens?.[meuTokenId()];
+    if (!me) return;
+    const spots = pontosPerto(me.container.x, me.container.y, qtd).slice(0, qtd);
+    animar({ tipo: 'fumaca', pontos: spots });
+    await new Promise((r) => setTimeout(r, 200));
+    await supabase.from('map_tokens').insert(spots.map((p) => ({
+      room_id: me.data.room_id, character_id: null, name: `${actor.name} (clone)`, image_url: me.data.image_url || null,
+      x: p.x, y: p.y, width: 1, height: 1, rotation: 0, layer: 'token', is_hidden: false, is_clone: true, sprite: me.data.sprite || null,
+    })));
+  };
   const [escolha, setEscolha] = useState(null);
   const [alvoId, setAlvoId] = useState('');
   const [busy, setBusy] = useState(false);
   const [resultado, setResultado] = useState('');
+  const [armaUid, setArmaUid] = useState(''); // Sacar: qual arma sacar ou guardar
 
   const minhas = condicoesDe(actor).map((c) => c.id);
   const modes = Array.isArray(actor.active_modes) ? actor.active_modes : [];
@@ -156,6 +175,12 @@ export default function ManobrasPanel({ actor, profile, engineRef, actionState, 
     setBusy(true);
     setResultado('');
     try {
+      const armaEscolhida = m.id === 'sacar' ? armasDaFicha(actor).find((x) => x.uid === armaUid) : null;
+      if (m.id === 'sacar') {
+        if (!armaEscolhida) { setResultado('Escolha a arma.'); return; }
+        const motivo = armaEscolhida.naMao ? '' : motivoNaoSaca(actor, armaUid);
+        if (motivo) { setResultado(motivo); return; }
+      }
       if (!(await gastarAcao(m))) { setResultado(`Sem ação ${ACAO_LABEL[m.acao]} disponível.`); return; }
       let texto = '';
       if (m.custo) {
@@ -167,25 +192,40 @@ export default function ManobrasPanel({ actor, profile, engineRef, actionState, 
         await trackedUpdate(actor.id, { active_modes: [...atuais.filter((x) => x.name !== nome), { id: uid(), name: nome, turns, drain: { chakra: 0, hp: 0 } }] }, `${actor.name}: ${nome}`);
       };
 
-      if (m.id === 'bunshin') {
+      if (m.id === 'sacar') {
+        if (armaEscolhida.naMao) {
+          await guardar(actor.id, armaUid);
+          texto = `${actor.name} guardou ${armaEscolhida.arma.nome} (ação Parcial).`;
+        } else {
+          await sacar(actor.id, armaUid);
+          texto = `${actor.name} sacou ${armaEscolhida.arma.nome} (ação Parcial).`;
+        }
+        setArmaUid('');
+      } else if (m.id === 'bunshin') {
         await marcar('Bunshin (clones ilusórios)');
-        texto = `${actor.name} criou clones ilusórios (−1 CK).`;
+        await clonesIlusorios(2);
+        texto = `${actor.name} criou 2 clones ilusórios (−1 CK). Somem ao serem tocados: o Mestre apaga o token.`;
       } else if (m.id === 'bunshin_finta') {
         const precA = pericia(actor, 'prestidigitacao');
         const precB = pericia(alvo.character, 'prontidao');
         const r = resistido(precA, precB);
+        animar({ tipo: 'fumaca' });
         texto = `${actor.name} usou Bunshin para fintar ${alvo.character.name} (−4 CK): ${r.ta} contra ${r.tb} → ${r.venceu ? 'fintado' : 'não caiu'}.`;
         if (r.venceu) await comCondicao(alvo.character, 'fintado', { por: actor.id }, 1);
       } else if (m.id === 'henge') {
         await marcar('Henge (transformado)');
+        animar({ tipo: 'fumaca' });
         texto = `${actor.name} usou Henge (−1 CK). Para notar: Percepção Dif ${7 + pericia(actor, 'disfarces')}.`;
       } else if (m.id === 'kinobori') {
         await marcar('Kinobori (cena)');
+        animar({ tipo: 'energia', cor: 0x60a5fa });
         texto = `${actor.name} usou Kinobori (−1 CK): anda em paredes e árvores nesta cena.`;
       } else if (m.id === 'tadayou') {
         await marcar('Tadayou (sobre a água)');
+        animar({ tipo: 'energia', cor: 0x38bdf8 });
         texto = `${actor.name} usou Tadayou (−1 CK): anda sobre a água.`;
       } else if (m.id === 'shunshin') {
+        animar({ tipo: 'fumaca', variante: 'folhas' });
         texto = `${actor.name} usou Shunshin no Jutsu (−1 CK). Arraste o token usando o Movimento.`;
       } else if (m.id === 'pilula') {
         const atuais = await lerModes(actor.id);
@@ -200,6 +240,7 @@ export default function ManobrasPanel({ actor, profile, engineRef, actionState, 
         const efeito = total > 3 ? 'intoxicação: inconsciente por 1 hora e exausto por 20 dias' : `daqui a 1 hora fica ${['', 'fatigado', 'exausto', 'inconsciente'][total]}`;
         texto = `${actor.name} tomou uma pílula do soldado (${total}ª): +${ganho} CK; ${efeito}.`;
       } else if (m.id === 'kai') {
+        animar({ tipo: 'kai', ...(alvo ? { alvoId: alvo.tokenId } : {}) });
         texto = `${actor.name} usou Kai (o Mestre diz a dificuldade e o custo do Genjutsu).`;
       } else if (m.id === 'defesa_total') {
         await comCondicao(actor, 'defesa_total', {}, 1);
@@ -226,7 +267,10 @@ export default function ManobrasPanel({ actor, profile, engineRef, actionState, 
         } else if (m.id === 'empurrar') {
           texto = `${base} → empurrou ${1 + Math.floor(diferenca / 4)} m (mova os dois no mapa).`;
         } else if (m.id === 'desarmar') {
-          texto = `${base} → desarmou! O item caiu a ${3 + Math.floor(diferenca / 4)} m.`;
+          // Tira da mão do alvo a arma empunhada (a primeira); ela continua na ficha, mas caída.
+          const caiu = armasDaFicha(alvo.character).find((x) => x.naMao);
+          if (caiu) await salvarMaos(alvo.character.id, (lista) => lista.filter((x) => x !== caiu.uid), 'desarmado');
+          texto = `${base} → desarmou!${caiu ? ` ${caiu.arma.nome} caiu` : ' O item caiu'} a ${3 + Math.floor(diferenca / 4)} m (pegar do chão = ação Parcial: Sacar).`;
         }
       } else if (m.id === 'levantar') {
         await semCondicao(actor, (x) => x.condicao === 'caido');
@@ -296,20 +340,48 @@ export default function ManobrasPanel({ actor, profile, engineRef, actionState, 
         <div className="space-y-1.5 rounded-lg border border-zinc-700 bg-zinc-900/80 p-2 text-xs">
           <p><b>{escolha.icone} {escolha.nome}</b> <span className="text-zinc-500">(ação {ACAO_LABEL[escolha.acao]}{escolha.custo ? `, ${escolha.custo} de chakra` : ''}, pág. {escolha.pagina})</span></p>
           <p className="text-zinc-300">{escolha.texto}</p>
+          {escolha.id === 'sacar' && <EscolherArma actor={actor} valor={armaUid} onEscolher={setArmaUid} />}
           {escolha.alvo && (
             <select value={alvoId} onChange={(e) => setAlvoId(e.target.value)} className="w-full rounded border border-zinc-700 bg-zinc-950 px-1 py-1">
               <option value="">Escolha o alvo…</option>
               {alvos.map((a) => <option key={a.tokenId} value={a.tokenId}>{a.character.name}</option>)}
             </select>
           )}
-          <button type="button" disabled={busy || (escolha.alvo && !alvoId)} onClick={executar}
+          <button type="button" disabled={busy || (escolha.alvo && !alvoId) || (escolha.id === 'sacar' && !armaUid)} onClick={executar}
             className="w-full rounded-lg bg-red-700 py-2 font-bold text-white hover:bg-red-600 disabled:opacity-40">
-            {busy ? 'Rolando…' : `Usar ${escolha.nome}`}
+            {busy ? 'Rolando…' : escolha.id === 'sacar' && armaUid
+              ? `${armasDaFicha(actor).find((x) => x.uid === armaUid)?.naMao ? 'Guardar' : 'Sacar'} (ação Parcial)`
+              : `Usar ${escolha.nome}`}
           </button>
         </div>
       )}
       {resultado && <p className="rounded border border-zinc-700 bg-zinc-950 p-2 text-xs text-zinc-200">{resultado}</p>}
       <button type="button" onClick={onBack} className="w-full rounded-lg bg-zinc-800 py-1.5 text-xs font-bold hover:bg-zinc-700">← Voltar</button>
+    </div>
+  );
+}
+
+/** Sacar ou guardar: as armas da ficha com desenho, separadas entre "na mão" e "guardadas". */
+function EscolherArma({ actor, valor, onEscolher }) {
+  const armas = armasDaFicha(actor);
+  if (!armas.length) return <p className="text-[11px] text-zinc-500">Nenhuma arma na ficha (aba Equipamento).</p>;
+  const livres = maosLivres(actor);
+  return (
+    <div className="space-y-1">
+      <p className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">✋ Mãos livres: {livres} de 2 · toque na arma</p>
+      <div className="grid grid-cols-3 gap-1.5">
+        {armas.map((x) => {
+          const motivo = x.naMao ? '' : motivoNaoSaca(actor, x.uid);
+          return (
+            <button key={x.uid} type="button" disabled={Boolean(motivo)} onClick={() => onEscolher(x.uid)} title={motivo || (x.naMao ? 'Guardar' : 'Sacar')}
+              className={`flex flex-col items-center rounded-lg border p-1 text-center disabled:opacity-40 ${valor === x.uid ? 'border-red-500 bg-red-950/50' : x.naMao ? 'border-red-800 bg-zinc-900' : 'border-dashed border-zinc-600 bg-zinc-950'}`}>
+              <ArteArma arma={x.arma} tamanho={40} />
+              <span className="w-full truncate text-[10px] font-bold">{x.arma.nome}</span>
+              <span className={`text-[9px] font-bold ${x.naMao ? 'text-red-300' : 'text-zinc-500'}`}>{x.naMao ? '✋ na mão' : `🎒 guardada${x.ocupa > 1 ? ' · 2 mãos' : ''}`}</span>
+            </button>
+          );
+        })}
+      </div>
     </div>
   );
 }

@@ -1,3 +1,4 @@
+import { TESTES_SOCIAIS, valoresSociais } from '../data/Sociais';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import InvocacoesPanel from './InvocacoesPanel.jsx';
@@ -34,12 +35,15 @@ import { ARMAS, ARMADURAS, GRUPOS_DE_ARMA, METROS_POR_BLOCO, findArmor, resolveW
 import { figureFor } from '../data/Aparencias';
 import { ELEMENTOS, PODERES_VERSATEIS, efeitosDoPoder, findEfeito, usaEfeitos, validarEfeitos, validarVersatilidade } from '../data/Efeitos';
 import { spawnPoints } from '../../../canvas/Spawn';
+import ArteArma from './ArteArma.jsx';
 import { uid } from '../../../services/Uid';
 import { CLAS_E_HIJUTSUS, GRADUACOES, TODOS_CLAS, VILAS } from '../data/Ficha';
 import { missingPrereqs } from '../data/PreRequisitos';
 import { trackedUpdate } from '../../../services/Undo';
 import { useLiberacoes } from '../../../services/RegrasMesa';
-import { kikaichuuStatus } from '../services/Jutsus';
+import { jutsuList, jutsuParams, kikaichuuStatus } from '../services/Jutsus';
+import { limparTexto } from '../services/JutsuTexto';
+import { deslocamentoMetros } from '../services/Movement';
 import { ITENS_GERAIS, SERVICOS, compartimentos, findItem } from '../data/Itens';
 
 const NC_DEFAULT = 4;
@@ -172,10 +176,11 @@ const formatError = (error) => error?.message || 'Não foi possível salvar a fi
  *  - Fora da mesa (foraDaMesa): só a ficha completa, numa página (Minhas fichas).
  *    fichaId = ficha salva para editar; sem fichaId = ficha nova.
  */
-export default function CharacterSheet({ roomId, playerId, playerName, onRoll, foraDaMesa = false, fichaId = null, onFechar, onSalvo }) {
+export default function CharacterSheet({ roomId, playerId, playerName, onRoll, foraDaMesa = false, fichaId = null, onFechar, onSalvo, abaPedida = null }) {
   const [character, setCharacter] = useState(null);
   const [draft, setDraft] = useState(null);
-  const [activeTab, setActiveTab] = useState('identidade');
+  const [activeTab, setActiveTab] = useState(abaPedida?.aba || 'identidade');
+  // Painel da direita: a aba Jutsus abre a ficha em Poderes; a aba Ficha volta para o começo.
   // Ajuda nas abas: começa ligada; quem já conhece pode desligar (vale só neste aparelho).
   const [ajuda, setAjuda] = useState(() => {
     try { return window.localStorage.getItem('vtt_ficha_ajuda') !== '0'; } catch { return true; }
@@ -188,10 +193,17 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [gerandoPdf, setGerandoPdf] = useState(false); // ficha oficial em PDF
   const [placing, setPlacing] = useState(false);
   const [figureDraft, setFigureDraft] = useState({}); // aparência de corpo inteiro (ainda não aplicada)
   const [savingFigure, setSavingFigure] = useState(false);
   const [expanded, setExpanded] = useState(false); // ficha completa sobreposta ao tabuleiro
+  // Painel da direita: Jutsus abre a ficha completa já em Poderes (onde ficam as técnicas).
+  useEffect(() => {
+    if (!abaPedida?.aba) return;
+    setActiveTab(abaPedida.aba);
+    if (abaPedida.aba === 'poderes') setExpanded(true);
+  }, [abaPedida]);
   const [comIA, setComIA] = useState(false); // ajuda da IA (sugestão vai para o rascunho)
   const [verVersoes, setVerVersoes] = useState(false); // histórico de versões salvas
   const [roomInfo, setRoomInfo] = useState(null); // gm_id e grid_size da mesa
@@ -199,13 +211,33 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
 
   const isGM = Boolean(roomInfo && playerId && roomInfo.gm_id === playerId);
   // O Mestre pode abrir a ficha de qualquer jogador da mesa (para conferir, liberar regras, ajustar).
-  const [verFichaId, setVerFichaId] = useState('');
+  // Várias fichas na mesma mesa (o Mestre com os personagens dele, ou um jogador com mais de um):
+  // a escolhida fica guardada neste navegador, por mesa.
+  const chaveFicha = `vtt_minha_ficha_${roomId}`;
+  const [verFichaId, setVerFichaIdBruto] = useState(() => {
+    try { return (!foraDaMesa && roomId && window.localStorage.getItem(`vtt_minha_ficha_${roomId}`)) || ''; } catch { return ''; }
+  });
+  const setVerFichaId = (id) => {
+    setVerFichaIdBruto(id);
+    // Só guarda a escolha entre os SEUS personagens (abrir a ficha de um jogador não fica guardado).
+    const minha = !id || fichasMesa.some((f) => f.id === id && f.owner_id === playerId);
+    try { if (id && minha) window.localStorage.setItem(chaveFicha, id); else if (minha) window.localStorage.removeItem(chaveFicha); } catch { /* sem localStorage */ }
+  };
   const [fichasMesa, setFichasMesa] = useState([]);
-  useEffect(() => {
-    if (!isGM) return;
-    supabase.from('characters').select('id, name, owner_id, attributes').eq('room_id', roomId).eq('is_npc', false).order('created_at', { ascending: true })
+  const carregarFichasMesa = useCallback(() => {
+    if (!roomId || foraDaMesa || !playerId) return;
+    let query = supabase.from('characters').select('id, name, owner_id, attributes').eq('room_id', roomId).eq('is_npc', false);
+    if (!isGM) query = query.eq('owner_id', playerId); // jogador só escolhe entre as próprias
+    query.order('created_at', { ascending: true })
       .then(({ data: rows }) => setFichasMesa((rows || []).filter((row) => !ehCriatura(row))));
-  }, [isGM, roomId, character?.id]);
+  }, [isGM, roomId, playerId, foraDaMesa]);
+  useEffect(() => { carregarFichasMesa(); }, [carregarFichasMesa, character?.id]);
+  // A ficha guardada saiu da mesa (ou foi apagada): volta para a primeira.
+  useEffect(() => {
+    if (verFichaId && fichasMesa.length && !fichasMesa.some((f) => f.id === verFichaId)) setVerFichaId('');
+  }, [fichasMesa]); // eslint-disable-line react-hooks/exhaustive-deps
+  const minhasNaMesa = fichasMesa.filter((f) => f.owner_id === playerId);
+  const dosOutros = fichasMesa.filter((f) => f.owner_id !== playerId);
 
   // Carrega a mesa (para saber quem é o Mestre) e o catálogo personalizado,
   // e acompanha em tempo real quando o Mestre cria algo novo.
@@ -796,6 +828,100 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
   if (loading) return <div className="p-4 text-sm text-zinc-400">Carregando ficha do Shinobi no Sho...</div>;
   if (!draft) return <div className="p-4 text-sm text-red-300">{error || 'Não foi possível preparar a ficha.'}<button onClick={loadCharacter} className="mt-3 block rounded bg-zinc-800 px-3 py-2">Tentar novamente</button></div>;
 
+  // ---------- Ficha oficial em PDF (services/FichaPdf.js) ----------
+  // (hpMax, ckMax etc. são lidos só no clique, então podem ser declarados mais abaixo.)
+  const montarDadosPdf = () => {
+    const id = data.identidade || {};
+    const meio = (v) => halfRoundedUp(v);
+    const num = (v) => Number(v || 0);
+    const iniciativa = (derivedSkills.prontidao || 0) + num(attributes.agilidade) + (aptitudeDetails.some((a) => a.nome === 'Diligente') ? 3 : 0);
+    const desloc = deslocamentoMetros({ ...(character || {}), attributes: data, overrides: draft?.overrides });
+    const nomeApt = (item) => {
+      const nome = findAptitude(item.id, aptitudesCatalog)?.nome || item.id;
+      return item.complemento ? `${nome}: ${item.complemento}` : nome;
+    };
+    const ficha = { attributes: data };
+    const lista = jutsuList(ficha);
+    const comp = compartimentos(Array.isArray(data.inventario) ? data.inventario : []);
+    const ACAO = { padrao: 'Padrão', movimento: 'Movimento', parcial: 'Parcial', completa: 'Completa', livre: 'Livre', reacao: 'Reação' };
+    const alvoDe = (ef) => (ef.ataque === 'area' ? `Área${ef.area ? ` (${ef.area})` : ''}` : ef.ataque === 'cadeia' ? 'Vários (cadeia)' : ef.ataque === 'alvo' ? '1 alvo' : ef.alcance === 'pessoal' ? 'Você' : '-');
+    const alcanceDe = (ef, p) => (ef.alcance === 'pessoal' ? 'Pessoal' : ef.alcance === 'toque' ? 'Toque' : p.alcanceM ? `${p.alcanceM} m (${Math.max(1, Math.floor(p.alcanceM / METROS_POR_BLOCO))} bl.)` : '-');
+    return {
+      nome: draft.name,
+      cla: [draft.clan, data.segundo_cla].filter(Boolean).join(' / '),
+      nivelShinobi: draft.rank || 'Genin',
+      nc: draft.level || NC_DEFAULT,
+      idade: id.idade, genero: id.genero, tendencia: id.tendencia, alturaPeso: id.altura_peso,
+      vilaOrigem: id.vila_origem || draft.village, vilaAtuante: draft.village,
+      atributos: Object.fromEntries(ATTRIBUTES.map(({ key }) => [key, num(attributes[key])])),
+      vidaTotal: hpMax, vidaAtual: hpNow, chakraTotal: ckMax, chakraAtual: ckNow,
+      iniciativa: `+${iniciativa}`,
+      reacao: defenseValues?.esquiva?.dificuldade ?? 9 + num(combatTotals.esq),
+      deslocamento: `${String(desloc).replace('.', ',')} m`,
+      armadura: { nome: armor.id === 'nenhuma' ? '' : armor.nome, dureza: armor.durezaCorpo || '-', absorcao: armor.absorcao || 0 },
+      carisma: num(social.carisma), manipulacao: num(social.manipulacao),
+      // Perícias sociais (Livro Básico, págs. 54–55).
+      sociais: valoresSociais({ social, attributes, pericias: derivedSkills }),
+      combate: Object.fromEntries(COMBAT.map((c) => [c.key, { total: combatTotals[c.key], base: num(combatBase[c.key] ?? 3), atrib: num(attributes[c.attr]) }])),
+      pericias: Object.fromEntries(SKILLS.map((sk) => [sk.key, { total: derivedSkills[sk.key], pontos: num(skillSpending[sk.key]), meio: meio(attributes[sk.attr]) }])),
+      anotacoes: [data.concept && `Conceito: ${data.concept}`, data.history && `História: ${data.history}`].filter(Boolean).join('   '),
+      inventario: [
+        ...(Array.isArray(data.inventario) ? data.inventario : []).map((e) => {
+          const info = findItem(e.id) || e;
+          return { nome: info.nome || e.id, qtd: e.qtd, comp: info.porComp ? Math.ceil(num(e.qtd) / info.porComp) : '', anot: info.descricao || '' };
+        }),
+        ...weaponItems.map((w) => ({ nome: resolveWeapon(w)?.nome || w.nome, qtd: w.quantidade || 1, comp: '', anot: 'arma' })),
+      ],
+      compUsados: `${comp.ocupados} (livres ${3 + comp.fornecidos})`,
+      ryos: draft.ryo ?? '',
+      pontosPoder: POWER_TOTAL, pontosGastos: powerSpent,
+      poderes: powerList.map((p) => ({
+        nome: p.name || powersCatalog.find((c) => c.id === p.id)?.nome || p.id,
+        nivel: p.level || 1,
+        efeitos: (Array.isArray(p.efeitos) ? p.efeitos : []).map((e) => findEfeito(e)?.nome || e).join(', ') || (Array.isArray(p.jutsus) ? p.jutsus.join(', ') : ''),
+      })),
+      aptidoes: {
+        gratuitas: freeAptList.filter((a) => a.id).map(nomeApt),
+        extras: extraAptList.filter((a) => a.id).map((a) => ({ nome: nomeApt(a), pts: 2 })),
+      },
+      calcJutsus: lista.filter((j) => j.efeito?.dano != null).map((j) => {
+        const p = jutsuParams(j, j.nivelPoder);
+        return { nome: j.nome, custo: p.custo, nivel: j.nivelPoder, dureza: p.dureza, danoElemental: ELEMENTOS[j.poderId]?.danoBonus ? `+${ELEMENTOS[j.poderId].danoBonus}` : '-', bonus: '-', danoBase: p.dano ?? '-' };
+      }),
+      // Armas da ficha primeiro; o ataque desarmado vai por último (a tabela tem 4 linhas).
+      armados: [...weaponsResolved.filter((w) => w.uid !== 'desarmado'), ...weaponsResolved.filter((w) => w.uid === 'desarmado')].flatMap(({ item, arma }) => attackModes(arma, { ...attackContext, quantidade: item.quantidade, duasMaos: item.duasMaos })
+        .map((m) => ({ nome: `${arma.nome} (${m.tipo === 'cc' ? 'CC' : 'CD'})`, dano: arma.danoFixo ?? arma.dano, bonus: m.formula || '', alcance: `${m.alcanceM} m`, critico: `${m.critico || 15}-16`, dureza: arma.dureza || '-', danoBase: m.danoBase }))),
+      jutsus: lista.map((j) => {
+        const ef = j.efeito || {};
+        const p = jutsuParams(j, j.nivelPoder);
+        const evo = (j.evolucoes || []).map((e) => `Nv ${e.nivel}: ${e.texto}`).join(' ');
+        return {
+          nome: j.nome, acao: ACAO[ef.acao || 'padrao'] || ef.acao, nivel: j.nivelPoder,
+          alvo: alvoDe(ef), dano: p.dano ?? '-', alcance: alcanceDe(ef, p),
+          duracao: ef.duracao || (ef.fica ? 'Contínua' : 'Instantânea'),
+          efeitos: `${ef.nome || ''}${j.poderNome ? ` (${j.poderNome})` : ''}`,
+          custo: `${p.custo} CK`,
+          descricao: [limparTexto(ef.resumo || '') || ef.resumo, evo, ef.pagina ? `(pág. ${ef.pagina})` : ''].filter(Boolean).join(' '),
+        };
+      }),
+    };
+  };
+  const baixarPdf = async () => {
+    if (gerandoPdf) return;
+    setGerandoPdf(true);
+    setError('');
+    try {
+      const { baixarFichaPdf } = await import('../services/FichaPdf.js');
+      await baixarFichaPdf(montarDadosPdf());
+    } catch (e) {
+      console.error(e);
+      setError(`Não consegui gerar o PDF: ${e.message || e}`);
+    } finally {
+      setGerandoPdf(false);
+    }
+  };
+
+
   const tabs = [
     ['identidade', 'Identidade'], ['atributos', 'Atributos'], ['pericias', 'Perícias'], ['combate', 'Combate'], ['poderes', 'Poderes'], ['equipamento', 'Equipamento'], ['recursos', 'Recursos'],
   ];
@@ -878,6 +1004,7 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
           <div className="flex items-center gap-2">
             <span className="rounded border border-red-900 bg-red-950/60 px-2 py-1 text-xs font-bold text-red-300">NC {draft.level || NC_DEFAULT}</span>
             <button onClick={() => setComIA(true)} className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs font-bold text-zinc-200 hover:border-red-600 hover:text-white" title="Peça ajuda à IA em qualquer parte da ficha; você vê o antes e o depois">✨ IA</button>
+            <button onClick={baixarPdf} disabled={gerandoPdf} className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs font-bold text-zinc-200 hover:border-red-600 hover:text-white disabled:opacity-50" title="Baixar a ficha oficial do Shinobi no Sho preenchida (PDF para imprimir ou mandar para o Mestre)">{gerandoPdf ? '…' : '📄 PDF'}</button>
             {<button onClick={() => setVerVersoes(true)} className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs font-bold text-zinc-200 hover:border-red-600 hover:text-white" title="Voltar para uma versão salva antes">🕘 Versões</button>}
             <button onClick={alternarAjuda} className={`rounded border px-2 py-1 text-xs font-bold ${ajuda ? 'border-sky-600 bg-sky-950/60 text-sky-200' : 'border-zinc-700 bg-zinc-900 text-zinc-400 hover:text-white'}`} title="Mostrar ou esconder a explicação de cada aba">❓ Ajuda</button>
             <button onClick={() => (foraDaMesa ? onFechar?.() : setExpanded(false))} className="rounded border border-zinc-700 bg-zinc-900 px-3 py-1 text-xs font-bold text-zinc-300 hover:border-red-600 hover:text-white" title={foraDaMesa ? 'Voltar para Minhas fichas' : 'Voltar para o modo compacto (Esc)'}>✕ Fechar</button>
@@ -989,6 +1116,15 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
               ) : <div className={`${inputClass} text-zinc-400`}>NC {ncAtual} (o Mestre sobe o nível)</div>}
             </Field>
           </div>
+          {/* Campos da ficha oficial (vão para o PDF). */}
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+            {[['idade', 'Idade', 'Ex.: 12 anos'], ['genero', 'Gênero', 'Ex.: Masculino'], ['vila_origem', 'Vila de origem', 'Se for outra'],
+              ['tendencia', 'Tendência', 'Ex.: Neutro'], ['altura_peso', 'Altura & peso', 'Ex.: 1,50 m · 42 kg']].map(([k, rotulo, dica]) => (
+              <Field key={k} label={rotulo}>
+                <input value={data.identidade?.[k] || ''} onChange={(e) => updateNested('identidade', k, e.target.value)} className={inputClass} placeholder={dica} />
+              </Field>
+            ))}
+          </div>
           <Field label="Conceito"><textarea value={data.concept || ''} onChange={(e) => updateData('concept', e.target.value)} className={`${inputClass} min-h-16 resize-y`} placeholder="Quem é seu personagem? Qual seu estilo?" /></Field>
           <Field label="História"><textarea value={data.history || ''} onChange={(e) => updateData('history', e.target.value)} className={`${inputClass} min-h-24 resize-y`} placeholder="Família, objetivos, passado..." /></Field>
           <div className="rounded border border-zinc-800 bg-zinc-900/70 p-3 text-xs text-zinc-400">Todo personagem começa no <b className="text-zinc-200">NC 4 · Genin</b>. Cada nível a mais dá <b className="text-zinc-200">+6 em Atributos, +4 em Perícias e +2 em Poderes</b> (pág. 31). {isGM ? 'Use o + do Nível de Campanha para subir o personagem e depois salve a ficha.' : 'Quando o Mestre subir seu nível, os pontos novos aparecem aqui na ficha.'}</div>
@@ -1001,7 +1137,7 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
             <div><p className="text-sm font-semibold">{attr.label}</p><p className="text-[10px] text-zinc-500">{attr.short}</p></div>
             <div className="flex items-center gap-2"><button onClick={() => updateNested('attributes', attr.key, Math.max(0, Number(attributes[attr.key] || 0) - 1))} className={stepButton}>−</button><span className="w-6 text-center font-black tabular-nums">{attributes[attr.key] || 0}</span><button disabled={attributeSpent >= ATTR_TOTAL || Number(attributes[attr.key] || 0) >= ncAtual} onClick={() => updateNested('attributes', attr.key, Math.min(ncAtual, Number(attributes[attr.key] || 0) + 1))} className={stepButton}>+</button></div>
           </div>)}
-          <div className="rounded border border-zinc-800 bg-zinc-900 p-3"><PointsBar label="Pontos Sociais" spent={socialSpent} total={SOCIAL_TOTAL} />{['carisma', 'manipulacao'].map((key) => <div key={key} className="mt-2 flex items-center justify-between text-sm"><span className="capitalize">{key}</span><div className="flex items-center gap-2"><button onClick={() => updateNested('social', key, Math.max(0, Number(social[key] || 0) - 1))} className={stepButton}>−</button><b>{social[key] || 0}</b><button disabled={socialSpent >= SOCIAL_TOTAL || Number(social[key] || 0) >= limiteMetade} onClick={() => updateNested('social', key, Math.min(limiteMetade, Number(social[key] || 0) + 1))} className={stepButton}>+</button></div></div>)}</div>
+          <div className="rounded border border-zinc-800 bg-zinc-900 p-3"><PointsBar label="Pontos Sociais" spent={socialSpent} total={SOCIAL_TOTAL} /><p className="mt-1 text-[11px] text-zinc-500">Os testes sociais (Blefar, Intimidação, Barganha…) ficam na aba Perícias.</p>{['carisma', 'manipulacao'].map((key) => <div key={key} className="mt-2 flex items-center justify-between text-sm"><span>{key === 'carisma' ? 'Carisma' : 'Manipulação'}</span><div className="flex items-center gap-2"><button onClick={() => updateNested('social', key, Math.max(0, Number(social[key] || 0) - 1))} className={stepButton}>−</button><b>{social[key] || 0}</b><button disabled={socialSpent >= SOCIAL_TOTAL || Number(social[key] || 0) >= limiteMetade} onClick={() => updateNested('social', key, Math.min(limiteMetade, Number(social[key] || 0) + 1))} className={stepButton}>+</button></div></div>)}</div>
         </section>}
 
         {activeTab === 'pericias' && <section className="space-y-3">
@@ -1014,6 +1150,7 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
               <div className="flex items-center justify-between gap-2"><div><p className="text-sm font-semibold">{skill.label} {skill.trained && <span className="text-[9px] text-amber-400">TREINADA</span>}</p><p className="text-[10px] text-zinc-500">½ {ATTRIBUTES.find((a) => a.key === skill.attr)?.short} ({halfRoundedUp(attributes[skill.attr])}){locked ? ' · indisponível no NC 4' : ''}</p></div><div className="flex items-center gap-2"><span className="w-6 text-center text-sm font-black text-red-300">{locked || (skill.trained && spent < 1) ? '—' : derivedSkills[skill.key]}</span><button disabled={locked || spent <= 0} onClick={() => updateNested('skill_spending', skill.key, Math.max(0, spent - 1))} className={stepButton}>−</button><span className="w-4 text-center text-xs">{spent}</span><button disabled={locked || spent >= limiteMetade || skillSpent >= SKILL_TOTAL} onClick={() => updateNested('skill_spending', skill.key, Math.min(limiteMetade, spent + 1))} className={stepButton}>+</button></div></div>
             </div>;
           })}
+          <TestesSociais social={social} attributes={attributes} pericias={derivedSkills} onRoll={rollTest} />
         </section>}
 
         {activeTab === 'combate' && <section className="space-y-3">
@@ -1053,12 +1190,21 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
                 if (permError) alert('Erro ao salvar a permissão: ' + permError.message);
                 else setCharacter((c) => ({ ...c, attributes }));
               }}
+              onContrato={async (especie) => {
+                updateData('contrato', especie);
+                const { data: fresh } = await supabase.from('characters').select('attributes').eq('id', character.id).single();
+                const attributes = { ...(fresh?.attributes || character.attributes || {}), contrato: especie };
+                const { error: cErr } = await supabase.from('characters').update({ attributes }).eq('id', character.id);
+                if (cErr) alert('Erro ao salvar o contrato: ' + cErr.message);
+                else setCharacter((c) => ({ ...c, attributes }));
+              }}
             />
           )}
         </section>}
 
         {activeTab === 'equipamento' && <section className="space-y-3">
           <EquipmentEditor
+            nasMaos={Array.isArray(equipment.nasMaos) ? equipment.nasMaos : []}
             weaponItems={weaponItems}
             weaponsResolved={weaponsResolved}
             armorId={armor.id}
@@ -1128,24 +1274,54 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
   const compactSheet = (
     <div className="flex h-full flex-col overflow-hidden bg-zinc-950 text-zinc-100">
       <div className="border-b border-zinc-800 p-3">
-        <div className="flex items-start justify-between gap-2">
-          <div className="min-w-0">
-            <h2 className="truncate text-lg font-black">{character?.name || 'Sem personagem'}</h2>
-            {character && <p className="truncate text-xs text-zinc-500">{[character.clan, character.rank, character.village].filter(Boolean).join(' · ')}</p>}
+        {/* Cartão do personagem (design do Canva): retrato, nome, Vida e Chakra. */}
+        <div className="flex gap-3">
+          <RetratoFicha character={character} />
+          <div className="min-w-0 flex-1">
+            <div className="flex items-start justify-between gap-2">
+              <h2 className="titulo-shinobi truncate text-xl leading-tight text-zinc-50">{character?.name || 'Sem personagem'}</h2>
+              <span className="shrink-0 rounded border border-red-900 bg-red-950/60 px-1.5 py-0.5 text-[11px] font-bold text-red-300">NC {draft.level || NC_DEFAULT}</span>
+            </div>
+            {character && <p className="truncate text-[11px] font-bold uppercase tracking-wide text-zinc-500">{[character.clan, character.rank, character.village].filter(Boolean).join(' · ')}</p>}
+            {character && (
+              <div className="mt-1.5 space-y-1">
+                <BarraCartao rotulo="VIDA" atual={hpNow} max={hpMax} cor="bg-red-600" />
+                <BarraCartao rotulo="CHAKRA" atual={ckNow} max={ckMax} cor="bg-sky-500" />
+              </div>
+            )}
           </div>
-          <span className="shrink-0 rounded border border-red-900 bg-red-950/60 px-2 py-1 text-xs font-bold text-red-300">NC {draft.level || NC_DEFAULT}</span>
         </div>
-        {isGM && fichasMesa.some((f) => f.owner_id !== playerId) && (
+        {(minhasNaMesa.length > 1 || (isGM && dosOutros.length > 0)) && (
           <label className="mt-2 block text-[11px] font-bold text-zinc-400">
-            Ver ficha de
-            <select value={verFichaId} onChange={(e) => setVerFichaId(e.target.value)}
+            {minhasNaMesa.length > 1 ? 'Ficha em uso' : 'Ver ficha de'}
+            <select value={verFichaId} onChange={(e) => setVerFichaId(e.target.value)} onFocus={carregarFichasMesa}
+              title="Escolha qual ficha aparece aqui. Seus personagens: você usa e edita. Dos jogadores (Mestre): para conferir e ajustar."
               className="mt-0.5 w-full rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs text-zinc-100">
-              <option value="">Minha ficha</option>
-              {fichasMesa.filter((f) => f.owner_id !== playerId).map((f) => <option key={f.id} value={f.id}>{f.name || 'Sem nome'}</option>)}
+              {minhasNaMesa.length <= 1 && <option value="">Minha ficha</option>}
+              {minhasNaMesa.length > 1 && (
+                <optgroup label="Meus personagens">
+                  {minhasNaMesa.map((f, i) => <option key={f.id} value={i === 0 ? '' : f.id}>{f.name || 'Sem nome'}</option>)}
+                </optgroup>
+              )}
+              {isGM && dosOutros.length > 0 && (
+                <optgroup label="Fichas dos jogadores">
+                  {dosOutros.map((f) => <option key={f.id} value={f.id}>{f.name || 'Sem nome'}</option>)}
+                </optgroup>
+              )}
             </select>
           </label>
         )}
-        <button onClick={() => setExpanded(true)} className="mt-3 w-full rounded border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm font-bold text-zinc-200 transition hover:border-red-600 hover:text-white">⤢ {character ? 'Abrir ficha completa' : 'Criar personagem'}</button>
+        {!foraDaMesa && (
+          <a href="/fichas/shinobi" target="_blank" rel="noreferrer"
+            title="Abre Minhas fichas em outra aba: crie a ficha lá e peça para trazer para esta mesa (o Mestre aceita)."
+            className="mt-1.5 inline-block text-[11px] font-bold text-zinc-500 underline-offset-2 hover:text-red-300 hover:underline">
+            ➕ Criar outra ficha para esta mesa
+          </a>
+        )}
+        <div className="mt-3 flex gap-1.5">
+          <button onClick={() => setExpanded(true)} className="flex-1 rounded border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm font-bold text-zinc-200 transition hover:border-red-600 hover:text-white">⤢ {character ? 'Abrir ficha completa' : 'Criar personagem'}</button>
+          {character && <button onClick={baixarPdf} disabled={gerandoPdf} title="Baixar a ficha oficial preenchida em PDF" className="shrink-0 rounded border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm font-bold text-zinc-200 transition hover:border-red-600 hover:text-white disabled:opacity-50">{gerandoPdf ? '…' : '📄 PDF'}</button>}
+        </div>
       </div>
 
       <div className="flex-1 space-y-3 overflow-y-auto p-3">
@@ -1155,20 +1331,35 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
         {!character && <div className="rounded border border-amber-800/70 bg-amber-950/30 p-3 text-xs text-amber-100">Você ainda não tem um personagem nesta mesa. Abra a ficha completa para criar seu Genin.</div>}
 
         {character && <>
-          <ResourceBar label="Vitalidade" now={hpNow} max={hpMax} color="bg-emerald-500" onAdjust={(delta) => adjustResource('hp_current', 'hp_max', delta)} />
-          <ResourceBar label="Chakra" now={ckNow} max={ckMax} color="bg-sky-500" onAdjust={(delta) => adjustResource('chakra_current', 'chakra_max', delta)} />
+          <AjusteRapido rotulo="Vida" onAdjust={(delta) => adjustResource('hp_current', 'hp_max', delta)} />
+          <AjusteRapido rotulo="Chakra" onAdjust={(delta) => adjustResource('chakra_current', 'chakra_max', delta)} />
+
+          <div>
+            <p className="mb-1 flex items-baseline justify-between text-[10px] font-bold uppercase tracking-wider text-zinc-500">
+              <span>Atributos</span><span className="font-normal normal-case">toque para rolar · 2d8 + valor</span>
+            </p>
+            <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 rounded border border-zinc-800 bg-zinc-900 px-2 py-1.5">
+              {ATTRIBUTES.map((attr) => (
+                <button key={attr.key} onClick={() => rollTest(attr.label, attributes[attr.key])} title={`Rolar ${attr.label}: 2d8 + ${attributes[attr.key] || 0}`}
+                  className="flex items-center justify-between border-b border-zinc-800/70 py-1 text-left text-xs hover:text-red-300">
+                  <span className="text-zinc-300">{attr.label}</span><b className="tabular-nums text-zinc-50">{attributes[attr.key] || 0}</b>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <TestesSociais compacto social={social} attributes={attributes} pericias={derivedSkills} onRoll={rollTest} />
+
+          <JutsusConhecidos character={character} onFora={() => {
+            setNotice('Jutsus se usam no seu turno de combate. A regra completa está na ficha, aba Poderes.');
+            setActiveTab('poderes');
+            setExpanded(true);
+          }} />
 
           <button onClick={rollInitiative} className="w-full rounded border border-red-900 bg-red-950/50 px-3 py-2 text-sm font-bold text-red-200 hover:bg-red-900/60">🎲 Iniciativa</button>
 
           <AttackPanel compact weaponsResolved={weaponsResolved} attackContext={attackContext} onAttack={rollAttack} lastAttack={lastAttack} onClear={() => setLastAttack(null)} />
           <DefensePanel compact defenses={defenseValues} armor={armor} onRoll={rollDefense} />
-
-          <div>
-            <p className="mb-1 text-[10px] font-bold uppercase tracking-wider text-zinc-500">Testes rápidos · 2d8 + precisão</p>
-            <div className="grid grid-cols-2 gap-1">
-              {ATTRIBUTES.map((attr) => <button key={attr.key} onClick={() => rollTest(attr.label, attributes[attr.key])} className="flex items-center justify-between rounded border border-zinc-800 bg-zinc-900 px-2 py-1.5 text-xs hover:border-red-700"><span>{attr.label}</span><b className="tabular-nums text-red-300">+{attributes[attr.key] || 0}</b></button>)}
-            </div>
-          </div>
 
           <ModesPanel modes={normalizeModes(character.active_modes)} onAdd={addMode} onRemove={removeMode} onUpdate={isGM ? updateMode : undefined} />
 
@@ -1749,16 +1940,74 @@ function ModesPanel({ modes, onAdd, onRemove, onUpdate }) {
   </div>;
 }
 
-function ResourceBar({ label, now, max, color, onAdjust }) {
-  const percent = max > 0 ? Math.min(100, Math.max(0, (now / max) * 100)) : 0;
-  return <div className="rounded border border-zinc-800 bg-zinc-900 p-2">
-    <div className="mb-1 flex items-center justify-between text-xs"><span className="font-bold text-zinc-300">{label}</span><span className="font-black tabular-nums">{now}/{max}</span></div>
-    <div className="mb-2 h-2 overflow-hidden rounded-full bg-zinc-800"><div className={`h-full rounded-full ${color} transition-all`} style={{ width: `${percent}%` }} /></div>
-    <div className="grid grid-cols-4 gap-1">
-      {[-5, -1, 1, 5].map((delta) => <button key={delta} onClick={() => onAdjust(delta)} className="rounded border border-zinc-700 bg-zinc-950 py-1 text-xs font-bold text-zinc-300 hover:border-red-600">{delta > 0 ? `+${delta}` : delta}</button>)}
+/** Retrato do cartão: a figura do token (aparência) ou a imagem do personagem; sem imagem, as iniciais. */
+function RetratoFicha({ character }) {
+  const url = character?.attributes?.figure?.url || character?.avatar_url || '';
+  const nome = character?.name || '?';
+  return (
+    <div className="h-20 w-16 shrink-0 overflow-hidden rounded-lg border-2 border-red-800 bg-zinc-800 bg-cover"
+      style={url ? { backgroundImage: `url("${url}")`, backgroundSize: '200%', backgroundPosition: '50% 6%' } : undefined}>
+      {!url && <span className="flex h-full items-center justify-center text-lg font-black text-zinc-400">{nome.slice(0, 2).toUpperCase()}</span>}
     </div>
-  </div>;
+  );
 }
+
+/** Barra do cartão (Vida/Chakra), como no Canva. */
+function BarraCartao({ rotulo, atual, max, cor }) {
+  const pct = max > 0 ? Math.min(100, Math.max(0, (atual / max) * 100)) : 0;
+  return (
+    <div className="flex items-center gap-1.5">
+      <span className="w-12 shrink-0 text-[9px] font-black tracking-wider text-zinc-400">{rotulo}</span>
+      <span className="h-2 flex-1 overflow-hidden rounded-full bg-zinc-800"><span className={`block h-full rounded-full ${cor} transition-all`} style={{ width: `${pct}%` }} /></span>
+      <span className="w-12 shrink-0 text-right text-[11px] font-black tabular-nums text-zinc-100">{atual}/{max}</span>
+    </div>
+  );
+}
+
+/** Ajuste rápido de Vida ou Chakra (−5 −1 +1 +5), numa linha só. */
+function AjusteRapido({ rotulo, onAdjust }) {
+  return (
+    <div className="flex items-center gap-1">
+      <span className="w-12 shrink-0 text-[10px] font-bold uppercase tracking-wider text-zinc-500">{rotulo}</span>
+      {[-5, -1, 1, 5].map((delta) => (
+        <button key={delta} onClick={() => onAdjust(delta)} title={`${delta > 0 ? 'Somar' : 'Tirar'} ${Math.abs(delta)} de ${rotulo}`}
+          className="flex-1 rounded border border-zinc-700 bg-zinc-950 py-0.5 text-xs font-bold text-zinc-300 hover:border-red-600">{delta > 0 ? `+${delta}` : delta}</button>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * Jutsus conhecidos (design do Canva) com "Usar".
+ * Na vez do personagem, "Usar" abre o jutsu no menu do turno; fora da vez, mostra a regra (onFora).
+ */
+function JutsusConhecidos({ character, onFora }) {
+  const lista = useMemo(() => jutsuList(character), [character]);
+  if (!lista.length) return null;
+  const usar = (item) => {
+    const detail = { characterId: character.id, key: item.key, aceito: false };
+    window.dispatchEvent(new CustomEvent('vtt:usar-jutsu', { detail }));
+    if (!detail.aceito) onFora();
+  };
+  return (
+    <div>
+      <p className="mb-1 text-[10px] font-bold uppercase tracking-wider text-zinc-500">Jutsus conhecidos ({lista.length})</p>
+      <div className="max-h-56 space-y-1 overflow-y-auto pr-0.5">
+        {lista.map((item) => (
+          <div key={item.key} className="flex items-center gap-2 rounded border border-zinc-800 bg-zinc-900 px-2 py-1">
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-xs font-bold text-zinc-100">{item.nome}</span>
+              {item.poderNome && <span className="block truncate text-[10px] text-zinc-500">{item.poderNome}{item.nivelPoder ? ` · nível ${item.nivelPoder}` : ''}</span>}
+            </span>
+            <button type="button" onClick={() => usar(item)} title="Usar no seu turno (abre no menu do turno)"
+              className="shrink-0 rounded bg-red-700 px-2.5 py-1 text-[11px] font-black text-white shadow-[0_2px_0_#7d1a14] hover:bg-red-600">Usar</button>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 
 const inputClass = 'w-full rounded border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 outline-none transition focus:border-red-500';
 const stepButton = 'h-7 w-7 rounded border border-zinc-700 bg-zinc-950 text-sm font-bold text-zinc-200 hover:border-red-600 disabled:cursor-not-allowed disabled:opacity-30';
@@ -1805,8 +2054,8 @@ function ResourceCard({ label, value }) {
 
 const EMPTY_CUSTOM = { nome: '', dano: 2, ataque: 'cc', alcance: 0, critico: 15 };
 
-function EquipmentEditor({ weaponItems, weaponsResolved, armorId, hasHeavyArmorAptitude, attackContext, isGM, onChange }) {
-  const [pick, setPick] = useState('');
+function EquipmentEditor({ nasMaos = [], weaponItems, weaponsResolved, armorId, hasHeavyArmorAptitude, attackContext, isGM, onChange }) {
+  const [galeria, setGaleria] = useState(false); // escolher arma pelos desenhos
   const [custom, setCustom] = useState(null);
 
   const groups = ['simples', 'marcial'].flatMap((categoria) => Object.keys(GRUPOS_DE_ARMA)
@@ -1814,11 +2063,20 @@ function EquipmentEditor({ weaponItems, weaponsResolved, armorId, hasHeavyArmorA
     .map((grupo) => ({ categoria, grupo, armas: ARMAS.filter((a) => a.categoria === categoria && a.grupo === grupo) }))
     .filter((g) => g.armas.length));
 
-  const addWeapon = () => {
-    if (!pick) return;
-    const base = ARMAS.find((a) => a.id === pick);
-    onChange({ weapons: [...weaponItems, { uid: uid(), id: pick, quantidade: base?.unidades || null, duasMaos: false }] });
-    setPick('');
+  const addWeapon = (id) => {
+    const base = ARMAS.find((a) => a.id === id);
+    if (!base) return;
+    onChange({ weapons: [...weaponItems, { uid: uid(), id, quantidade: base.unidades || null, duasMaos: false }] });
+  };
+
+  // Nas mãos (pág. 266). Na ficha troca de graça; no combate com regras do livro o certo é a manobra Sacar (Parcial).
+  const ocupa = (item, arma) => (arma?.par || item?.duasMaos ? 2 : 1);
+  const maosUsadas = weaponsResolved.filter((e) => nasMaos.includes(e.uid)).reduce((t, e) => t + ocupa(e.item, e.arma), 0);
+  const alternarMao = (uidArma) => {
+    if (nasMaos.includes(uidArma)) { onChange({ nasMaos: nasMaos.filter((x) => x !== uidArma) }); return; }
+    const entrada = weaponsResolved.find((e) => e.uid === uidArma);
+    if (maosUsadas + ocupa(entrada?.item, entrada?.arma) > 2) { alert('Mãos cheias: guarde uma arma antes.'); return; }
+    onChange({ nasMaos: [...nasMaos, uidArma] });
   };
 
   const addCustom = () => {
@@ -1839,7 +2097,7 @@ function EquipmentEditor({ weaponItems, weaponsResolved, armorId, hasHeavyArmorA
   };
 
   const updateItem = (uid, changes) => onChange({ weapons: weaponItems.map((item) => (item.uid === uid ? { ...item, ...changes } : item)) });
-  const removeItem = (uid) => onChange({ weapons: weaponItems.filter((item) => item.uid !== uid) });
+  const removeItem = (uid) => onChange({ weapons: weaponItems.filter((item) => item.uid !== uid), nasMaos: nasMaos.filter((x) => x !== uid) });
 
   return (
     <div className="space-y-3 rounded border border-zinc-800 bg-zinc-900 p-3">
@@ -1848,19 +2106,36 @@ function EquipmentEditor({ weaponItems, weaponsResolved, armorId, hasHeavyArmorA
         <p className="mb-2 text-[10px] text-zinc-500">
           Dano base = metade da FOR (corpo a corpo) ou da DES (à distância), arredondada para cima, + dano da arma.
           Armas marciais sem a aptidão Usar Arma têm −3 de precisão. 1 bloco = {METROS_POR_BLOCO} m.
+          {' '}✋ Mãos: {maosUsadas}/2 em uso (armas em par ou com as duas mãos ocupam as duas).
         </p>
 
-        <div className="flex gap-1">
-          <select value={pick} onChange={(e) => setPick(e.target.value)} className={inputClass}>
-            <option value="">Escolher arma do livro…</option>
+        <button type="button" onClick={() => setGaleria((v) => !v)}
+          className={`w-full rounded-lg border px-3 py-2 text-sm font-bold transition ${galeria ? 'border-red-600 bg-red-950/40 text-red-200' : 'border-zinc-700 bg-zinc-950 text-zinc-200 hover:border-red-600'}`}>
+          {galeria ? '✕ Fechar a lista de armas' : '🗡️ Escolher arma do livro'}
+        </button>
+        {galeria && (
+          <div className="mt-2 max-h-[26rem] space-y-3 overflow-y-auto rounded-lg border border-zinc-800 bg-zinc-950 p-2">
             {groups.map((g) => (
-              <optgroup key={`${g.categoria}-${g.grupo}`} label={`${g.categoria === 'simples' ? 'Simples' : 'Marciais'} · ${GRUPOS_DE_ARMA[g.grupo]}`}>
-                {g.armas.map((a) => <option key={a.id} value={a.id}>{a.nome}{a.semDano ? '' : ` (${a.danoFixo != null ? `dano ${a.danoFixo}` : `+${a.dano}`})`}</option>)}
-              </optgroup>
+              <div key={`${g.categoria}-${g.grupo}`}>
+                <p className="mb-1 text-[10px] font-bold uppercase tracking-wider text-zinc-500">
+                  {g.categoria === 'simples' ? 'Simples' : 'Marciais'} · {GRUPOS_DE_ARMA[g.grupo]}
+                  {g.categoria === 'marcial' && <span className="font-normal normal-case"> (sem Usar Arma: −3 de precisão)</span>}
+                </p>
+                <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-4">
+                  {g.armas.map((a) => (
+                    <button key={a.id} type="button" onClick={() => addWeapon(a.id)} title={`Adicionar ${a.nome}${a.nota ? ` — ${a.nota}` : ''}`}
+                      className="flex flex-col items-center rounded-lg border border-zinc-700 bg-zinc-900 p-1.5 text-center transition hover:-translate-y-0.5 hover:border-red-600">
+                      <ArteArma arma={a} tamanho={48} />
+                      <span className="w-full truncate text-[11px] font-bold text-zinc-100">{a.nome}</span>
+                      <span className="text-[10px] text-red-300">{a.semDano ? 'sem dano' : a.danoFixo != null ? `dano ${a.danoFixo}` : `+${a.dano}${a.par || a.dupla ? '/+' + a.dano : ''}`}{a.tipo ? <span className="text-zinc-500"> · {a.tipo}</span> : null}</span>
+                      <span className="text-[9px] text-zinc-500">{a.preco}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
             ))}
-          </select>
-          <button type="button" onClick={addWeapon} disabled={!pick} className="shrink-0 rounded bg-red-700 px-3 text-sm font-bold text-white hover:bg-red-600 disabled:opacity-40">Adicionar</button>
-        </div>
+          </div>
+        )}
 
         {isGM && !custom && (
           <button type="button" onClick={() => setCustom({ ...EMPTY_CUSTOM })} className="mt-1 w-full rounded border border-dashed border-zinc-700 py-1 text-[11px] font-bold text-zinc-400 hover:border-red-600 hover:text-white">
@@ -1903,15 +2178,21 @@ function EquipmentEditor({ weaponItems, weaponsResolved, armorId, hasHeavyArmorA
           {weaponsResolved.filter((entry) => entry.uid !== 'desarmado').map(({ uid, item, arma }) => {
             const modes = attackModes(arma, { ...attackContext, quantidade: item.quantidade, duasMaos: item.duasMaos });
             return (
-              <li key={uid} className="rounded border border-zinc-800 bg-zinc-950 p-2 text-xs">
+              <li key={uid} className={`rounded border p-2 text-xs ${nasMaos.includes(uid) ? 'border-red-800 bg-zinc-950' : 'border-zinc-800 bg-zinc-950'}`}>
                 <div className="flex items-start justify-between gap-2">
-                  <div>
+                  <ArteArma arma={arma} tamanho={44} />
+                  <div className="min-w-0 flex-1">
                     <p className="font-bold">{arma.nome} {arma.custom && <span className="text-[9px] text-amber-400">PERSONALIZADA</span>}</p>
                     <p className="text-[10px] text-zinc-500">
                       {[arma.categoria === 'marcial' ? 'Marcial' : 'Simples', GRUPOS_DE_ARMA[arma.grupo], arma.tipo,
                         arma.critico ? `crítico ${arma.critico}-16` : null].filter(Boolean).join(' · ')}
                     </p>
                   </div>
+                  <button type="button" onClick={() => alternarMao(uid)}
+                    title="Na mão = pronta para atacar e bloquear. Em combate com regras do livro, sacar ou guardar é ação Parcial (Manobras → Sacar)."
+                    className={`shrink-0 rounded border px-2 py-1 text-[10px] font-bold ${nasMaos.includes(uid) ? 'border-red-700 bg-red-950/50 text-red-200' : 'border-zinc-700 text-zinc-400 hover:text-white'}`}>
+                    {nasMaos.includes(uid) ? '✋ Na mão' : '🎒 Guardada'}
+                  </button>
                   <button type="button" onClick={() => removeItem(uid)} className="px-1 font-bold text-zinc-500 hover:text-red-400" title="Remover">✕</button>
                 </div>
 
@@ -1967,6 +2248,50 @@ function EquipmentEditor({ weaponItems, weaponsResolved, armorId, hasHeavyArmorA
 }
 
 /** Defesas do livro (pág. 256): Esquiva é passiva; Bloquear e Antecipar são testes resistidos. */
+// Testes sociais (Livro Básico, págs. 54–56): toque para rolar 2d8 + precisão.
+function TestesSociais({ social, attributes, pericias, onRoll, compacto = false }) {
+  const valores = valoresSociais({ social, attributes, pericias });
+  const dica = (t) => `${t.nome}: ${t.base === 'carisma' ? 'Carisma' : 'Manipulação'} + ½ ${t.meio.rotulo} = ${valores[t.key]}. ${t.resumo} (pág. ${t.pagina})`;
+  if (compacto) {
+    return (
+      <div>
+        <p className="mb-1 flex items-baseline justify-between text-[10px] font-bold uppercase tracking-wider text-zinc-500">
+          <span>Testes sociais</span><span className="font-normal normal-case">toque para rolar</span>
+        </p>
+        <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 rounded border border-zinc-800 bg-zinc-900 px-2 py-1.5">
+          {TESTES_SOCIAIS.map((t) => (
+            <button key={t.key} type="button" onClick={() => onRoll(t.nome, valores[t.key])} title={dica(t)}
+              className="flex items-center justify-between border-b border-zinc-800/70 py-1 text-left text-xs hover:text-red-300">
+              <span className="text-zinc-300">{t.nome}</span><b className="tabular-nums text-zinc-50">{valores[t.key]}</b>
+            </button>
+          ))}
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="rounded border border-zinc-800 bg-zinc-900 p-3">
+      <h3 className="text-sm font-bold text-red-300">Testes sociais</h3>
+      <p className="mb-2 text-[11px] text-zinc-500">Calculados sozinhos: Carisma ou Manipulação (aba Atributos) + metade, arredondada para cima, do atributo ou perícia. Livro Básico, págs. 54–56.</p>
+      <div className="space-y-1.5">
+        {TESTES_SOCIAIS.map((t) => (
+          <div key={t.key} className="rounded border border-zinc-800 bg-zinc-950 p-2">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <p className="text-sm font-semibold">{t.nome}</p>
+                <p className="text-[10px] text-zinc-500">{t.base === 'carisma' ? 'Carisma' : 'Manipulação'} {Number(social[t.base] || 0)} + ½ {t.meio.rotulo}</p>
+              </div>
+              <button type="button" onClick={() => onRoll(t.nome, valores[t.key])} title={`Rolar ${t.nome}: 2d8 + ${valores[t.key]}`}
+                className="rounded border border-zinc-700 px-2.5 py-1 text-sm font-bold tabular-nums hover:border-red-600">🎲 {valores[t.key]}</button>
+            </div>
+            <p className="mt-1 text-[11px] leading-snug text-zinc-400">{t.resumo} <span className="text-zinc-600">pág. {t.pagina}</span></p>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function DefensePanel({ defenses, armor, onRoll, compact = false }) {
   const { esquiva, bloqueio, antecipar } = defenses;
   return (

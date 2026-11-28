@@ -41,3 +41,14 @@ imagens/Konoha/*.png
 imagens/Konoha/*-previa.jpg
 imagens/Konoha/nivel*/
 imagens/Konoha/site*/
+imagens/Konoha/lugares/
+imagens/Konoha/teste-qualidade/
+imagens/Konoha/antigos-v2/
+imagens/Konoha/*-grade.jpg
+imagens/Konoha/registro.txt
+imagens/Konoha/Qualidade.json
+imagens/Vilas/
+_PARA_APAGAR/
+
+# Prévias, PDFs e imagens de teste que o Claude manda (ficam só no PC)
+Claude outputs/

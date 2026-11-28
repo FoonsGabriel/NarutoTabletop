@@ -1,6 +1,9 @@
 @echo off
 cd /d "%~dp0"
 echo.
+echo [0/3] Conferindo as bibliotecas do site (instala so o que for novo)...
+call npm install --no-audit --no-fund || goto erro
+echo.
 echo [1/3] Montando o site no seu PC (usa o .env.local)...
 call npm run build || goto erro
 echo.

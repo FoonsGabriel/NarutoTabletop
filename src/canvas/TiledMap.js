@@ -4,6 +4,10 @@ import { groundLimit, loadGroundTexture, releaseGroundTexture } from './Textures
 /**
  * Mapa montado por pedaços (rooms.map_layout):
  *   { cols, rows, tileSize, overlap, tiles: { "col,row": url } }
+ * ou, para mapas grandes enviados como pasta (ex.: Konoha, 625 pedaços), só o endereço e o padrão do nome:
+ *   { cols, rows, tileSize, overlap: 0, width, height, base, pattern: '{x}_{y}.webp', tiles: { "0,0": url } }
+ *   (os links são montados aqui; assim o banco não guarda 625 links). width/height: tamanho real do mapa,
+ *   os pedaços da última coluna/linha podem ser menores que tileSize.
  *
  * - Cada pedaço é uma imagem separada (qualidade alta e sem passar do limite
  *   de textura dos celulares, ~4096 px).
@@ -15,6 +19,8 @@ import { groundLimit, loadGroundTexture, releaseGroundTexture } from './Textures
 const CHECK_EVERY_MS = 250;   // de quanto em quanto tempo conferir o que está visível
 const LOAD_MARGIN = 0.5;      // carrega pedaços até meio pedaço fora da tela
 const UNLOAD_MARGIN = 1.5;    // descarrega os que estão a mais de 1,5 pedaço da tela
+const PREVIA_ABAIXO_DE = 140; // pedaço menor que isso na tela (px) = câmera bem afastada: mostra a prévia
+const MAX_PEDACOS_NA_TELA = 120; // sem prévia: não carrega mais que isso de uma vez (protege a memória)
 
 export class TiledMap {
   constructor(engine, layout, zIndex) {
@@ -24,10 +30,24 @@ export class TiledMap {
     this.tileSize = Math.max(256, Number(layout.tileSize) || 2048);
     this.overlap = Math.max(0, Math.min(Number(layout.overlap) || 0, this.tileSize / 4));
     this.urls = layout.tiles || {};
+    if (layout.base && layout.pattern) {
+      this.urls = {};
+      for (let row = 0; row < this.rows; row += 1) {
+        for (let col = 0; col < this.cols; col += 1) {
+          this.urls[`${col},${row}`] = `${layout.base}/${layout.pattern.replace('{x}', col).replace('{y}', row)}`;
+        }
+      }
+    }
 
-    this.step = this.tileSize - this.overlap; // distância entre o início de dois pedaços
-    this.width = this.cols * this.step + this.overlap;
-    this.height = this.rows * this.step + this.overlap;
+    this.step = this.tileSize - this.overlap; // distância entre o início de dois pedaços (px da imagem)
+    // Escala do mapa (layout.scale): menor que 1 = o desenho fica menor em relação à grade
+    // (cada quadrado cobre mais metros do desenho). Tudo abaixo de "mundo" já vem multiplicado.
+    this.scale = Number(layout.scale) > 0 ? Number(layout.scale) : 1;
+    this.pxWidth = Number(layout.width) || this.cols * this.step + this.overlap;
+    this.pxHeight = Number(layout.height) || this.rows * this.step + this.overlap;
+    this.width = this.pxWidth * this.scale;   // mundo
+    this.height = this.pxHeight * this.scale;
+    this.worldTile = this.tileSize * this.scale;
 
     this.container = new PIXI.Container();
     this.container.zIndex = zIndex;
@@ -40,6 +60,36 @@ export class TiledMap {
     this.destroyed = false;
 
     this.drawPlaceholders();
+
+    // Prévia leve do mapa inteiro (layout.previa): aparece quando a câmera se afasta muito,
+    // no lugar de carregar centenas de pedaços.
+    this.previaUrl = layout.previa || null;
+    this.previa = null;
+    this.carregandoPrevia = false;
+  }
+
+  /** Mostra (e carrega na primeira vez) a prévia do mapa inteiro. */
+  mostrarPrevia(mostrar) {
+    if (!this.previaUrl) return false;
+    if (!mostrar) {
+      if (this.previa) this.previa.visible = false;
+      return false;
+    }
+    if (!this.previa && !this.carregandoPrevia) {
+      this.carregandoPrevia = true;
+      PIXI.Assets.load(this.previaUrl).then((texture) => {
+        if (this.destroyed) return;
+        const sprite = new PIXI.Sprite(texture);
+        sprite.position.set(0, 0);
+        sprite.width = this.width;
+        sprite.height = this.height;
+        sprite.zIndex = 1e6;
+        this.previa = sprite;
+        this.container.addChild(sprite);
+      }).catch((e) => console.warn('Prévia do mapa não carregou:', e));
+    }
+    if (this.previa) this.previa.visible = true;
+    return true;
   }
 
   /** Fundo escuro com o contorno de cada pedaço (aparece enquanto carrega). */
@@ -50,7 +100,8 @@ export class TiledMap {
     for (let row = 0; row < this.rows; row += 1) {
       for (let col = 0; col < this.cols; col += 1) {
         if (!this.urls[`${col},${row}`]) continue;
-        g.rect(col * this.step, row * this.step, this.tileSize, this.tileSize);
+        const { width, height } = this.tileRect(col, row);
+        g.rect(col * this.step * this.scale, row * this.step * this.scale, width, height);
         g.stroke({ width: 2, color: 0xffffff, alpha: 0.06 });
       }
     }
@@ -109,8 +160,16 @@ export class TiledMap {
     };
   }
 
+  /** Pedaço da última coluna/linha pode ser menor (quando o mapa não divide certinho). */
   tileRect(col, row) {
-    return { x: col * this.step, y: row * this.step, width: this.tileSize, height: this.tileSize };
+    const px = col * this.step;
+    const py = row * this.step;
+    const s = this.scale;
+    return {
+      x: px * s, y: py * s,
+      width: Math.min(this.tileSize, this.pxWidth - px) * s,
+      height: Math.min(this.tileSize, this.pxHeight - py) * s,
+    };
   }
 
   static intersects(a, b, margin) {
@@ -125,14 +184,32 @@ export class TiledMap {
     this.lastCheck = now;
 
     const view = this.visibleWorldRect();
+    const pedacoNaTela = this.worldTile * (this.engine.viewport.scale.x || 1);
+
+    // Câmera muito afastada e o mapa tem prévia: mostra a prévia e solta os pedaços da memória.
+    if (pedacoNaTela < PREVIA_ABAIXO_DE && this.mostrarPrevia(true)) {
+      Object.keys(this.tiles).forEach((key) => this.unloadTile(key));
+      return;
+    }
+    this.mostrarPrevia(false);
+
+    // Sem prévia: se pedaços demais ficariam na tela, não carrega novos (aparece o fundo com contornos).
+    let naTela = 0;
+    for (let row = 0; row < this.rows; row += 1) {
+      for (let col = 0; col < this.cols; col += 1) {
+        if (this.urls[`${col},${row}`] && TiledMap.intersects(this.tileRect(col, row), view, 0)) naTela += 1;
+      }
+    }
+    const podeCarregar = naTela <= MAX_PEDACOS_NA_TELA;
+
     for (let row = 0; row < this.rows; row += 1) {
       for (let col = 0; col < this.cols; col += 1) {
         const key = `${col},${row}`;
         if (!this.urls[key]) continue;
         const rect = this.tileRect(col, row);
 
-        if (TiledMap.intersects(rect, view, this.tileSize * LOAD_MARGIN)) this.loadTile(col, row);
-        else if (!TiledMap.intersects(rect, view, this.tileSize * UNLOAD_MARGIN)) this.unloadTile(key);
+        if (TiledMap.intersects(rect, view, this.worldTile * LOAD_MARGIN)) { if (podeCarregar) this.loadTile(col, row); }
+        else if (!TiledMap.intersects(rect, view, this.worldTile * UNLOAD_MARGIN)) this.unloadTile(key);
       }
     }
   }
@@ -146,10 +223,11 @@ export class TiledMap {
     // Degradê nas bordas que sobrepõem um pedaço vizinho já existente.
     const left = this.overlap > 0 && col > 0 && Boolean(this.urls[`${col - 1},${row}`]);
     const top = this.overlap > 0 && row > 0 && Boolean(this.urls[`${col},${row - 1}`]);
+    const rect = this.tileRect(col, row);
     const place = (sprite) => {
-      sprite.position.set(col * this.step, row * this.step);
-      sprite.width = this.tileSize;  // estica/encolhe para o tamanho do pedaço
-      sprite.height = this.tileSize;
+      sprite.position.set(rect.x, rect.y);
+      sprite.width = rect.width;  // estica/encolhe para o tamanho do pedaço
+      sprite.height = rect.height;
       sprite.zIndex = row * this.cols + col; // os seguintes ficam por cima (cobrem a emenda)
     };
 
@@ -179,9 +257,9 @@ export class TiledMap {
       place(sprite);
       if (left || top) {
         const mask = new PIXI.Sprite(this.featherMask(left, top));
-        mask.position.copyFrom(sprite.position);
-        mask.width = this.tileSize;
-        mask.height = this.tileSize;
+        mask.position.set(rect.x, rect.y);
+        mask.width = rect.width;
+        mask.height = rect.height;
         this.container.addChild(mask);
         sprite.mask = mask;
         this.tiles[key] = { sprite, mask, url };

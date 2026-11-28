@@ -1,3 +1,4 @@
+import { tocarEfeito } from './EfeitosVisuais.js';
 import * as PIXI from 'pixi.js';
 import { Grid } from './Grid.js';
 import { Token } from './Token.js';
@@ -248,6 +249,24 @@ export class CanvasEngine {
 
     this.clearGround(keepUrls);
     await this.loadGround(roomData);
+    this.mapaTrocadoEm = performance.now();
+    this.focarMapa();
+  }
+
+  /**
+   * Câmera ao abrir um mapa: no seu personagem (se ele estiver dentro do mapa); se não, no meio do mapa.
+   * Antes a câmera ficava onde estava e era preciso caçar o mapa no preto.
+   */
+  focarMapa() {
+    const size = this.groundSize;
+    if (!size?.width || !size?.height) return;
+    const dentro = (t) => t.container.x >= 0 && t.container.y >= 0 && t.container.x <= size.width && t.container.y <= size.height;
+    const meu = Object.values(this.tokens).find((t) => {
+      const owner = this.characters?.[t.data?.character_id]?.owner_id;
+      return owner && this.playerId && owner === this.playerId && t.container.visible !== false && dentro(t);
+    });
+    if (meu) this.centerOn(meu.container.x, meu.container.y);
+    else this.centerOn(size.width / 2, size.height / 2);
   }
 
   clearGround(keepUrls = null) {
@@ -261,6 +280,7 @@ export class CanvasEngine {
   }
 
   drawGrid(width, height) {
+    this.groundSize = { width, height }; // tamanho do mapa aberto (câmera ao trocar de mapa)
     if (!this.grid) this.grid = new Grid(this, this.gridSize);
     this.grid.draw(width, height);
     this.fog?.setBounds(width, height); // a névoa cobre o mapa inteiro
@@ -454,6 +474,173 @@ export class CanvasEngine {
   }
 
   /** Texto que sobe em cima do token e some (ex.: "−9", "Esquivou!"). */
+  /**
+   * Genjutsu pegou no alvo: ondas roxas em volta dele para todos; se o alvo é o personagem
+   * DESTE jogador, a tela dele treme, muda de cor e borra por ~2 s (a ilusão).
+   */
+  efeitoGenjutsu(tokenId) {
+    const token = this.tokens[tokenId];
+    if (token && this.attackFx?.ring) {
+      const { x, y } = token.container;
+      [0, 260, 520].forEach((atraso) => setTimeout(() => {
+        try { this.attackFx.ring(x, y - this.gridSize * 0.4, 0xa855f7, this.gridSize * 1.6, 700); } catch { /* sem efeito */ }
+      }, atraso));
+    }
+    const ficha = token ? this.characters?.[token.data?.character_id] : null;
+    if (!ficha || !this.playerId || ficha.owner_id !== this.playerId) return;
+    const reduz = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const veu = document.createElement('div');
+    veu.setAttribute('aria-hidden', 'true');
+    Object.assign(veu.style, {
+      position: 'fixed', inset: '0', zIndex: '9999', pointerEvents: 'none',
+      background: 'radial-gradient(ellipse at center, rgba(168,85,247,0) 35%, rgba(88,28,135,0.55) 100%)',
+      backdropFilter: 'hue-rotate(250deg) saturate(1.7)',
+      WebkitBackdropFilter: 'hue-rotate(250deg) saturate(1.7)',
+    });
+    document.body.appendChild(veu);
+    const quadros = reduz
+      ? [{ opacity: 0 }, { opacity: 1 }, { opacity: 0 }]
+      : [
+        { opacity: 0, transform: 'scale(1) rotate(0deg)', backdropFilter: 'hue-rotate(0deg) blur(0px)' },
+        { opacity: 1, transform: 'scale(1.03) rotate(-0.6deg)', backdropFilter: 'hue-rotate(250deg) blur(2px) saturate(1.7)', offset: 0.25 },
+        { opacity: 1, transform: 'scale(0.99) rotate(0.6deg)', backdropFilter: 'hue-rotate(120deg) blur(3px) saturate(1.7)', offset: 0.55 },
+        { opacity: 0, transform: 'scale(1) rotate(0deg)', backdropFilter: 'hue-rotate(0deg) blur(0px)' },
+      ];
+    const anim = veu.animate(quadros, { duration: reduz ? 900 : 2200, easing: 'ease-in-out' });
+    const tirar = () => veu.remove();
+    anim.onfinish = tirar;
+    setTimeout(tirar, 3000);
+    navigator.vibrate?.([40, 60, 40]);
+  }
+
+  /** Selo do clã (carimbo vermelho com o nome) em cima de quem usou uma técnica de clã. */
+  mostrarSeloCla(tokenId, cla) {
+    const token = this.tokens[tokenId];
+    if (!token || !this.viewport || !cla) return;
+    const g = this.gridSize;
+    const selo = new PIXI.Container();
+    const texto = new PIXI.Text({
+      text: String(cla).toUpperCase(),
+      style: { fontFamily: 'Shippori Mincho B1, Georgia, serif', fontSize: 16, fontWeight: '800', fill: 0xfbf4e4, letterSpacing: 1 },
+      resolution: 2,
+    });
+    texto.anchor.set(0.5);
+    const w = texto.width + 18;
+    const h = texto.height + 10;
+    const fundo = new PIXI.Graphics()
+      .roundRect(-w / 2, -h / 2, w, h, 4).fill({ color: 0xb3261e, alpha: 0.95 })
+      .roundRect(-w / 2 + 3, -h / 2 + 3, w - 6, h - 6, 3).stroke({ width: 1.5, color: 0xfbf4e4, alpha: 0.85 });
+    selo.addChild(fundo, texto);
+    selo.zIndex = 1e9 - 1;
+    selo.eventMode = 'none';
+    const topo = token.mode === 'disc' ? -g * 0.5 : (token.footY || 0) - (token.heightPx || g);
+    selo.position.set(token.container.x, token.container.y + topo - g * 0.55);
+    selo.rotation = -0.06;
+    this.viewport.addChild(selo);
+    const inicio = performance.now();
+    const passo = () => {
+      const t = performance.now() - inicio;
+      if (selo.destroyed) return;
+      // Carimbo: cai grande e assenta (0–220 ms), fica, e some subindo (1400–1900 ms).
+      const s = t < 220 ? 2.2 - 1.2 * (t / 220) : 1;
+      selo.scale.set(s);
+      selo.alpha = t < 1400 ? 1 : Math.max(0, 1 - (t - 1400) / 500);
+      if (t > 1400) selo.y -= 0.4;
+      if (t >= 1900) { this.app.ticker.remove(passo); selo.destroy({ children: true }); }
+    };
+    this.app.ticker.add(passo);
+  }
+
+  /**
+   * Kuchiyose (como no anime): círculo de selos no chão de quem invoca e um
+   * "puff" de fumaça branca onde cada criatura aparece.
+   */
+  efeitoKuchiyose({ tokenId, pontos = [] } = {}) {
+    if (!this.viewport || !this.app) return;
+    const g = this.gridSize;
+    const invocador = this.tokens[tokenId];
+    const camada = new PIXI.Container();
+    camada.zIndex = 1e9 - 2;
+    camada.eventMode = 'none';
+    this.viewport.addChild(camada);
+
+    // Círculo de selos no chão (tinta preta com raios e kanji), embaixo de quem invoca.
+    let circulo = null;
+    if (invocador) {
+      circulo = new PIXI.Container();
+      const pe = invocador.mode === 'disc' ? 0 : invocador.footY || 0;
+      circulo.position.set(invocador.container.x, invocador.container.y + pe);
+      circulo.scale.set(1, 0.42);
+      const tinta = new PIXI.Graphics()
+        .circle(0, 0, g * 1.1).stroke({ width: 3, color: 0x111111, alpha: 0.85 })
+        .circle(0, 0, g * 0.95).stroke({ width: 1.5, color: 0x111111, alpha: 0.7 })
+        .circle(0, 0, g * 0.25).fill({ color: 0x111111, alpha: 0.75 });
+      for (let i = 0; i < 12; i += 1) {
+        const a = (i / 12) * Math.PI * 2;
+        tinta.moveTo(Math.cos(a) * g * 0.3, Math.sin(a) * g * 0.3)
+          .lineTo(Math.cos(a) * g * (i % 2 ? 1.5 : 1.85), Math.sin(a) * g * (i % 2 ? 1.5 : 1.85))
+          .stroke({ width: i % 2 ? 2 : 3, color: 0x111111, alpha: 0.8 });
+      }
+      circulo.addChild(tinta);
+      ['口', '寄', 'せ', '契', '約', '印'].forEach((k, i) => {
+        const a = (i / 6) * Math.PI * 2;
+        const t = new PIXI.Text({ text: k, style: { fontFamily: 'Shippori Mincho B1, Georgia, serif', fontSize: 15, fontWeight: '800', fill: 0x111111 }, resolution: 2 });
+        t.anchor.set(0.5);
+        t.position.set(Math.cos(a) * g * 0.66, Math.sin(a) * g * 0.66);
+        circulo.addChild(t);
+      });
+      circulo.zIndex = (invocador.container.zIndex || 0) - 1;
+      this.viewport.addChild(circulo);
+    }
+
+    // Fumaça: bolas brancas que crescem e somem.
+    const nuvens = [];
+    const lugares = pontos.length ? pontos : (invocador ? [{ x: invocador.container.x, y: invocador.container.y }] : []);
+    const qtd = this.lowPower ? 9 : 18;
+    lugares.forEach((p) => {
+      for (let i = 0; i < qtd; i += 1) {
+        const a = Math.random() * Math.PI * 2;
+        const raio = g * (0.2 + Math.random() * 0.16);
+        const bola = new PIXI.Graphics().circle(0, 0, raio)
+          .fill({ color: i % 3 ? 0xf4f4f5 : 0xe4e4e7, alpha: 0.97 })
+          .circle(0, 0, raio).stroke({ width: 2, color: 0xa1a1aa, alpha: 0.6 });
+        const x0 = p.x + Math.cos(a) * g * 0.15;
+        const y0 = p.y - g * 0.45 + Math.sin(a) * g * 0.1;
+        bola.position.set(x0, y0);
+        bola.scale.set(0.2);
+        camada.addChild(bola);
+        nuvens.push({ bola, x0, y0, vx: Math.cos(a) * g * (0.45 + Math.random() * 0.55), vy: Math.sin(a) * g * 0.35 - g * (0.15 + Math.random() * 0.35), atraso: Math.random() * 120 });
+      }
+    });
+
+    const inicio = performance.now();
+    const passo = () => {
+      const t = performance.now() - inicio;
+      nuvens.forEach((n) => {
+        const u = Math.max(0, t - n.atraso) / 1000;
+        const sai = 1 - Math.exp(-u * 4); // "puff": abre rápido e para
+        n.bola.x = n.x0 + n.vx * sai;
+        n.bola.y = n.y0 + n.vy * sai - u * g * 0.12;
+        n.bola.scale.set(0.2 + sai * 1.3);
+        n.bola.alpha = u < 1 ? 1 : Math.max(0, 1 - (u - 1) / 1);
+      });
+      if (circulo && !circulo.destroyed) {
+        circulo.alpha = t < 250 ? t / 250 : t < 2300 ? 1 : Math.max(0, 1 - (t - 2300) / 700);
+      }
+      if (t >= 3100) {
+        this.app.ticker.remove(passo);
+        camada.destroy({ children: true });
+        if (circulo && !circulo.destroyed) circulo.destroy({ children: true });
+      }
+    };
+    this.app.ticker.add(passo);
+  }
+
+  /** Animação de jutsu que não é ataque (canvas/EfeitosVisuais.js). */
+  efeitoVisual(visual, tokenId) {
+    tocarEfeito(this, visual, tokenId);
+  }
+
   showFloatingText(tokenId, text, color = 0xff4444) {
     const token = this.tokens[tokenId];
     if (!token || !this.hudLayer) return;
@@ -782,12 +969,21 @@ export class CanvasEngine {
   // Câmera (pan com botão esquerdo no vazio + zoom na roda)
   // ---------------------------------------------------------------
 
+  /** Até onde dá para afastar: 0,1 como antes, ou o suficiente para ver o mapa inteiro (mapas enormes). */
+  zoomMinimo() {
+    const g = this.groundSize;
+    const tela = this.app?.screen;
+    if (!g || !tela || !g.width || !g.height) return 0.1;
+    const caber = Math.min(tela.width / g.width, tela.height / g.height) * 0.9;
+    return Math.max(0.005, Math.min(0.1, caber));
+  }
+
   handleWheel(event) {
     event.preventDefault();
 
     const direction = event.deltaY < 0 ? 1 : -1;
     const newScale = this.viewport.scale.x * (1 + 0.1 * direction);
-    if (newScale < 0.1 || newScale > 4) return;
+    if (newScale < this.zoomMinimo() || newScale > 4) return;
 
     const mouseX = event.offsetX;
     const mouseY = event.offsetY;
@@ -927,6 +1123,12 @@ export class CanvasEngine {
 
     this.handleTouchDown = (e) => {
       if (e.pointerType !== 'touch') return;
+      // Primeiro dedo de um toque novo: esquece dedos "fantasmas" (o soltar que não chegou,
+      // por exemplo quando uma janela apareceu embaixo do dedo). Sem isso, um dedo só dava zoom.
+      if (e.isPrimary) {
+        this.touches.clear();
+        this.pinch = null;
+      }
       this.touches.set(e.pointerId, local(e));
 
       if (this.touches.size === 2) {
@@ -970,7 +1172,7 @@ export class CanvasEngine {
         const [a, b] = [...this.touches.values()];
         const dist = Math.hypot(a.x - b.x, a.y - b.y) || 1;
         const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-        const scale = Math.min(4, Math.max(0.1, this.pinch.scale * (dist / this.pinch.dist)));
+        const scale = Math.min(4, Math.max(this.zoomMinimo(), this.pinch.scale * (dist / this.pinch.dist)));
         this.viewport.scale.set(scale);
         // O ponto do mapa entre os dedos continua entre os dedos (zoom + arrastar juntos).
         this.viewport.x = mid.x - this.pinch.world.x * scale;
@@ -990,6 +1192,9 @@ export class CanvasEngine {
     canvas.addEventListener('pointermove', this.handleTouchMove);
     canvas.addEventListener('pointerup', this.handleTouchUp);
     canvas.addEventListener('pointercancel', this.handleTouchUp);
+    // O dedo pode ser solto fora do mapa (em cima de um botão ou aviso): escuta a janela também.
+    window.addEventListener('pointerup', this.handleTouchUp);
+    window.addEventListener('pointercancel', this.handleTouchUp);
   }
 
   cancelLongPress() {
@@ -1038,6 +1243,8 @@ export class CanvasEngine {
     this.app.canvas.removeEventListener('pointermove', this.handleTouchMove);
     this.app.canvas.removeEventListener('pointerup', this.handleTouchUp);
     this.app.canvas.removeEventListener('pointercancel', this.handleTouchUp);
+    window.removeEventListener('pointerup', this.handleTouchUp);
+    window.removeEventListener('pointercancel', this.handleTouchUp);
     this.cancelLongPress();
     this.app.ticker.remove(this.tickTokens);
     this.app.renderer.off('resize', this.handleResize);

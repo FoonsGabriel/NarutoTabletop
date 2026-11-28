@@ -22,6 +22,10 @@ if [ ! -f ".vercel/project.json" ]; then
 fi
 
 echo
+echo "[0/3] Conferindo as bibliotecas do site (instala so o que for novo)..."
+npm install --no-audit --no-fund || erro
+
+echo
 echo "[1/3] Montando o site (usa o .env.local)..."
 npm run build || erro
 

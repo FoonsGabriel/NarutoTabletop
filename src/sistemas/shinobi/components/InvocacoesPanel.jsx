@@ -2,13 +2,17 @@ import { useCallback, useEffect, useState } from 'react';
 import { supabase } from '../../../services/supabase/client';
 import { uploadImage } from '../../../services/Storage';
 import { CREATURE_SIZES, CREATURE_SPECIES, allowedSizes } from '../services/Npc';
-import { criaturasDe, limitesInvocacao, montarCriatura, nivelKuchiyose, podeEditarInvocacoes } from '../services/Invocacao';
+import { contratoDe, criaturasDe, limitesInvocacao, montarCriatura, nivelKuchiyose, podeEditarInvocacoes } from '../services/Invocacao';
+import { APARENCIAS_PADRAO } from '../data/Aparencias';
 
 /**
  * Invocações do Kuchiyose (págs. 224–229) dentro da ficha do invocador.
  * O Mestre cria, edita e sobe o NC; o jogador também, se o Mestre liberar.
  */
-export default function InvocacoesPanel({ invocador, isGM, playerId, onPermissao }) {
+// Desenho padrão da espécie (public/sprites/Criatura-*.png).
+const desenhoDa = (especie) => APARENCIAS_PADRAO.criatura[especie] || '';
+
+export default function InvocacoesPanel({ invocador, isGM, playerId, onPermissao, onContrato }) {
   const nivel = nivelKuchiyose(invocador);
   const limites = limitesInvocacao(nivel);
   const pode = podeEditarInvocacoes(invocador, { isGM, playerId });
@@ -28,7 +32,10 @@ export default function InvocacoesPanel({ invocador, isGM, playerId, onPermissao
   if (!nivel || !invocador?.id) return null;
 
   const ncMax = isGM ? 20 : limites.uma;
-  const novo = () => setForm({ nome: '', especie: 'caes', tamanho: 'medio', nc: Math.max(4, limites.uma), figuraUrl: '' });
+  const contrato = contratoDe(invocador, lista);
+  // O contrato é do personagem: o dono escolhe (o Mestre também pode trocar).
+  const podeContrato = Boolean(isGM || (playerId && invocador.owner_id === playerId));
+  const novo = () => setForm({ nome: '', especie: contrato || 'caes', tamanho: 'medio', nc: Math.max(4, limites.uma), figuraUrl: '' });
   const editar = (c) => setForm({
     id: c.id,
     nome: c.name,
@@ -84,6 +91,20 @@ export default function InvocacoesPanel({ invocador, isGM, playerId, onPermissao
         {!pode && ' Quem cria e edita as fichas é o Mestre.'}
       </p>
 
+      <div className="mb-2 flex items-center gap-2 rounded border border-amber-900/60 bg-amber-950/20 p-2">
+        {contrato && <img src={desenhoDa(contrato)} alt="" className="h-12 w-12 shrink-0 object-contain" />}
+        <label className="min-w-0 flex-1 text-[11px] font-bold text-amber-200">
+          📜 Contrato de sangue
+          <select value={contrato || ''} disabled={!podeContrato} onChange={(e) => onContrato?.(e.target.value)}
+            title="Pág. 225: cada personagem faz um único pacto de sangue, com uma espécie."
+            className="mt-0.5 w-full rounded border border-zinc-700 bg-zinc-900 px-1 py-1 text-xs font-normal text-zinc-100 disabled:opacity-70">
+            <option value="" disabled>Escolha a espécie…</option>
+            {Object.entries(CREATURE_SPECIES).map(([key, sp]) => <option key={key} value={key}>{sp.label}</option>)}
+          </select>
+          <span className="mt-0.5 block font-normal text-zinc-500">Só um pacto por personagem (pág. 225). No combate, sem fichas criadas, o Kuchiyose chama as criaturas padrão desta espécie.</span>
+        </label>
+      </div>
+
       {isGM && (
         <label className="mb-2 flex items-center gap-2 text-[11px] text-zinc-300">
           <input type="checkbox" checked={Boolean(invocador.attributes?.kuchiyose_livre)} onChange={(e) => onPermissao?.(e.target.checked)} />
@@ -95,7 +116,9 @@ export default function InvocacoesPanel({ invocador, isGM, playerId, onPermissao
         {lista.map((c) => (
           <div key={c.id} className="flex items-center gap-2 rounded bg-zinc-950 p-1.5">
             <div className="flex h-10 w-9 shrink-0 items-end justify-center overflow-hidden rounded border border-zinc-800 bg-zinc-900">
-              {c.attributes.npc?.figure?.url ? <img src={c.attributes.npc.figure.url} alt="" className="max-h-full max-w-full object-contain" /> : <span className="pb-2">🐾</span>}
+              {(c.attributes.npc?.figure?.url || desenhoDa(c.attributes.criatura.especie))
+                ? <img src={c.attributes.npc?.figure?.url || desenhoDa(c.attributes.criatura.especie)} alt="" className="max-h-full max-w-full object-contain" />
+                : <span className="pb-2">🐾</span>}
             </div>
             <div className="min-w-0 flex-1">
               <p className="truncate text-xs font-bold">{c.name}</p>
@@ -125,7 +148,7 @@ export default function InvocacoesPanel({ invocador, isGM, playerId, onPermissao
             className="w-full rounded border border-zinc-700 bg-zinc-900 px-2 py-1" />
           <div className="grid grid-cols-3 gap-1">
             <label className="text-[10px] text-zinc-400">Espécie
-              <select value={form.especie} onChange={(e) => setForm({ ...form, especie: e.target.value })} className="mt-0.5 w-full rounded border border-zinc-700 bg-zinc-900 px-1 py-1 text-xs text-zinc-100">
+              <select value={form.especie} disabled={Boolean(contrato) && !isGM} onChange={(e) => setForm({ ...form, especie: e.target.value })} className="mt-0.5 w-full rounded border border-zinc-700 bg-zinc-900 px-1 py-1 text-xs text-zinc-100">
                 {Object.entries(CREATURE_SPECIES).map(([key, s]) => <option key={key} value={key}>{s.label}</option>)}
               </select>
             </label>
@@ -144,7 +167,8 @@ export default function InvocacoesPanel({ invocador, isGM, playerId, onPermissao
             Imagem (png de corpo inteiro):
             <input type="file" accept="image/*" onChange={(e) => enviarImagem(e.target.files?.[0])} className="text-[10px]" />
           </label>
-          {form.figuraUrl && <img src={form.figuraUrl} alt="" className="h-16 object-contain" />}
+          <img src={form.figuraUrl || desenhoDa(form.especie)} alt="" className="h-16 object-contain" />
+          {!form.figuraUrl && <p className="text-[10px] text-zinc-500">Sem imagem própria: usa o desenho da espécie.</p>}
           <p className="text-[10px] text-zinc-500">Atributos, Vitalidade (metade), dano e perícias seguem as regras das págs. 225–229 para a espécie e o NC.</p>
           <div className="flex gap-1">
             <button type="button" onClick={() => setForm(null)} className="flex-1 rounded border border-zinc-700 py-1 font-bold text-zinc-300">Cancelar</button>

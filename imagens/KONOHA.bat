@@ -24,8 +24,11 @@ echo.
 echo  1 - Gerar o mapa geral (so os pedacos que faltam) e montar
 echo  2 - Refazer UM pedaco (outra tentativa) e montar
 echo  3 - So montar de novo
-echo  4 - NOITE: mapa detalhado 16x16 e 32x32 (1 km) - umas 16 horas, continua de onde parou
-echo  5 - Sair
+echo  4 - GERAR: mapa detalhado 16x16 e 32x32 (1 km) - umas 6 horas, continua de onde parou
+echo  5 - Refazer UM pedaco do mapa detalhado (olhe o numero na Konoha-nivelN-grade.jpg)
+echo  6 - TESTE DE QUALIDADE: 2 pedacos de 4 jeitos, voce escolhe o melhor (uns 15-25 min)
+echo  7 - ESCOLHER a versao de um lugar importante (estadio, rostos Hokage, clas...)
+echo  8 - Sair
 set "OPCAO="
 set /p OPCAO=Escolha: 
 if "%OPCAO%"=="1" (
@@ -34,6 +37,15 @@ if "%OPCAO%"=="1" (
 )
 if "%OPCAO%"=="4" (
   "%PY%" KonohaDetalhe.py noite
+  goto menu
+)
+if "%OPCAO%"=="5" goto refazerdetalhe
+if "%OPCAO%"=="7" (
+  "%PY%" KonohaDetalhe.py escolher
+  goto menu
+)
+if "%OPCAO%"=="6" (
+  "%PY%" KonohaDetalhe.py teste
   goto menu
 )
 if "%OPCAO%"=="2" goto refazer
@@ -51,9 +63,23 @@ if "%PEDACO%"=="" goto menu
 "%PY%" Konoha.py geral --refazer %PEDACO%
 goto menu
 
+:refazerdetalhe
+echo Nivel = 16 ou 32. Pedaco = coluna,linha como aparece na Konoha-nivelN-grade.jpg (ex.: 12,7)
+echo Da para varios de uma vez, separados por espaco (ex.: 7,9 8,9 8,10) ou um bloco (ex.: 13-17,18-22)
+set "NIVEL="
+set /p NIVEL=Nivel: 
+if "%NIVEL%"=="" goto menu
+set "PEDACO="
+set /p PEDACO=Pedaco: 
+if "%PEDACO%"=="" goto menu
+"%PY%" KonohaDetalhe.py refazer %NIVEL% %PEDACO%
+goto menu
+
 :fim
 echo.
 echo Resultado: imagens\Konoha\Konoha-geral.png (e a previa Konoha-geral-previa.jpg)
-echo Detalhe: imagens\Konoha\nivel16v2, nivel32v2, previas Konoha-nivelN-previa.jpg e o site em site32
+echo Detalhe: imagens\Konoha\nivel16v3, nivel32v3, previas Konoha-nivelN-previa.jpg / -grade.jpg, site em site32
+echo Teste de qualidade: imagens\Konoha\teste-qualidade (Comparar_*.jpg)
+echo O que aconteceu fica anotado em imagens\Konoha\registro.txt
 echo Para voltar a usar a IA do chat: feche o ComfyUI e abra o INICIAR.bat.
 pause

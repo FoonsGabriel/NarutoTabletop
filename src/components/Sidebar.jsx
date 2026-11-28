@@ -10,12 +10,12 @@ import {
 import { supabase } from '../services/supabase/client';
 import { buildRollRow, formatFormula, rollDice } from '../services/Rolls';
 import DiceHistory from './DiceHistory.jsx';
+import { animar } from '../services/Animacoes';
 import MapLibrary from './MapLibrary.jsx';
 import ScenePanel from './ScenePanel.jsx';
 import FogPanel from './FogPanel.jsx';
 import ScenesPanel from './ScenesPanel.jsx';
 import MusicPanel from './MusicPanel.jsx';
-import AparelhosPanel from './AparelhosPanel.jsx';
 import Chatbot from './Chatbot.jsx';
 import PedidosFicha, { usePedidosFicha } from './PedidosFicha.jsx';
 import RegrasMesaPanel from './RegrasMesaPanel.jsx';
@@ -33,9 +33,28 @@ const DICE_OPTIONS = [4, 6, 8, 10, 12, 20, 100];
  */
 export default function Sidebar({
   roomId, playerId, playerName, isGM = false, onTriggerRoll,
-  menuOpen = false, onCloseMenu, onUnreadChange,
+  menuOpen = false, onCloseMenu, onUnreadChange, pedido = null,
 }) {
   const [section, setSection] = useState('chat');
+  const [abertas, setAbertas] = useState({}); // painel do Mestre: quais quadros estão abertos
+  const [abaFicha, setAbaFicha] = useState(null); // { aba, n }: abrir a ficha numa aba (Jutsus = Poderes)
+
+  // Botões da barra do topo (Cena, Mapas, Música): abrem o menu já na aba e no quadro certos.
+  useEffect(() => {
+    if (!pedido) return undefined;
+    const secao = ['ambiente', 'tokens'].includes(pedido.secao) ? 'mestre' : pedido.secao;
+    setSection(secao);
+    if (!pedido.alvo) return undefined;
+    if (secao === 'mestre') setAbertas((atual) => ({ ...atual, [pedido.alvo]: true }));
+    const t = setTimeout(() => {
+      const el = document.getElementById(`vtt-${pedido.alvo}`);
+      if (!el) return;
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      el.classList.add('ring-2', 'ring-red-600');
+      setTimeout(() => el.classList.remove('ring-2', 'ring-red-600'), 1200);
+    }, 60);
+    return () => clearTimeout(t);
+  }, [pedido]);
   const [openWindow, setOpenWindow] = useState(null); // 'ficha' | 'combate' | 'dados' | null
   const activeTab = menuOpen && section === 'chat' ? 'chat' : null; // para rolar o chat ao abrir
 
@@ -43,11 +62,10 @@ export default function Sidebar({
   useEffect(() => {
     const root = document.documentElement.style;
     root.setProperty('--vtt-left', menuOpen ? '22rem' : '0px');
-    root.setProperty('--vtt-right', openWindow ? '28rem' : '3.5rem');
+    root.setProperty('--vtt-right', openWindow ? '29rem' : '4.75rem');
     return () => { root.setProperty('--vtt-left', '0px'); root.setProperty('--vtt-right', '0px'); };
   }, [menuOpen, openWindow]);
   const [unread, setUnread] = useState(0);
-  const [aparelhos, setAparelhos] = useState(false);
   const [chat, setChat] = useState(false);
   const pedidosFicha = usePedidosFicha(roomId, isGM);
 
@@ -129,6 +147,8 @@ export default function Sidebar({
   useEffect(() => {
     if (activeTab === 'chat') {
       chatEndRef.current?.scrollIntoView({ block: 'end' });
+      const nova = chatEndRef.current?.previousElementSibling;
+      if (nova) animar((gsap) => gsap.fromTo(nova, { opacity: 0, x: -14 }, { opacity: 1, x: 0, duration: 0.3, ease: 'power2.out', clearProps: 'transform,opacity' }));
       setUnread(0);
     }
   }, [messages, activeTab]);
@@ -137,7 +157,21 @@ export default function Sidebar({
   const pendentesFicha = isGM ? pedidosFicha.pedidos.length : 0;
   useEffect(() => { onUnreadChange?.(unread + pendentesFicha); }, [unread, pendentesFicha, onUnreadChange]);
 
-  const toggleWindow = (name) => setOpenWindow((current) => (current === name ? null : name));
+  // Aba ativa do painel da direita: Jutsus é a ficha aberta em Poderes.
+  const [abaAtiva, setAbaAtiva] = useState(null);
+  useEffect(() => {
+    if (!openWindow) setAbaAtiva(chat ? 'ia' : null);
+    else if (!chat) setAbaAtiva((atual) => (atual === 'ia' ? openWindow : atual));
+  }, [openWindow, chat]);
+  const abrirAba = (id) => {
+    if (id === 'ia') { setChat(true); setAbaAtiva('ia'); return; }
+    if (abaAtiva === id && openWindow) { setOpenWindow(null); setAbaAtiva(null); return; }
+    setAbaAtiva(id);
+    if (id === 'jutsus' || id === 'ficha') {
+      setAbaFicha({ aba: id === 'jutsus' ? 'poderes' : 'identidade', n: Date.now() });
+      setOpenWindow('ficha');
+    } else setOpenWindow(id);
+  };
 
   const handleSendMessage = async (e) => {
     e.preventDefault();
@@ -217,7 +251,7 @@ export default function Sidebar({
 
   const sections = [
     { id: 'chat', icon: '💬', label: 'Chat' },
-    ...(isGM ? [{ id: 'ambiente', icon: '🌦️', label: 'Ambiente' }, { id: 'tokens', icon: '👤', label: 'Tokens' }, { id: 'recompensas', icon: '🎁', label: 'Prêmios' }] : []),
+    ...(isGM ? [{ id: 'mestre', icon: '🎴', label: 'Mestre' }, { id: 'recompensas', icon: '🎁', label: 'Prêmios' }] : []),
     { id: 'regras', icon: '📜', label: 'Regras' },
     { id: 'guia', icon: '📚', label: 'Guia' },
     ...(isGM ? [{ id: 'pedidos', icon: '📨', label: 'Pedidos', badge: pedidosFicha.pedidos.length }] : []),
@@ -250,12 +284,22 @@ export default function Sidebar({
             <div className="flex flex-1 flex-col space-y-3 overflow-y-auto p-4">
               {messages.length === 0 && <p className="text-center text-xs text-zinc-500">Nenhuma mensagem ainda.</p>}
               {messages.map((msg) => (
+                // Cartão de mensagem (design da mesa no Canva): papel, faixa colorida à esquerda, nome e hora.
                 <div
                   key={msg.id}
-                  className={`rounded-lg p-2.5 text-sm ${msg.is_roll ? 'border border-red-900/50 bg-red-950/40 text-red-200' : 'bg-zinc-800/60 text-zinc-200'}`}
+                  className={`rounded-[3px] border border-[#d8c39a] border-l-4 bg-[#fbf4e4] px-3 py-2 text-sm text-[#1e1a17] shadow-[0_2px_6px_rgba(0,0,0,0.25)] ${msg.is_roll ? 'border-l-[#b3261e]' : 'border-l-[#4f7a3a]'}`}
                 >
-                  <span className="mb-0.5 block text-xs font-bold text-red-400">{msg.player_name}</span>
-                  <p className="break-words">{msg.message}</p>
+                  <div className="mb-0.5 flex items-baseline justify-between gap-2">
+                    <span className={`truncate text-[11px] font-extrabold uppercase tracking-wider ${msg.is_roll ? 'text-[#b3261e]' : 'text-[#4f7a3a]'}`}>
+                      {msg.is_roll ? '🎲 ' : ''}{msg.player_name}
+                    </span>
+                    {msg.created_at && (
+                      <span className="shrink-0 text-[10px] text-[#6b4a2e]">
+                        {new Date(msg.created_at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}
+                      </span>
+                    )}
+                  </div>
+                  <p className="break-words leading-snug">{msg.message}</p>
                 </div>
               ))}
               <div ref={chatEndRef} />
@@ -276,29 +320,36 @@ export default function Sidebar({
           </div>
         )}
 
-        {/* ---------- Ambientação (Mestre) ---------- */}
-        {section === 'ambiente' && isGM && (
-          <div className="flex-1 space-y-3 overflow-y-auto p-3">
-            <MusicPanel roomId={roomId} />
-            <MapLibrary roomId={roomId} />
-            <ScenePanel roomId={roomId} parts={['env', 'lights', 'terrain', 'map']} />
-            <FogPanel roomId={roomId} />
-            <ScenesPanel roomId={roomId} />
-          </div>
-        )}
-
-        {/* ---------- Tokens (Mestre) ---------- */}
-        {section === 'tokens' && isGM && (
-          <div className="flex flex-1 flex-col overflow-hidden">
-            <div className="space-y-2 border-b border-zinc-800 p-3">
-              <details className="rounded-lg border border-zinc-800 bg-zinc-950">
-                <summary className="cursor-pointer px-3 py-2 text-[10px] font-bold uppercase tracking-wider text-zinc-500">Itens de cenário (árvores, fogueiras…)</summary>
-                <div className="p-2"><ScenePanel roomId={roomId} parts={['props']} /></div>
-              </details>
-            </div>
-            <div className="flex min-h-0 flex-1 flex-col">
-              <NpcPanel roomId={roomId} />
-            </div>
+        {/* ---------- Painel do Mestre (M5): tudo num lugar só, com títulos ---------- */}
+        {section === 'mestre' && isGM && (
+          <div className="flex-1 space-y-2 overflow-y-auto p-3">
+            {SECOES_MESTRE.map((secao) => (
+              <div key={secao.id} id={`vtt-${secao.id}`} className="scroll-mt-2 overflow-hidden rounded-lg border border-zinc-800 bg-zinc-950">
+                <button
+                  type="button"
+                  onClick={() => setAbertas((atual) => ({ ...atual, [secao.id]: !atual[secao.id] }))}
+                  className={`flex w-full items-center gap-3 px-3 py-2.5 text-left transition-colors ${abertas[secao.id] ? 'bg-zinc-800' : 'hover:bg-zinc-900'}`}
+                >
+                  <span className="text-xl leading-none">{secao.icone}</span>
+                  <span className="min-w-0 flex-1">
+                    <span className="titulo-shinobi block text-base leading-tight text-zinc-50">{secao.titulo}</span>
+                    <span className="block truncate text-[11px] text-zinc-500">{secao.dica}</span>
+                  </span>
+                  <span className="text-xs text-zinc-500">{abertas[secao.id] ? '▲' : '▼'}</span>
+                </button>
+                {abertas[secao.id] && (
+                  <div className="border-t border-zinc-800 p-2">
+                    {secao.id === 'mapas' && <MapLibrary roomId={roomId} />}
+                    {secao.id === 'cena' && <ScenePanel roomId={roomId} parts={['env', 'lights', 'terrain', 'map']} />}
+                    {secao.id === 'nevoa' && <FogPanel roomId={roomId} />}
+                    {secao.id === 'musica' && <MusicPanel roomId={roomId} />}
+                    {secao.id === 'npcs' && <div className="flex h-[32rem] flex-col overflow-hidden rounded-md"><NpcPanel roomId={roomId} /></div>}
+                    {secao.id === 'itens' && <ScenePanel roomId={roomId} parts={['props']} />}
+                    {secao.id === 'cenas' && <ScenesPanel roomId={roomId} />}
+                  </div>
+                )}
+              </div>
+            ))}
           </div>
         )}
 
@@ -321,56 +372,36 @@ export default function Sidebar({
           <PedidosFicha pedidos={pedidosFicha.pedidos} erro={pedidosFicha.erro} recarregar={pedidosFicha.carregar} />
         )}
 
-        {/* Atalhos do menu: abrem janelas, não mudam a aba */}
-        <div className="grid grid-cols-3 gap-1 border-t border-zinc-800 p-2">
-          <button type="button" onClick={() => { setOpenWindow('ficha'); onCloseMenu?.(); }} className="rounded-md py-1.5 text-[11px] font-bold text-zinc-300 hover:bg-zinc-800 hover:text-white">📋 Fichas</button>
-          <button type="button" onClick={() => setAparelhos(true)} className="rounded-md py-1.5 text-[11px] font-bold text-zinc-300 hover:bg-zinc-800 hover:text-white" title="Configurar câmera, fone e microfone">⚙️ Aparelhos</button>
-          <button type="button" onClick={() => setChat(true)} className="rounded-md py-1.5 text-[11px] font-bold text-zinc-300 hover:bg-zinc-800 hover:text-white" title="Dúvidas de regras com a IA">💬 Chatbot</button>
-        </div>
       </aside>
-      {aparelhos && <AparelhosPanel onClose={() => setAparelhos(false)} />}
       {chat && <Chatbot onClose={() => setChat(false)} papel={isGM ? 'mestre' : 'mesa'} roomId={roomId} jogadorId={playerId} />}
 
-      {/* ================= Botões flutuantes ================= */}
-      <div className="absolute right-2 top-2 z-20 flex flex-col gap-1.5">
-        {[
-          { id: 'ficha', icon: '📋', label: 'Ficha' },
-          { id: 'combate', icon: '⚔️', label: 'Combate' },
-          { id: 'dados', icon: '🎲', label: 'Dados' },
-        ].map((item) => (
+      {/* ================= Abas da direita (M3) ================= */}
+      {/* Cada aba tem nome; com uma janela aberta, as abas também aparecem no alto dela. */}
+      <div className="absolute right-2 top-2 z-20 flex flex-col gap-1 rounded-lg border border-zinc-700 bg-zinc-950/90 p-1 shadow-xl backdrop-blur">
+        {ABAS_DIREITA.map((item) => (
           <button
             key={item.id}
             type="button"
-            onClick={() => toggleWindow(item.id)}
-            title={item.label}
-            className={`flex h-11 w-11 flex-col items-center justify-center rounded-lg border text-lg shadow-lg backdrop-blur transition ${openWindow === item.id ? 'border-red-500 bg-red-950/80' : 'border-zinc-700 bg-zinc-900/85 hover:border-red-600'}`}
+            onClick={() => abrirAba(item.id)}
+            title={item.dica}
+            className={`flex h-11 w-11 flex-col items-center justify-center gap-0.5 rounded-md border text-lg leading-none transition-colors md:h-12 md:w-14 ${abaAtiva === item.id ? 'border-red-600 bg-red-950/70' : 'border-transparent hover:border-zinc-600 hover:bg-zinc-800'}`}
           >
-            <span className="leading-none">{item.icon}</span>
-            <span className="text-[8px] font-bold text-zinc-300">{item.label}</span>
+            <span>{item.icon}</span>
+            <span className="text-[8px] font-bold uppercase tracking-wide text-zinc-300 md:text-[9px]">{item.label}</span>
           </button>
         ))}
-        {/* Chatbot de regras: sempre à vista, abre por cima da mesa */}
-        <button
-          type="button"
-          onClick={() => setChat(true)}
-          title="Perguntar regras para a IA"
-          className={`flex h-11 w-11 flex-col items-center justify-center rounded-lg border text-lg shadow-lg backdrop-blur transition ${chat ? 'border-red-500 bg-red-950/80' : 'border-zinc-700 bg-zinc-900/85 hover:border-red-600'}`}
-        >
-          <span className="leading-none">🤖</span>
-          <span className="text-[8px] font-bold text-zinc-300">IA</span>
-        </button>
       </div>
 
       {/* ================= Janelas ================= */}
-      <FloatWindow title="📋 Ficha" open={openWindow === 'ficha'} onClose={() => setOpenWindow(null)}>
-        <CharacterSheet roomId={roomId} playerId={playerId} playerName={playerName} onRoll={performRoll} />
+      <FloatWindow abas={<AbasJanela ativa={abaAtiva} onAbrir={abrirAba} />} open={openWindow === 'ficha'} onClose={() => setOpenWindow(null)}>
+        <CharacterSheet roomId={roomId} playerId={playerId} playerName={playerName} onRoll={performRoll} abaPedida={abaFicha} />
       </FloatWindow>
 
-      <FloatWindow title="⚔️ Combate" open={openWindow === 'combate'} onClose={() => setOpenWindow(null)}>
+      <FloatWindow abas={<AbasJanela ativa={abaAtiva} onAbrir={abrirAba} />} open={openWindow === 'combate'} onClose={() => setOpenWindow(null)}>
         <CombatTracker roomId={roomId} playerId={playerId} isGM={isGM} onRoll={performRoll} />
       </FloatWindow>
 
-      <FloatWindow title="🎲 Dados" open={openWindow === 'dados'} onClose={() => setOpenWindow(null)}>
+      <FloatWindow abas={<AbasJanela ativa={abaAtiva} onAbrir={abrirAba} />} open={openWindow === 'dados'} onClose={() => setOpenWindow(null)}>
         <div className="flex flex-1 flex-col overflow-hidden">
           <div className="space-y-3 border-b border-zinc-800 p-3">
             <div className="grid grid-cols-7 gap-1">
@@ -378,7 +409,7 @@ export default function Sidebar({
                 <button
                   key={sides}
                   onClick={() => setDiceSides(sides)}
-                  className={`rounded border py-1.5 text-xs font-bold transition-colors ${diceSides === sides ? 'border-red-500 bg-red-600 text-white' : 'border-zinc-700 bg-zinc-950 text-zinc-300 hover:bg-zinc-800'}`}
+                  className={`rounded-[3px] border py-1.5 text-xs font-extrabold shadow-[0_2px_0_rgba(0,0,0,0.25)] transition-colors ${diceSides === sides ? 'border-[#7d1a14] bg-[#b3261e] text-[#fbf4e4]' : 'border-[#d8c39a] bg-[#fbf4e4] text-[#1e1a17] hover:bg-[#f1e3c4]'}`}
                 >
                   d{sides}
                 </button>
@@ -406,7 +437,7 @@ export default function Sidebar({
             <div className="grid grid-cols-[1fr_auto] gap-2">
               <button
                 onClick={() => performRoll({ label: `Rolagem ${formatFormula(diceCount, diceSides, modifier)}`, count: diceCount, sides: diceSides, modifier })}
-                className="rounded-lg bg-gradient-to-r from-red-600 to-red-700 py-2.5 font-bold text-white shadow-xl transition-all hover:from-red-500 hover:to-red-600"
+                className="rounded-[3px] bg-[#b3261e] py-2.5 font-bold uppercase tracking-wide text-[#fbf4e4] shadow-[0_3px_0_#7d1a14] transition-colors hover:bg-[#931f18]"
               >
                 🎲 Rolar {formatFormula(diceCount, diceSides, modifier)}
               </button>
@@ -431,12 +462,20 @@ export default function Sidebar({
 }
 
 /** Janela por cima do mapa: no celular ocupa a tela; no PC fica à direita, ao lado dos botões. */
-function FloatWindow({ title, open, onClose, children }) {
+function FloatWindow({ abas, open, onClose, children }) {
+  // Ao abrir, a janela "desenrola" de leve (GSAP, só transform/opacity).
+  const caixa = useRef(null);
+  useEffect(() => {
+    if (!open) return;
+    animar((gsap) => {
+      if (caixa.current) gsap.fromTo(caixa.current, { opacity: 0, y: 18, scale: 0.97 }, { opacity: 1, y: 0, scale: 1, duration: 0.28, ease: 'power2.out', clearProps: 'transform,opacity' });
+    });
+  }, [open]);
   return (
-    <div className={`absolute inset-0 z-30 flex flex-col overflow-hidden border-zinc-700 bg-zinc-900 text-zinc-100 shadow-2xl md:inset-auto md:bottom-2 md:right-16 md:top-2 md:w-[24rem] md:rounded-lg md:border ${open ? '' : 'hidden'}`}>
-      <div className="flex items-center justify-between border-b border-zinc-800 px-3 py-2">
-        <p className="titulo-shinobi text-lg text-zinc-100">{title}</p>
-        <button type="button" onClick={onClose} className="px-1 text-zinc-400 hover:text-white" title="Fechar">✕</button>
+    <div ref={caixa} className={`absolute inset-0 z-30 flex flex-col overflow-hidden border-zinc-700 bg-zinc-900 text-zinc-100 shadow-2xl md:inset-auto md:bottom-2 md:right-[4.75rem] md:top-2 md:w-[24rem] md:rounded-lg md:border ${open ? '' : 'hidden'}`}>
+      <div className="flex items-center justify-between gap-2 border-b border-zinc-800 px-2 py-1.5">
+        {abas}
+        <button type="button" onClick={onClose} className="shrink-0 px-1 text-zinc-400 hover:text-white" title="Fechar">✕</button>
       </div>
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{children}</div>
     </div>
@@ -532,3 +571,41 @@ function RulesPanel({ roomId, isGM }) {
     </div>
   );
 }
+
+/** Abas do painel da direita (Canva: Ficha · Jutsus · Combate…). Jutsus abre a ficha em Poderes. */
+const ABAS_DIREITA = [
+  { id: 'ficha', icon: '📋', label: 'Ficha', dica: 'Ficha do personagem' },
+  { id: 'jutsus', icon: '🌀', label: 'Jutsus', dica: 'Jutsus e poderes (a ficha aberta em Poderes)' },
+  { id: 'combate', icon: '⚔️', label: 'Combate', dica: 'Combate: iniciativa, ordem e turnos' },
+  { id: 'dados', icon: '🎲', label: 'Dados', dica: 'Rolar dados e ver o histórico' },
+  { id: 'ia', icon: '🤖', label: 'IA', dica: 'Perguntar regras para a IA' },
+];
+
+/** As mesmas abas no alto da janela aberta (troca sem fechar). */
+function AbasJanela({ ativa, onAbrir }) {
+  return (
+    <div className="flex min-w-0 flex-1 gap-0.5 overflow-x-auto">
+      {ABAS_DIREITA.map((item) => (
+        <button
+          key={item.id}
+          type="button"
+          onClick={() => onAbrir(item.id)}
+          className={`shrink-0 rounded px-2 py-1 text-[11px] font-extrabold uppercase tracking-wide transition-colors ${ativa === item.id ? 'bg-red-700 text-white' : 'text-zinc-400 hover:bg-zinc-800 hover:text-white'}`}
+        >
+          {item.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Painel do Mestre: os quadros, na ordem de uso, com título e uma linha de ajuda. */
+const SECOES_MESTRE = [
+  { id: 'mapas', icone: '🗺️', titulo: 'Mapas', dica: 'Trocar, subir e montar mapas' },
+  { id: 'cena', icone: '🏯', titulo: 'Cenário', dica: 'Clima, horário, luzes e terreno' },
+  { id: 'nevoa', icone: '🌫️', titulo: 'Névoa', dica: 'Revelar e cobrir partes do mapa' },
+  { id: 'npcs', icone: '👤', titulo: 'NPCs', dica: 'Bestiário: inimigos e personagens do Mestre' },
+  { id: 'itens', icone: '🌳', titulo: 'Itens de cenário', dica: 'Árvores, fogueiras e conjuntos prontos' },
+  { id: 'musica', icone: '🎵', titulo: 'Música', dica: 'Trilha da mesa (toca para todos)' },
+  { id: 'cenas', icone: '🎬', titulo: 'Cenas salvas', dica: 'Guardar e carregar o mapa montado' },
+];

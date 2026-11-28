@@ -49,6 +49,35 @@ export class Fog {
     this.sprite.eventMode = 'none';
     this.sprite.visible = false;
     engine.viewport.addChild(this.sprite);
+
+    // Fumaça: duas camadas de nuvem se mexendo devagar, só onde está coberto.
+    // A máscara é uma cópia da névoa em branco (a máscara do Pixi lê o branco).
+    this.maskCanvas = document.createElement('canvas');
+    this.maskCanvas.width = 2;
+    this.maskCanvas.height = 2;
+    this.maskCtx = this.maskCanvas.getContext('2d');
+    this.maskTexture = PIXI.Texture.from(this.maskCanvas);
+    this.maskTexture.source.scaleMode = 'linear';
+    this.maskSprite = new PIXI.Sprite(this.maskTexture);
+    this.maskSprite.eventMode = 'none';
+    this.smoke = new PIXI.Container();
+    this.smoke.zIndex = HUD_Z - 2.9;
+    this.smoke.eventMode = 'none';
+    this.smoke.visible = false;
+    const nuvem = texturaDeNuvem();
+    this.smokeA = new PIXI.TilingSprite({ texture: nuvem, width: 10, height: 10 });
+    this.smokeB = new PIXI.TilingSprite({ texture: nuvem, width: 10, height: 10 });
+    this.smokeA.tileScale.set(3.2);
+    this.smokeB.tileScale.set(2.1);
+    this.smokeB.alpha = 0.7;
+    this.smoke.addChild(this.smokeA, this.smokeB, this.maskSprite);
+    this.smoke.mask = this.maskSprite;
+    // 26/11: a fumaça animada com máscara derrubou o FPS em mapa grande. Fica desligada (não entra na tela).
+    this.fumacaLigada = false;
+    if (this.fumacaLigada) engine.viewport.addChild(this.smoke);
+
+    // Limpar por quarteirão (pedaço do mapa): um clique revela/cobre o pedaço inteiro.
+    this.porQuarteirao = false;
   }
 
   get g() {
@@ -124,6 +153,13 @@ export class Fog {
 
   tick(deltaMS) {
     if (!this.active) return;
+    // Fumaça andando devagar (parada no modo leve).
+    if (this.fumacaLigada && this.smoke.visible && !this.engine.lowPower) {
+      this.smokeA.tilePosition.x += deltaMS * 0.012;
+      this.smokeA.tilePosition.y += deltaMS * 0.004;
+      this.smokeB.tilePosition.x -= deltaMS * 0.008;
+      this.smokeB.tilePosition.y += deltaMS * 0.006;
+    }
     this.elapsed += deltaMS;
     if (this.elapsed < VISION_EVERY_MS) return;
     this.elapsed = 0;
@@ -176,6 +212,9 @@ export class Fog {
 
     Object.values(this.engine.tokens).forEach((token) => {
       if (!this.engine.isVisionToken?.(token.data)) return;
+      // Enquanto o boneco está sendo arrastado (dedo ou mouse), não descobre nada:
+      // só conta depois de soltar, quando ele anda de verdade até o destino.
+      if (token.isDragging) return;
       const col = Math.floor(token.container.x / this.g);
       const row = Math.floor(token.container.y / this.g);
       const here = `${col},${row}`;
@@ -218,8 +257,9 @@ export class Fog {
 
   // ---------------- Pincel do Mestre ----------------
 
-  setEditing({ editing = false, mode = 'reveal', brush = 1 } = {}) {
+  setEditing({ editing = false, mode = 'reveal', brush = 1, quarteirao = false } = {}) {
     this.editing = Boolean(editing);
+    this.porQuarteirao = Boolean(quarteirao);
     this.mode = mode === 'hide' ? 'hide' : 'reveal';
     this.brush = [1, 3, 5].includes(Number(brush)) ? Number(brush) : 1;
     if (!this.editing) this.painting = false;
@@ -227,8 +267,43 @@ export class Fog {
   }
 
   begin(x, y) {
+    if (this.porQuarteirao) {
+      this.pintarQuarteirao(x, y);
+      return;
+    }
     this.painting = true;
     this.paint(x, y);
+  }
+
+  /** Quarteirão = pedaço do mapa em pedaços; em mapa de imagem única, um quadrado de 10×10 blocos. */
+  quarteiraoEm(x, y) {
+    const tiled = this.engine.tiledMap;
+    if (tiled && tiled.step) {
+      const passo = tiled.step * tiled.scale;
+      const col = Math.max(0, Math.min(tiled.cols - 1, Math.floor(x / passo)));
+      const row = Math.max(0, Math.min(tiled.rows - 1, Math.floor(y / passo)));
+      return tiled.tileRect(col, row);
+    }
+    const lado = this.g * 10;
+    return { x: Math.floor(x / lado) * lado, y: Math.floor(y / lado) * lado, width: lado, height: lado };
+  }
+
+  pintarQuarteirao(x, y) {
+    const r = this.quarteiraoEm(x, y);
+    const c0 = Math.floor(r.x / this.g);
+    const r0 = Math.floor(r.y / this.g);
+    const c1 = Math.ceil((r.x + r.width) / this.g) - 1;
+    const r1 = Math.ceil((r.y + r.height) / this.g) - 1;
+    for (let row = r0; row <= r1; row += 1) {
+      for (let col = c0; col <= c1; col += 1) {
+        const key = `${col},${row}`;
+        if (this.mode === 'reveal') this.cells.add(key); else this.cells.delete(key);
+      }
+    }
+    this.draw();
+    this.pending = false;
+    clearTimeout(this.saveTimer);
+    this.onChange?.(this.key, [...this.cells]);
   }
 
   paint(x, y) {
@@ -265,6 +340,7 @@ export class Fog {
     this.version += 1;
     if (!this.active) {
       this.sprite.visible = false;
+      this.smoke.visible = false;
       this.applyTokenVisibility();
       return;
     }
@@ -277,18 +353,34 @@ export class Fog {
       this.canvas.width = w;
       this.canvas.height = h;
       this.texture.source.resize(w, h);
+      this.maskCanvas.width = w;
+      this.maskCanvas.height = h;
+      this.maskTexture.source.resize(w, h);
     }
 
     const ctx = this.ctx;
     ctx.clearRect(0, 0, w, h);
-    ctx.fillStyle = '#05070b';
+    ctx.fillStyle = '#14171d'; // cinza-fumaça escuro (cobre tudo para o jogador)
     ctx.fillRect(0, 0, w, h);
+    const mctx = this.fumacaLigada ? this.maskCtx : null; // máscara só serve para a fumaça animada (desligada)
+    if (mctx) {
+      mctx.clearRect(0, 0, w, h);
+      mctx.fillStyle = '#ffffff';
+      mctx.fillRect(0, 0, w, h);
+    }
     this.cells.forEach((key) => {
       const [col, row] = key.split(',').map(Number);
       if (col < 0 || row < 0 || col >= cols || row >= rows) return;
       ctx.clearRect(col * PX_PER_CELL, row * PX_PER_CELL, PX_PER_CELL, PX_PER_CELL);
+      mctx?.clearRect(col * PX_PER_CELL, row * PX_PER_CELL, PX_PER_CELL, PX_PER_CELL);
     });
+    // Fumaça parada (leve): nuvens claras desenhadas por cima, só onde está coberto.
+    // As nuvens ficam guardadas numa imagem do mesmo tamanho; só refaz quando o mapa muda de tamanho.
+    ctx.globalCompositeOperation = 'source-atop';
+    ctx.drawImage(this.nuvensDoTamanho(w, h), 0, 0);
+    ctx.globalCompositeOperation = 'source-over';
     this.texture.source.update();
+    if (this.fumacaLigada) this.maskTexture.source.update();
 
     // Mestre: vê através (mais forte enquanto pinta, para enxergar o que está coberto).
     this.sprite.alpha = this.engine.isGM ? (this.editing ? 0.6 : 0.45) : 1;
@@ -296,12 +388,80 @@ export class Fog {
     this.sprite.width = cols * this.g;
     this.sprite.height = rows * this.g;
     this.sprite.visible = true;
+
+    const W = cols * this.g;
+    const H = rows * this.g;
+    this.maskSprite.width = W;
+    this.maskSprite.height = H;
+    this.smokeA.width = W; this.smokeA.height = H;
+    this.smokeB.width = W; this.smokeB.height = H;
+    this.smoke.alpha = this.engine.isGM ? (this.editing ? 0.35 : 0.3) : 0.9;
+    this.smoke.visible = this.fumacaLigada;
     this.applyTokenVisibility();
+  }
+
+  /** Nuvens suaves e sempre iguais (sorteio fixo) do tamanho da névoa. */
+  nuvensDoTamanho(w, h) {
+    if (this.nuvens && this.nuvens.width === w && this.nuvens.height === h) return this.nuvens;
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    const ctx = c.getContext('2d');
+    let seed = 11;
+    const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+    const total = Math.min(2500, Math.max(40, Math.round((w * h) / 90)));
+    for (let i = 0; i < total; i += 1) {
+      const x = rnd() * w;
+      const y = rnd() * h;
+      const r = (2 + rnd() * 6) * PX_PER_CELL;
+      const a = 0.08 + rnd() * 0.2;
+      const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+      g.addColorStop(0, `rgba(190, 196, 206, ${a})`);
+      g.addColorStop(1, 'rgba(190, 196, 206, 0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(x - r, y - r, r * 2, r * 2);
+    }
+    this.nuvens = c;
+    return c;
   }
 
   destroy() {
     clearTimeout(this.saveTimer);
     this.sprite.destroy();
     this.texture.destroy(true);
+    this.smoke.destroy({ children: true });
+    this.maskTexture.destroy(true);
   }
+}
+
+/** Textura de nuvem que se repete sem emenda (bolhas suaves desenhadas uma vez). */
+let nuvemPronta = null;
+function texturaDeNuvem() {
+  if (nuvemPronta) return nuvemPronta;
+  const N = 256;
+  const c = document.createElement('canvas');
+  c.width = N;
+  c.height = N;
+  const ctx = c.getContext('2d');
+  let seed = 7;
+  const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  for (let i = 0; i < 70; i += 1) {
+    const x = rnd() * N;
+    const y = rnd() * N;
+    const r = 20 + rnd() * 60;
+    const a = 0.05 + rnd() * 0.12;
+    // Desenha também do outro lado das bordas: a textura emenda com ela mesma.
+    for (const ox of [-N, 0, N]) {
+      for (const oy of [-N, 0, N]) {
+        const g = ctx.createRadialGradient(x + ox, y + oy, 0, x + ox, y + oy, r);
+        g.addColorStop(0, `rgba(210, 214, 222, ${a})`);
+        g.addColorStop(1, 'rgba(210, 214, 222, 0)');
+        ctx.fillStyle = g;
+        ctx.fillRect(x + ox - r, y + oy - r, r * 2, r * 2);
+      }
+    }
+  }
+  nuvemPronta = PIXI.Texture.from(c);
+  nuvemPronta.source.addressMode = 'repeat';
+  return nuvemPronta;
 }

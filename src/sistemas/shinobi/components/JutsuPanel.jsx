@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '../../../services/supabase/client';
 import { buildRollRow, rollDice } from '../../../services/Rolls';
 import { ACTION_TYPES, slotsFor, useAction as registerAction } from '../services/Combat';
@@ -7,12 +7,19 @@ import { jutsuDefenses, jutsuList, jutsuMode, jutsuParams } from '../services/Ju
 import { ELEMENTOS, acoesDoEfeito, confrontoElemental, elementoNoTexto } from '../data/Efeitos';
 import { fxFor } from '../../../canvas/AttackFx';
 import { uid } from '../../../services/Uid';
-import { criaturasDe, limitesInvocacao } from '../services/Invocacao';
+import { contratoDe, criaturasDe, criaturasPadrao, limitesInvocacao, NOME_UM } from '../services/Invocacao';
+import { CREATURE_SPECIES } from '../services/Npc';
+import { APARENCIAS_PADRAO } from '../data/Aparencias';
 import { figureFor } from '../data/Aparencias';
 import { pontosPerto, withActiveMap } from '../../../canvas/Spawn';
 import { trackedUpdate } from '../../../services/Undo';
 import { playSound } from '../../../services/Sfx';
 import { findCondicao, novaCondicao } from '../data/Condicoes';
+import { PODERES_CLAS } from '../data/Clas';
+import { explicarMudanca } from '../services/ExplicaModo';
+import { visualDoJutsu } from '../services/VisualJutsu';
+import { ARMAS } from '../data/Armas';
+import ArteArma from './ArteArma';
 import { CATEGORIAS_JUTSU, categoriaJutsu, limparTexto, nomeSimples, ordemJutsu, resumoCurto } from '../services/JutsuTexto';
 
 const DEFENSES = [
@@ -23,7 +30,7 @@ const DEFENSES = [
 const pct = (v) => `${Math.round(v * 100)}%`;
 
 // Efeitos pessoais que ficam ativos (viram um "modo" na ficha até o jogador desligar).
-const FICA_ATIVO = new Set(['energizar', 'criar_arma', 'afiar', 'arma_eletrica', 'pele_de_pedra', 'imergir']);
+const FICA_ATIVO = new Set(['energizar', 'criar_arma', 'afiar', 'arma_eletrica', 'pele_de_pedra', 'imergir', 'areia_especial']);
 
 /**
  * Jutsus no menu de turno (Livro Básico págs. 86–113).
@@ -31,10 +38,18 @@ const FICA_ATIVO = new Set(['energizar', 'criar_arma', 'afiar', 'arma_eletrica',
  *   Efeitos sem dano automático (Barreira, Restringente…): gasta chakra e ação e mostra os valores.
  */
 export default function JutsuPanel({
+  inicial = null, // { key }: jutsu escolhido no "Usar" da ficha → já abre nele
   roomId, playerId, playerName, actor, profile, engineRef, actorTokenId, actionState, strict, isGM, autoDamage,
   currentCombatant, onActionsSaved, onTriggerRoll, applyResult, postChat, broadcastFx, sendPending, isFlanked, askDefense, quemDefende, playAnim, onClose,
 }) {
   const jutsus = useMemo(() => jutsuList(actor), [actor]);
+  // Técnica de clã: o selo do clã aparece em cima de quem usou (todos veem).
+  const carimbarCla = (j) => {
+    const cla = PODERES_CLAS.find((p) => p.id === j?.poderId)?.requisitos?.cla;
+    const nome = Array.isArray(cla) ? cla[0] : cla;
+    if (nome && actorTokenId) broadcastFx({ tokenId: actorTokenId, selo: nome });
+  };
+
   const [step, setStep] = useState('list'); // list | config | targeting | forecast | result
   const [aba, setAba] = useState('todos');
   const [busca, setBusca] = useState('');
@@ -101,13 +116,107 @@ export default function JutsuPanel({
     return escolhidas.length === 0;
   };
   const alternarInvocada = (id) => setInvocadas((atual) => (atual.includes(id) ? atual.filter((x) => x !== id) : [...atual, id].slice(-2)));
+  // Jutsus que não são ataque: animação no mapa (services/VisualJutsu.js + canvas/EfeitosVisuais.js).
+  const visual = visualDoJutsu(jutsu);
+  const ultimoModoRef = useRef(null);
+  const [clonesQtd, setClonesQtd] = useState(1);
+  // Criar Arma (pág. 95): armas simples/marciais leves, longas, medianas ou de arremesso (pesadas no Nv 6).
+  const armasCriaveis = useMemo(() => ARMAS.filter((a) => ['leve', 'longa', 'mediana', 'arremesso', ...(Number(nivel) >= 6 ? ['pesada'] : [])].includes(a.grupo)), [nivel]);
+  const [armaCriada, setArmaCriada] = useState('');
+
+  /** Toca a animação do jutsu para todos e faz o que ele cria (arma, clones). */
+  const tocarVisual = async (alvoId) => {
+    if (!visual) return '';
+    if (visual.tipo === 'clones') return criarClones();
+    broadcastFx({ tokenId: actorTokenId, visual: { ...visual, alvoId: alvoId || actorTokenId } });
+    if (jutsu.efeito.id === 'criar_arma') return adicionarArmaCriada();
+    return '';
+  };
+
+  /** Coloca a arma criada na ficha e na mão (sólida fica; as outras somem quando o modo desliga). */
+  const adicionarArmaCriada = async () => {
+    const arma = ARMAS.find((a) => a.id === armaCriada) || armasCriaveis[0];
+    if (!arma) return '';
+    const solida = /doton|jiton|satetsu|hyouton|shouton|mokuton|areia|suna|ferro|gelo|cristal|madeira/i.test(jutsu.poderNome || '');
+    const { data: f } = await supabase.from('characters').select('attributes').eq('id', actor.id).single();
+    const attrs = f?.attributes || actor.attributes || {};
+    const eq = attrs.equipment || { weapons: [], armor: 'nenhuma' };
+    const novaUid = uid();
+    const item = { uid: novaUid, id: arma.id, quantidade: 1, duasMaos: false, criada: { poder: jutsu.poderNome, modoId: ultimoModoRef.current, solida } };
+    const maos = Array.isArray(eq.nasMaos) ? eq.nasMaos : [];
+    const nasMaos = maos.length < 2 ? [...maos, novaUid] : maos;
+    await trackedUpdate(actor.id, { attributes: { ...attrs, equipment: { ...eq, weapons: [...(eq.weapons || []), item], nasMaos } } }, `${actor.name}: criou ${arma.nome}`);
+    return `criou ${arma.nome} de ${jutsu.poderNome}${solida ? ' (sólida: fica)' : ' (some ao desligar o modo)'}${nasMaos.includes(novaUid) ? ', já na mão' : ''}`;
+  };
+
+  /** Clones: tokens com a mesma aparência ao lado (só no mapa; o Mestre apaga quando somem). */
+  const criarClones = async () => {
+    const engine = engineRef.current;
+    const me = engine?.tokens[actorTokenId];
+    if (!me) return '';
+    const qtd = Math.max(1, Math.min(10, Number(clonesQtd) || 1));
+    const spots = pontosPerto(me.container.x, me.container.y, qtd);
+    const tokens = spots.slice(0, qtd).map((p) => ({
+      room_id: roomId || actor.room_id, character_id: null, name: `${actor.name} (clone)`, image_url: me.data.image_url || null,
+      x: p.x, y: p.y, width: 1, height: 1, rotation: 0, layer: 'token', is_hidden: false, is_clone: true,
+      sprite: me.data.sprite || null,
+    }));
+    broadcastFx({ tokenId: actorTokenId, visual: { tipo: 'fumaca', pontos: tokens.map((t) => ({ x: t.x, y: t.y })) } });
+    await new Promise((r) => setTimeout(r, 200));
+    const { error } = await supabase.from('map_tokens').insert(tokens);
+    if (error) { alert('Os clones não apareceram no mapa: ' + error.message); return ''; }
+    return `${qtd} clone${qtd > 1 ? 's' : ''} no mapa (para sumir: o Mestre apaga o token)`;
+  };
+
+  /** Jutsu com alvo (prisões, cura, tremor, nuvem): escolhe o token e usa. */
+  const escolherAlvoVisual = () => {
+    if (!actorTokenId) { alert('O token deste personagem não está no mapa.'); return; }
+    setStep('targeting');
+    engineRef.current?.startTargeting({
+      attackerTokenId: actorTokenId,
+      rangeBlocks: Math.max(1, Math.floor((params?.alcanceM || 10) / 2)),
+      multi: false,
+      selected: [],
+      isValid: () => true,
+      onToggle: () => {},
+      onPick: (tokenData) => { engineRef.current?.cancelTargeting(); useSupport(tokenData.id); },
+      onCancel: () => setStep('config'),
+    });
+  };
+
+  // Contrato de sangue (pág. 225) e invocação rápida quando ainda não há fichas de criatura.
+  const [contratoNovo, setContratoNovo] = useState('');
+  const [rapido, setRapido] = useState(1);
+  const contrato = ehKuchiyose ? (contratoDe(actor, criaturas) || contratoNovo || null) : null;
+  const noMapa = (id) => Object.values(engineRef.current?.tokens || {}).some((t) => t.data.character_id === id);
+  // Já deixa marcada a primeira criatura que pode vir (antes, sem marcar ninguém, não vinha nada).
+  useEffect(() => {
+    if (!ehKuchiyose || invocadas.length) return;
+    const primeira = criaturas.find((c) => !noMapa(c.id) && Number(c.attributes.criatura.nc) <= limiteInv.uma);
+    if (primeira) setInvocadas([primeira.id]);
+  }, [ehKuchiyose, criaturas.length, nivel]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** Coloca as criaturas escolhidas no mapa, ao lado de quem invocou. */
   const colocarInvocacoes = async () => {
     const engine = engineRef.current;
     const me = engine?.tokens[actorTokenId];
-    const escolhidas = criaturas.filter((c) => invocadas.includes(c.id));
-    if (!escolhidas.length) return [];
+    let escolhidas = criaturas.filter((c) => invocadas.includes(c.id));
+    // Sem ficha de criatura ainda: chama as criaturas padrão do contrato (regras da espécie, NC máximo).
+    if (!escolhidas.length && !criaturas.length && contrato) {
+      if (!actor.attributes?.contrato) {
+        const { data: f } = await supabase.from('characters').select('attributes').eq('id', actor.id).single();
+        await supabase.from('characters').update({ attributes: { ...(f?.attributes || actor.attributes || {}), contrato } }).eq('id', actor.id);
+      }
+      const linhas = criaturasPadrao({ especie: contrato, quantidade: rapido, nivel, invocador: { ...actor, room_id: roomId || actor.room_id } })
+        .map((l) => ({ ...l, active_modes: [], overrides: {} }));
+      const { data: novas, error: erroNovas } = await supabase.from('characters').insert(linhas).select();
+      if (erroNovas) { alert('Não consegui criar a criatura: ' + erroNovas.message); return []; }
+      escolhidas = novas || [];
+    }
+    if (!escolhidas.length) {
+      broadcastFx({ tokenId: actorTokenId, selo: 'Kuchiyose', kuchiyose: { pontos: [] } });
+      return [];
+    }
     const spots = pontosPerto(me?.container.x ?? 0, me?.container.y ?? 0, escolhidas.length);
     const tokens = escolhidas.map((c, i) => ({
       room_id: roomId || c.room_id,
@@ -124,6 +233,9 @@ export default function JutsuPanel({
       is_clone: false,
       sprite: withActiveMap(figureFor(c)),
     }));
+    // Fumaça + círculo de selos para todos, e a criatura aparece no meio da fumaça.
+    broadcastFx({ tokenId: actorTokenId, selo: 'Kuchiyose', kuchiyose: { pontos: tokens.map((t) => ({ x: t.x, y: t.y })) } });
+    await new Promise((r) => setTimeout(r, 250));
     const { error } = await supabase.from('map_tokens').insert(tokens);
     if (error) alert('A técnica foi usada, mas a criatura não apareceu no mapa: ' + error.message);
     return escolhidas.map((c) => c.name);
@@ -169,9 +281,17 @@ export default function JutsuPanel({
     setStep('config');
   };
 
+  // Veio do "Usar" da ficha: abre direto no jutsu pedido.
+  useEffect(() => {
+    if (!inicial?.key) return;
+    const item = jutsus.find((j) => j.key === inicial.key);
+    if (item) choose(item);
+  }, [inicial]); // eslint-disable-line react-hooks/exhaustive-deps
+
   /** Paga ação e chakra. Retorna false se não pôde. */
   const pay = async () => {
     const { data: fresh } = await supabase.from('characters').select('chakra_current, active_modes').eq('id', actor.id).single();
+    const modosAntes = Array.isArray(fresh?.active_modes) ? [...fresh.active_modes] : []; // para o cartão: antes → depois
     const current = Number(fresh?.chakra_current ?? chakra);
     if (strict && params.custo > current) {
       alert(`Chakra insuficiente: precisa de ${params.custo}, tem ${current}.`);
@@ -224,9 +344,14 @@ export default function JutsuPanel({
     const patch = { chakra_current: current - params.custo };
     const ef = jutsu.efeito;
     let modes = Array.isArray(fresh?.active_modes) ? fresh.active_modes : [];
+    let modoLigado = null; // para o cartão que explica o poder (todos veem)
     if (FICA_ATIVO.has(ef.id)) {
-      modes = [...modes, { id: uid(), name: `${ef.nome} (${jutsu.poderNome})`, turns: null, drain: { chakra: 0, hp: 0 } }];
+      const nome = `${ef.nome} (${jutsu.poderNome})`;
+      const idModo = uid();
+      ultimoModoRef.current = idModo;
+      modes = [...modes.filter((m) => m.name !== nome), { id: idModo, name: nome, turns: null, drain: { chakra: 0, hp: 0 } }];
       patch.active_modes = modes;
+      modoLigado = { nome, turnos: null };
     }
     if (ef.modoEremita) {
       modes = [...modes.filter((m) => !m.modoEremita), { id: uid(), name: `Modo Eremita (${jutsu.nivelPoder} pts)`, turns: null, drain: { chakra: 0, hp: 0 }, modoEremita: true, pontos: Number(jutsu.nivelPoder) }];
@@ -259,6 +384,7 @@ export default function JutsuPanel({
         }
       }
       if (ef.fica) {
+        modoLigado = { nome: ef.fica, turnos: ef.turnosFica ?? ef.duracao ?? null, drenoCk: porNivel(ef.drenoTurno), drenoHp: porNivel(ef.drenoHp) };
         const condicao = ef.modo === 'acelerado' ? 'acelerado' : ef.modo === 'superAcelerado' ? 'super_acelerado' : undefined;
         modes = [...modes.filter((m) => m.name !== ef.fica), {
           id: uid(), name: ef.fica, turns: ef.turnosFica ?? ef.duracao ?? null, // duracao: limite de turnos sem ser portão do Hachimon
@@ -303,8 +429,25 @@ export default function JutsuPanel({
         patch.chakra_current = Math.min(Number(actor.chakra_max || 0) || Infinity, patch.chakra_current + ganho);
       }
     }
+    if (ef.modoEremita) modoLigado = { nome: 'Modo Eremita', turnos: null };
     const { error } = await trackedUpdate(actor.id, patch, `${actor.name}: ${jutsu.nome} (−${params.custo} CK)`);
     if (error) alert('Erro ao gastar o chakra: ' + error.message);
+    else if (modoLigado) {
+      // O que mudou nos números (antes → depois) e a mesma coisa em palavras simples.
+      const antes = { ...actor, active_modes: modosAntes };
+      const depois = { ...actor, active_modes: patch.active_modes || modes };
+      const { tecnico, facil } = explicarMudanca(antes, depois, { nome: actor.name, modoNome: modoLigado.nome });
+      broadcastFx({
+        tokenId: actorTokenId,
+        cartao: {
+          titulo: jutsu.nome, quem: actor.name, poder: jutsu.poderNome, modo: modoLigado.nome,
+          tecnico, facil,
+          texto: limparTexto(ef.resumo || ''), pagina: ef.pagina || null, custo: params.custo,
+          dura: modoLigado.turnos ? `${modoLigado.turnos} turno${modoLigado.turnos > 1 ? 's' : ''}` : 'até desligar ou o fim da cena',
+          dreno: [modoLigado.drenoCk ? `−${modoLigado.drenoCk} chakra` : '', modoLigado.drenoHp ? `−${modoLigado.drenoHp} Vitalidade` : ''].filter(Boolean).join(' e '),
+        },
+      });
+    }
     return true;
   };
 
@@ -356,11 +499,18 @@ export default function JutsuPanel({
   };
 
   // ---------- Uso sem teste automático ----------
-  const useSupport = async () => {
+  const useSupport = async (alvo) => {
     if (busy) return;
     setBusy(true);
+    const alvoId = typeof alvo === 'string' ? alvo : null; // onClick passa o evento: ignora
     if (await pay()) {
       const parts = [`custo ${params.custo} chakra`];
+      const feito = await tocarVisual(alvoId);
+      if (feito) parts.push(feito);
+      if (alvoId && alvoId !== actorTokenId) {
+        const nomeAlvo = engineRef.current?.tokens?.[alvoId]?.data?.name;
+        if (nomeAlvo) parts.push(`em ${nomeAlvo}`);
+      }
       if (jutsu.efeito.tecnica) {
         if (jutsu.efeito.custoVit) parts.push(`−${jutsu.efeito.custoVit} Vit`);
         if (jutsu.efeito.ganhoChakra) parts.push(`+${jutsu.efeito.ganhoChakra === 'tresPorNivel' ? 3 * nivel : jutsu.efeito.ganhoChakra} chakra`);
@@ -372,6 +522,7 @@ export default function JutsuPanel({
             ? `invocou ${nomes.join(' e ')}`
             : `invoca 1 criatura de NC até ${2 * nivel} ou 2 de NC até ${Math.max(1, 2 * nivel - 2)} — sem ficha de criatura: Mestre, coloque a invocação no mapa`);
         }
+        carimbarCla(jutsu);
         await postChat(`🌀 ${actor.name} usou ${jutsu.nome} (${jutsu.poderNome}) — ${parts.join(' · ')}. ${jutsu.efeito.resumo}`);
         setResult({ support: true });
         setStep('result');
@@ -464,6 +615,7 @@ export default function JutsuPanel({
     const row = buildRollRow({ roomId, playerId, playerName, label, sides: 8, dice: dados, modifier: precisao });
     onTriggerRoll?.({ label, formula: row.formula, sides: 8, rolls: dados, finalResult: row.total, playerName: row.player_name });
     await supabase.from('room_rolls').insert(row);
+    carimbarCla(jutsu);
     broadcastFx({ tokenId: actorTokenId, text: jutsu.nome, color: 0xa855f7 });
 
     let texto;
@@ -483,7 +635,7 @@ export default function JutsuPanel({
       const nomes = conds.map((id) => findCondicao(id).nome.toLowerCase()).join(' e ');
       const duracao = turnos ? ` por ${turnos} turno(s)` : ef.genjutsu === 'compulsao' ? ' até se libertar' : '';
       texto = `${alvo.name} ${semResistencia ? 'não pode resistir' : `falhou (${dados.join('+')} + ${precisao} = ${total} contra ${dif})`}${nomes ? `: fica ${nomes}${duracao}` : ''}.`;
-      broadcastFx({ tokenId: tokenData.id, text: 'Iludido!', color: 0xa855f7 });
+      broadcastFx({ tokenId: tokenData.id, text: 'Iludido!', color: 0xa855f7, genjutsu: true });
     }
     const dica = ef.genjutsu === 'compulsao' || ef.genjutsu === 'fantasma'
       ? ' A partir do 2º turno, a vítima pode tentar Notar Genjutsu (Inteligência, Dif −1, −1 por tentativa).'
@@ -579,6 +731,7 @@ export default function JutsuPanel({
     const row = buildRollRow({ roomId, playerId, playerName, label, sides: 8, dice, modifier: modo.precisao });
     onTriggerRoll?.({ label, formula: row.formula, sides: 8, rolls: dice, finalResult: row.total, playerName: row.player_name });
     await supabase.from('room_rolls').insert(row);
+    carimbarCla(jutsu);
     broadcastFx({ tokenId: actorTokenId, text: jutsu.efeito.nome, color: 0x60a5fa });
 
     const outcomes = [];
@@ -856,6 +1009,28 @@ export default function JutsuPanel({
           </button>
         ) : (
           <div className="space-y-1">
+            {visual?.tipo === 'clones' && (
+              <label className="flex items-center gap-2 rounded border border-zinc-800 bg-zinc-950 p-1.5 text-[11px] text-zinc-300">
+                👥 Quantos clones?
+                <input type="number" min={1} max={10} value={clonesQtd} onChange={(e) => setClonesQtd(e.target.value)}
+                  className="w-14 rounded border border-zinc-700 bg-zinc-900 px-1 py-0.5 text-xs text-zinc-100" />
+                <span className="text-zinc-500">aparecem do seu lado, numa nuvem de fumaça</span>
+              </label>
+            )}
+            {jutsu.efeito.id === 'criar_arma' && (
+              <div className="rounded border border-zinc-800 bg-zinc-950 p-1.5">
+                <p className="mb-1 text-[11px] font-bold text-zinc-300">🗡️ Que arma criar? <span className="font-normal text-zinc-500">dano normal da arma · vai para a mão</span></p>
+                <div className="grid max-h-40 grid-cols-3 gap-1 overflow-y-auto">
+                  {armasCriaveis.map((a) => (
+                    <button key={a.id} type="button" onClick={() => setArmaCriada(a.id)}
+                      className={`flex flex-col items-center rounded border p-1 text-[10px] ${(armaCriada || armasCriaveis[0]?.id) === a.id ? 'border-sky-500 bg-sky-950/40 text-sky-100' : 'border-zinc-800 text-zinc-400 hover:border-zinc-600'}`}>
+                      <ArteArma arma={a} tamanho={30} />
+                      <span className="leading-tight">{a.nome}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
             {ehKuchiyose && (
               <div className="rounded border border-zinc-800 bg-zinc-950 p-1.5">
                 <p className="text-[11px] font-bold text-zinc-300">🐸 Quem vem? <span className="font-normal text-zinc-500">1 de NC até {limiteInv.uma} ou 2 de NC até {limiteInv.duas}</span></p>
@@ -869,12 +1044,43 @@ export default function JutsuPanel({
                     </label>
                   );
                 })}
-                {!criaturas.length && <p className="text-[11px] text-zinc-500">Nenhuma criatura na ficha (Ficha → Invocações).</p>}
+                {!criaturas.length && (
+                  <div className="mt-1 space-y-1 text-[11px]">
+                    {!contratoDe(actor, criaturas) && (
+                      <label className="block text-zinc-300">📜 Contrato de sangue (só um, pág. 225)
+                        <select value={contratoNovo} onChange={(e) => setContratoNovo(e.target.value)}
+                          className="mt-0.5 w-full rounded border border-zinc-700 bg-zinc-900 px-1 py-1 text-xs text-zinc-100">
+                          <option value="">Escolha a espécie…</option>
+                          {Object.entries(CREATURE_SPECIES).map(([key, sp]) => <option key={key} value={key}>{sp.label}</option>)}
+                        </select>
+                      </label>
+                    )}
+                    {contrato && (
+                      <div className="flex items-center gap-2">
+                        <img src={APARENCIAS_PADRAO.criatura[contrato]} alt="" className="h-12 w-12 object-contain" />
+                        <div className="space-y-0.5 text-zinc-200">
+                          <label className="flex items-center gap-1.5"><input type="radio" checked={rapido === 1} onChange={() => setRapido(1)} /> 1 {NOME_UM[contrato]} · NC {Math.max(4, limiteInv.uma)}</label>
+                          {limiteInv.duas >= 4 && <label className="flex items-center gap-1.5"><input type="radio" checked={rapido === 2} onChange={() => setRapido(2)} /> 2 {NOME_UM[contrato]}s · NC {limiteInv.duas}</label>}
+                        </div>
+                      </div>
+                    )}
+                    <p className="text-zinc-500">Ficha montada pelas regras da espécie (págs. 225–229). Depois dá para renomear e trocar a imagem em Ficha → Poderes → Invocações.</p>
+                  </div>
+                )}
                 {!invocacaoValida(invocadas) && <p className="text-[11px] font-bold text-amber-300">⚠ NC alto demais para este nível. Suba o nível usado ou escolha outra.</p>}
               </div>
             )}
-            <button type="button" disabled={busy || (ehKuchiyose && strict && !invocacaoValida(invocadas))} onClick={useSupport} className="w-full rounded-lg bg-sky-700 py-2 text-sm font-black hover:bg-sky-600 disabled:opacity-50">
-              🌀 {ehKuchiyose && invocadas.length ? 'Invocar' : 'Usar'} (gasta {params.custo} chakra e a ação)
+            {visual?.alvo === 'token' && (
+              <div className="grid grid-cols-[1fr_auto] gap-1">
+                <button type="button" disabled={busy} onClick={escolherAlvoVisual} className="rounded-lg bg-sky-700 py-2 text-sm font-black hover:bg-sky-600 disabled:opacity-50">
+                  🎯 Escolher {visual.tipo === 'nuvem' || visual.tipo === 'tremor' ? 'o centro' : 'o alvo'} no mapa
+                </button>
+                <button type="button" disabled={busy} onClick={() => useSupport(actorTokenId)} title="Usar em você mesmo"
+                  className="rounded-lg border border-zinc-700 px-3 text-xs font-bold text-zinc-300 hover:text-white disabled:opacity-50">Em mim</button>
+              </div>
+            )}
+            <button type="button" disabled={busy || (ehKuchiyose && strict && !invocacaoValida(invocadas))} onClick={useSupport} className={`${visual?.alvo === 'token' ? 'hidden' : ''} w-full rounded-lg bg-sky-700 py-2 text-sm font-black hover:bg-sky-600 disabled:opacity-50`}>
+              🌀 {ehKuchiyose && (invocadas.length || (!criaturas.length && contrato)) ? 'Invocar' : 'Usar'} (gasta {params.custo} chakra e a ação)
             </button>
           </div>
         )}

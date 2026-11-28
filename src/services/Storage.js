@@ -23,6 +23,21 @@ export async function uploadImage(original, folder) {
   return supabase.storage.from(BUCKET).getPublicUrl(path).data.publicUrl;
 }
 
+/** Envia um arquivo para um caminho fixo (substitui se já existir) e devolve a URL pública. */
+export async function uploadToPath(path, file, contentType) {
+  const { error } = await supabase.storage.from(BUCKET).upload(path, file, {
+    contentType: contentType || file.type || undefined,
+    upsert: true,
+  });
+  if (error) throw error;
+  return supabase.storage.from(BUCKET).getPublicUrl(path).data.publicUrl;
+}
+
+/** Endereço público de uma pasta do Storage (sem barra no fim). */
+export function publicFolderUrl(path) {
+  return supabase.storage.from(BUCKET).getPublicUrl(path).data.publicUrl.replace(/\/+$/, '');
+}
+
 /** Envia uma música (mp3, ogg…) e devolve a URL pública. */
 export async function uploadAudio(file) {
   const extension = (file.name.split('.').pop() || 'mp3').toLowerCase();

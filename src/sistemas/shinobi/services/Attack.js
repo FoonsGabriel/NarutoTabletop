@@ -18,6 +18,7 @@ import { attackModes, damageGrade, defenses as computeDefenses, findArmor, resol
 import { findAptitude } from '../data/Aptidoes';
 import { canBlockAttacker, sizeAttackBonus, sizeInfo, sizeOf } from '../data/Tamanhos';
 import { METROS_POR_BLOCO } from '../data/Armas';
+import { armaCriadaAtiva, exigeMaos, nasMaos } from './Maos';
 
 // Distribuição do 2d8: soma → quantas das 64 combinações dão essa soma.
 const DIST = (() => {
@@ -60,6 +61,12 @@ export function combatProfile(character) {
   if (sharingan && defenses && perfil.combat?.lm != null) {
     const comLM = 9 + Number(perfil.combat.lm || 0);
     if (comLM > defenses.esquiva.dificuldade) defenses = { ...defenses, esquiva: { ...defenses.esquiva, dificuldade: comLM, sharingan: true } };
+  }
+  // Areia Especial ativa — Defesa Rápida (Hijutsus pág. 32): bloqueia golpes e projéteis
+  // com 1 compartimento de areia e teste de LM, sem chakra e sem precisar de arma.
+  if (modes.some((m) => /areia especial/i.test(m.name || '')) && defenses && perfil.combat?.lm != null) {
+    const lm = Number(perfil.combat.lm || 0);
+    defenses = { ...defenses, bloqueio: { ...defenses.bloqueio, precisao: Math.max(defenses.bloqueio.precisao, lm), possivel: true, areia: true } };
   }
   // Bônus de dano de modos ativos (Hachimon, Controle de Caloria…) nos golpes corpo a corpo.
   // Bônus de Força dos modos (Jinchuuriki…): dano corporal = Força ÷ 2 (arredondado para cima).
@@ -177,7 +184,7 @@ function perfilBase(character) {
   const armor = findArmor(equipment.armor);
   const weaponEntries = [
     { uid: 'desarmado', item: { uid: 'desarmado', id: 'ataque-desarmado' } },
-    ...(equipment.weapons || []).map((item) => ({ uid: item.uid, item })),
+    ...(equipment.weapons || []).filter((item) => armaCriadaAtiva(item, character)).map((item) => ({ uid: item.uid, item })),
   ].map((entry) => ({ ...entry, arma: resolveWeapon(entry.item) })).filter((entry) => entry.arma);
 
   // Criaturas: o dano do livro (Força − 3, mín. 3) substitui o golpe desarmado.
@@ -197,9 +204,14 @@ function perfilBase(character) {
   const hasHeavy = armor.exigeApt ? aptitudes.some((apt) => apt.nome === armor.exigeApt) : aptitudes.some((apt) => apt.nome === 'Usar Armaduras Pesadas' || apt.nome === 'Armadura Samurai');
   const danoBonus = Number(npc?.dano_bonus || 0); // ajuste do Mestre no Bestiário
   const ctx = { attributes: attrs, combat, aptitudes, alcanceCC };
+  // Nas mãos (pág. 266): desarmado sempre pode; o resto só se estiver empunhado (quando a regra vale).
+  const maos = nasMaos(character);
+  const naMao = (uid) => uid === 'desarmado' || maos.includes(uid);
   const attacks = weaponEntries.flatMap(({ uid, item, arma }) =>
     attackModes(arma, { ...ctx, quantidade: item.quantidade, duasMaos: item.duasMaos })
-      .map((modo) => ({ key: `${uid}-${modo.tipo}`, nome: arma.nome, arma, modo: danoBonus && !modo.danoFixo ? { ...modo, danoBase: Math.max(0, modo.danoBase + danoBonus) } : modo })));
+      .map((modo) => ({ key: `${uid}-${modo.tipo}`, uid, naMao: naMao(uid), nome: arma.nome, arma, modo: danoBonus && !modo.danoFixo ? { ...modo, danoBase: Math.max(0, modo.danoBase + danoBonus) } : modo })));
+  // Bloquear precisa de algo nas mãos que bloqueie: com a regra valendo, só contam as armas empunhadas.
+  const armasDefesa = weaponEntries.filter((e) => !exigeMaos() || naMao(e.uid)).map((e) => e.arma);
 
   return {
     character,
@@ -209,7 +221,7 @@ function perfilBase(character) {
     attributes: attrs,
     combat,
     armor,
-    defenses: computeDefenses({ combat, armor, hasHeavyArmorAptitude: hasHeavy, weapons: weaponEntries.map((e) => e.arma), aptitudes }),
+    defenses: computeDefenses({ combat, armor, hasHeavyArmorAptitude: hasHeavy, weapons: armasDefesa, aptitudes }),
     attacks,
   };
 }

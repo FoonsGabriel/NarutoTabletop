@@ -3,6 +3,8 @@ import { condicoesDe } from '../sistemas/shinobi/data/Condicoes.js';
 import { builtinTexture } from './PropFx.js';
 import { supabase } from '../services/supabase/client';
 import { sizeInfo } from '../sistemas/shinobi/data/Tamanhos.js';
+import { AurasToken } from './Auras.js';
+import { corDoId, texturaSilhueta } from './Silhueta.js';
 
 // Quanto a figura cresce em cada categoria de tamanho (só o desenho; as regras ficam em Tamanhos.js).
 const ESCALA_TAMANHO = [0.35, 0.45, 0.6, 0.8, 1, 1.5, 2.1, 2.8, 3.6, 4.5];
@@ -134,6 +136,8 @@ export class Token {
     this.heightPx = gridSize;
 
     this.createHud();
+    this.auras = new AurasToken(this); // Sharingan, areia, manto Bijuu… (canvas/Auras.js)
+    this.auras.atualizar(this.getCharacter());
     this.applyVisual();
     this.setupInteractivity();
     this.updateDepth();
@@ -152,8 +156,17 @@ export class Token {
 
   get mode() {
     if (this.sprite.mode === 'prop') return 'prop';
-    if (this.sprite.url) return 'figure';
+    if (this.sprite.url || this.semImagem) return 'figure';
     return 'disc';
+  }
+
+  /**
+   * Sem imagem nenhuma (ou a imagem não carregou): silhueta de ninja na cor
+   * do personagem, no lugar da antiga bolinha vermelha (canvas/Silhueta.js).
+   */
+  get semImagem() {
+    if (this.sprite.mode === 'prop') return false; // item de cenário nunca vira ninja
+    return this.imagemQuebrada || (!this.sprite.url && !this.data.image_url && this.sprite.mode !== 'prop');
   }
 
   get footY() {
@@ -176,11 +189,12 @@ export class Token {
   /** (Re)carrega a imagem só quando algo visual mudou. */
   applyVisual() {
     const s = this.sprite;
-    const key = JSON.stringify([this.mode, s.url, s.builtin, s.heightCells, s.facing, this.data.image_url, this.sizeScale]);
+    const key = JSON.stringify([this.mode, s.url, s.builtin, s.heightCells, s.facing, this.data.image_url, this.sizeScale, this.semImagem]);
     if (key === this.visualKey) return;
     this.visualKey = key;
 
-    if (this.mode === 'disc') this.loadDisc(this.data.image_url, key);
+    if (this.semImagem) this.useFigureTexture(texturaSilhueta(corDoId(this.data.character_id || this.data.id)));
+    else if (this.mode === 'disc') this.loadDisc(this.data.image_url, key);
     else if (this.mode === 'prop' && s.builtin) this.useFigureTexture(builtinTexture(s.builtin));
     else this.loadFigure(s.url, key);
   }
@@ -198,8 +212,16 @@ export class Token {
         this.loadFigure(fallback, key);
         return;
       }
-      console.warn('Imagem do token não carregou, usando o disco padrão:', error);
-      if (!this.container.destroyed) this.loadDisc(this.data.image_url, key);
+      console.warn('Imagem do token não carregou, usando a silhueta:', error);
+      if (this.container.destroyed) return;
+      if (this.sprite.mode === 'prop') {
+        // Item de cenário com imagem quebrada: uma pedrinha cinza no lugar (dá para ver e apagar).
+        const g = this.gridSize;
+        this.setVisual(new PIXI.Graphics().ellipse(0, -g * 0.12, g * 0.28, g * 0.2).fill(0x57534e).stroke({ width: 2, color: 0x292524 }));
+        return;
+      }
+      this.imagemQuebrada = true;
+      this.applyVisual();
     }
   }
 
@@ -246,16 +268,25 @@ export class Token {
       if (!imageUrl) throw new Error('Token sem imagem.');
       const texture = await PIXI.Assets.load(imageUrl);
       if (this.container.destroyed || this.visualKey !== key) return;
-      visual = new PIXI.Sprite(texture);
-      visual.width = this.gridSize;
-      visual.height = this.gridSize;
-      visual.anchor.set(0.5);
+      // Design da mesa (Canva): retrato redondo com aro vermelho de selo e fio de pergaminho.
+      const r = this.gridSize / 2;
+      const foto = new PIXI.Sprite(texture);
+      const lado = Math.max(texture.width, texture.height) || 1;
+      foto.anchor.set(0.5);
+      foto.scale.set((this.gridSize / lado) * Math.max(texture.width, texture.height) / Math.min(texture.width, texture.height));
+      const mascara = new PIXI.Graphics().circle(0, 0, r - 2).fill(0xffffff);
+      foto.mask = mascara;
+      const aro = new PIXI.Graphics()
+        .circle(0, 0, r - 2).stroke({ width: 4, color: 0xb3261e })
+        .circle(0, 0, r).stroke({ width: 1.5, color: 0xfbf4e4, alpha: 0.9 });
+      visual = new PIXI.Container();
+      visual.addChild(foto, mascara, aro);
     } catch {
-      if (this.container.destroyed) return;
-      visual = new PIXI.Graphics();
-      visual.circle(0, 0, this.gridSize / 2);
-      visual.fill(0xff0000);
-      visual.stroke({ width: 2, color: 0xffffff });
+      // Retrato não carregou: silhueta de ninja.
+      if (this.container.destroyed || this.visualKey !== key) return;
+      this.imagemQuebrada = true;
+      this.applyVisual();
+      return;
     }
 
     this.heightPx = this.gridSize;
@@ -400,21 +431,24 @@ export class Token {
   }
 
   createHud() {
+    // Plaquinha de pergaminho com o nome (design da mesa no Canva).
+    this.namePlate = new PIXI.Graphics();
     this.nameText = new PIXI.Text({
       text: this.getDisplayName(),
       style: {
-        fontFamily: 'Arial',
+        fontFamily: 'Atkinson Hyperlegible, Arial, sans-serif',
         fontSize: 11,
-        fill: 0xffffff,
+        fontWeight: 'bold',
+        fill: 0x1e1a17,
         align: 'center',
-        dropShadow: { distance: 1, blur: 0, color: 0x000000, alpha: 1 },
       },
+      resolution: 2,
     });
     this.nameText.anchor.set(0.5, 1);
 
     this.hpBar = new PIXI.Graphics();
     this.chakraBar = new PIXI.Graphics();
-    this.hud.addChild(this.hpBar, this.chakraBar, this.nameText);
+    this.hud.addChild(this.hpBar, this.chakraBar, this.namePlate, this.nameText);
     this.refreshHud();
   }
 
@@ -432,6 +466,7 @@ export class Token {
   }
 
   destroy() {
+    this.auras?.destroy();
     this.hud.destroy({ children: true });
     this.container.destroy({ children: true });
   }
@@ -458,7 +493,7 @@ export class Token {
       .join('');
     this.nameText.text = this.getDisplayName() + (stage ? ` · ${ESTADOS_QUEDA[stage].label}` : '') + (icones ? ` ${icones}` : '');
     this.nameText.visible = show('show_names');
-    this.nameText.y = -2;
+    this.nameText.y = -3;
 
     this.drawBar(this.hpBar, hp, show('show_hp'), 0, true);
     this.drawBar(
@@ -469,7 +504,8 @@ export class Token {
       false
     );
 
-    this.hud.visible = this.nameText.visible || this.hpBar.visible || this.chakraBar.visible;
+    this.auras?.atualizar(character);
+    this.hud.visible = this.nameText.visible || this.hpBar.visible || this.chakraBar.visible || !this.auras?.vazio();
     this.setTurnHighlight(this.isTurn);
   }
 
@@ -495,12 +531,27 @@ export class Token {
     graphics.fill(color);
   }
 
-  /** Vez do token no combate: só o nome fica dourado (discreto). */
+  /** Vez do token no combate: a plaquinha do nome fica vermelha (selo) com letra clara. */
   setTurnHighlight(isActive) {
     this.isTurn = isActive;
     if (this.container.destroyed || !this.nameText) return;
-    this.nameText.style.fill = isActive ? 0xfbbf24 : 0xffffff;
-    this.nameText.style.fontWeight = isActive ? 'bold' : 'normal';
+    this.nameText.style.fill = isActive ? 0xfbf4e4 : 0x1e1a17;
+    this.drawNamePlate();
+  }
+
+  /** Desenha a plaquinha atrás do nome, do tamanho do texto. */
+  drawNamePlate() {
+    const plate = this.namePlate;
+    if (!plate || plate.destroyed) return;
+    plate.clear();
+    plate.visible = this.nameText.visible;
+    if (!plate.visible) return;
+    const w = this.nameText.width + 12;
+    const h = this.nameText.height + 2;
+    const y = this.nameText.y - this.nameText.height - 1;
+    plate.roundRect(-w / 2, y, w, h, 3)
+      .fill({ color: this.isTurn ? 0xb3261e : 0xfbf4e4, alpha: 0.94 })
+      .stroke({ width: 1, color: this.isTurn ? 0x7d1a14 : 0x6b4a2e, alpha: 0.9 });
   }
 
   // ---------------------------------------------------------------
@@ -536,6 +587,7 @@ export class Token {
 
     if (this.mode === 'figure') this.animateFigure(walking, dt);
     else if (this.mode === 'prop') this.animateProp();
+    if (this.mode !== 'prop') this.auras?.tick(dt);
 
     this.syncHud();
   }
@@ -763,7 +815,7 @@ export class Token {
     }
 
     const final = points[points.length - 1];
-    if (direct || this.mode === 'disc') {
+    if (direct || this.mode === 'disc' || this.engine.hudSettings?.mover_direto) { // Mestre ligou "mover direto"
       this.container.position.set(final.x, final.y);
       this.pathQueue = [];
       this.target = null;
@@ -798,6 +850,8 @@ export class Token {
   // ---------------------------------------------------------------
 
   updateData(newData) {
+    // Imagem trocada: tenta carregar de novo (sai da silhueta).
+    if (newData.image_url !== this.data.image_url || newData.sprite?.url !== this.data.sprite?.url) this.imagemQuebrada = false;
     this.data = newData;
     this.applyVisual();
     this.refreshHud();
@@ -815,8 +869,12 @@ export class Token {
       return;
     }
 
-    // Personagens "andam" até o destino; itens de cenário e tokens antigos pulam direto.
-    if (this.mode === 'disc' || this.mode === 'prop') {
+    // Pulo grande (troca de mapa: o Mestre levou o grupo para o mapa novo) não "anda" pelo preto.
+    // (a câmera vai junto quando o mapa novo termina de abrir: Engine.focarMapa)
+    const longe = Math.hypot(x - this.container.x, y - this.container.y) > this.gridSize * 12;
+
+    // Personagens "andam" até o destino; itens de cenário, tokens antigos, "mover direto" e pulos grandes pulam direto.
+    if (this.mode === 'disc' || this.mode === 'prop' || this.engine.hudSettings?.mover_direto || longe) {
       this.target = null;
       this.pathQueue = [];
       this.container.position.set(x, y);

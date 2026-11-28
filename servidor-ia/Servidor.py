@@ -956,6 +956,12 @@ def partes_pedidas(pedido):
     # não algo para mudar (avaliação de 21/11: a IA mexia nos poderes).
     t = re.sub(r'\b(de acordo com|conforme|com base (em|n[oa]s?)|baseado (em|n[oa]s?)|combinando com|que combine com|'
                r'pensando (em|n[oa]s?)|seguindo|levando em conta)\b.*$', ' ', t) or t
+    # "ajusta a identidade (muda tudo, até o nome)": nome, conceito e história — o "tudo" ali é da identidade,
+    # não da ficha inteira (27/11: virava ficha toda e a IA mexia em atributos e compras).
+    IDENTIDADE = ('identidad', 'aparenci', 'visual', 'personalidad', 'jeito dele', 'jeito do', 'descricao', 'descreve')
+    if any(x in t for x in IDENTIDADE) and not any(x in t for x in ('do zero', 'ficha toda', 'ficha inteira', 'ficha completa')):
+        extra = {parte for parte in ('vila', 'cla', 'segundo_cla') if any(c in t for c in PARTES[parte])}
+        return {'nome', 'conceito', 'historia'} | extra
     if any(x in t for x in TUDO):
         return set(PARTES)
     achadas = {parte for parte, chaves in PARTES.items() if any(c in t for c in chaves)}
@@ -964,7 +970,9 @@ def partes_pedidas(pedido):
     identidade = {'nome', 'cla', 'vila', 'conceito'}
     if achadas - identidade:
         achadas -= identidade
-    return achadas or set(PARTES)
+    # Pedido sem nenhuma parte reconhecida ("melhora minha ficha"): pode mexer no resto, MENOS
+    # gastar Ryos (compras só quando o pedido fala de item/arma/compra/ryo) e trocar nome, clã e vila.
+    return achadas or (set(PARTES) - {'equipamento', 'nome', 'cla', 'vila', 'segundo_cla'})
 
 
 APELIDOS = {
@@ -1534,7 +1542,9 @@ async def ajudar_ficha(p: AjudaFicha):
                 if p.liberados and not p.livre else ''),
             opcoes=opcoes_compactas(clas_do_contexto(p), p.livre, set(p.liberados)))
         partes = partes_pedidas(p.pedido)
-        so = '' if len(partes) == len(PARTES) else f"\nMUDE SOMENTE: {', '.join(sorted(partes))}. Não coloque outras chaves no JSON."
+        so = '' if len(partes) == len(PARTES) else (
+            f"\nMUDE SOMENTE: {', '.join(sorted(partes))}. Não coloque outras chaves no JSON. "
+            'Tudo o que não está nessa lista (atributos, perícias, poderes, compras…) fica EXATAMENTE como está.')
         if 'atributos' in partes:
             prio = prioridades(p.ficha, lim)
             if prio:
@@ -1561,6 +1571,10 @@ async def ajudar_ficha(p: AjudaFicha):
             so += (f'\nEquipamento: sugira o que COMPRAR agora (só coisas novas) em "equipamento", gastando no máximo {ryo} Ryos. '
                    'Armas marciais só se a ficha tiver a aptidão Usar Arma daquela arma. Combine com o estilo de luta e os poderes.\n'
                    + opcoes_equipamento())
+        if 'nome' in partes:
+            so += ('\nNome: crie um nome de personagem ninja NOVO (nome próprio japonês + nome do clã, ex.: "Aburame Shino"), '
+                   'diferente do nome atual da ficha, e use ESSE nome novo na história e no conceito. '
+                   'Nunca use o nome antigo da ficha nem o nome do jogador.')
         so += '\nSempre preencha "explicacao".'
         livro = await trechos_da_ficha(p, partes)
         usuario = f'FICHA ATUAL:\n{ficha_para_ia(p.ficha, lim)}\n\n{livro}PEDIDO: {p.pedido}{so}'

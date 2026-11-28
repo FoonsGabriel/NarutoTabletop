@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { supabase } from '../../../services/supabase/client';
+import { getEngine } from '../../../canvas/Spawn';
 import {
   ACTION_TYPES,
   actionsForRound,
@@ -192,9 +193,12 @@ export default function CombatTracker({ roomId, playerId, isGM = false, onRoll }
       supabase.from('characters').select('*').eq('room_id', roomId),
     ]);
     const byId = Object.fromEntries((characters || []).map((c) => [c.id, c]));
+    // Só quem está no mapa EM USO: NPCs e itens de outros mapas salvos ficam de fora.
+    const engine = getEngine();
+    const noMapa = (token) => !engine?.onActiveMap || engine.onActiveMap(token);
     const inCombat = (token) => combatants.some((c) => c.token_id === token.id || (token.character_id && c.character_id === token.character_id));
     setMapList((tokens || [])
-      .filter((token) => token.sprite?.mode !== 'prop' && token.character_id && byId[token.character_id] && !inCombat(token))
+      .filter((token) => noMapa(token) && token.sprite?.mode !== 'prop' && token.character_id && byId[token.character_id] && !inCombat(token))
       .map((token) => ({ token, character: byId[token.character_id] })));
   };
 
