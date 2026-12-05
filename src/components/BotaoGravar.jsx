@@ -98,7 +98,7 @@ export default function BotaoGravar({ engineRef, gmId, gmNome, obterLayout }) {
     const r = caixaRef.current?.getBoundingClientRect();
     if (!r) return null;
     return createPortal(
-      <div ref={menuRef} style={{ position: 'fixed', top: r.bottom + 4, right: Math.max(8, window.innerWidth - r.right), zIndex: 9999 }}
+      <div ref={menuRef} style={{ position: 'fixed', top: r.bottom + 4, right: Math.max(8, window.innerWidth - r.right), zIndex: 9999, maxHeight: `calc(100vh - ${r.bottom + 12}px)`, overflowY: 'auto', overscrollBehavior: 'contain' }}
         className="w-80 max-w-[calc(100vw-1rem)] rounded-lg border border-zinc-700 bg-zinc-950 p-2 text-left text-sm shadow-2xl">
         {conteudo}
       </div>,
