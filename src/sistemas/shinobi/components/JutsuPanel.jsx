@@ -40,7 +40,7 @@ const FICA_ATIVO = new Set(['energizar', 'criar_arma', 'afiar', 'arma_eletrica',
 export default function JutsuPanel({
   inicial = null, // { key }: jutsu escolhido no "Usar" da ficha → já abre nele
   roomId, playerId, playerName, actor, profile, engineRef, actorTokenId, actionState, strict, isGM, autoDamage,
-  currentCombatant, onActionsSaved, onTriggerRoll, applyResult, postChat, broadcastFx, sendPending, isFlanked, askDefense, quemDefende, playAnim, onClose,
+  currentCombatant, onActionsSaved, divisorDano = 1, onTriggerRoll, applyResult, postChat, broadcastFx, sendPending, isFlanked, askDefense, quemDefende, playAnim, onClose,
 }) {
   const jutsus = useMemo(() => jutsuList(actor), [actor]);
   // Técnica de clã: o selo do clã aparece em cima de quem usou (todos veem).
@@ -773,6 +773,8 @@ export default function JutsuPanel({
         dano = Math.ceil((dano / res.grau) * (res.grau + 0.5));
         extra += ` · Técnica Poderosa (grau ${res.grau + 0.5})`;
       }
+      // Comandar Parceiro (pág. 269): dano dividido pelas ações Padrão usadas na rodada.
+      if (divisorDano > 1 && dano) { dano = Math.floor(dano / divisorDano); extra += ` · dano ÷ ${divisorDano} (parceiro na rodada)`; }
       const full = {
         ...res, dano, id: uid(), attackerName: actor.name, targetName: s.character.name,
         targetCharacterId: s.character.id, targetTokenId: s.token.id, attackerTokenId: actorTokenId, weapon: jutsu.nome, danoBase: mode.danoBase,

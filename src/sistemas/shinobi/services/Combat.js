@@ -230,3 +230,44 @@ export async function passarTurno(roomId, turnoEsperado) {
   // Início do turno: modos ativos descontam dreno e duração.
   return applyTurnStartEffects(proximo.character_id);
 }
+
+// ---------------------------------------------------------------------
+// Parceiros (Comandar Parceiro, pág. 269): a invocação não tem iniciativa e age no
+// turno de quem invocou, com ações próprias. Tudo fica na mesma linha do invocador:
+//   room_combat.actions = { round, log, parceiros: { [fichaId]: { round, log } }, semPadrao: [fichaIds] }
+//   semPadrao = quem anunciou que NÃO vai usar a Padrão (ou, no Hijutsu, não vai causar dano).
+// ---------------------------------------------------------------------
+
+/** Ações de um parceiro nesta rodada. */
+export function acoesDoParceiro(actions, round, parceiroId) {
+  const base = actions && actions.round === round ? actions : null;
+  return actionsForRound(base?.parceiros?.[parceiroId], round);
+}
+
+/** Junta as ações novas (do titular ou de um parceiro) sem perder as dos outros. */
+export function juntarAcoes(actions, round, agindoId, next) {
+  const base = actions && actions.round === round ? actions : { round, log: [] };
+  if (!agindoId) return { ...base, round, log: next.log };
+  return { ...base, round, log: base.log || [], parceiros: { ...(base.parceiros || {}), [agindoId]: next } };
+}
+
+export const semPadraoDe = (actions, round) => (actions && actions.round === round && Array.isArray(actions.semPadrao) ? actions.semPadrao : []);
+
+/** Usou a ação Padrão nesta rodada? */
+const usouPadrao = (state) => state.log.some((e) => e.type !== 'condicao' && (e.slots || []).includes('padrao'));
+
+/**
+ * Por quanto o dano é dividido (pág. 269): número de ações Padrão usadas pelo
+ * personagem e pelos parceiros na rodada. Quem anunciou que não vai usar não conta,
+ * a menos que já tenha usado.
+ */
+export function divisorDoGrupo(actions, round, titularId, parceiroIds) {
+  if (!parceiroIds?.length) return 1;
+  const fora = semPadraoDe(actions, round);
+  const membros = [titularId, ...parceiroIds];
+  const conta = membros.filter((id) => {
+    const st = id === titularId ? actionsForRound(actions, round) : acoesDoParceiro(actions, round, id);
+    return usouPadrao(st) || !fora.includes(id);
+  }).length;
+  return Math.max(1, conta);
+}

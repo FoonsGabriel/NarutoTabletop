@@ -123,6 +123,10 @@ export default function InitiativeBar({ combatants, combatState, engineRef, room
               const done = currentIndex >= 0 && index < currentIndex;
               const down = hpMax > 0 && hp <= 0;
               const name = character?.name || combatant.name || combatant.character_name || '?';
+              // Invocações deste personagem no mapa (agem no turno dele, sem iniciativa: pág. 269).
+              const invocadas = Object.values(engine?.tokens || {})
+                .map((t) => ({ t, c: engine.characters?.[t.data.character_id] }))
+                .filter(({ c }) => c?.attributes?.criatura?.invocador === combatant.character_id);
               return (
                 <button
                   key={combatant.id}
@@ -144,6 +148,19 @@ export default function InitiativeBar({ combatants, combatState, engineRef, room
                       </span>
                     )}
                     {down && <span className="absolute inset-0 flex items-center justify-center text-base">💀</span>}
+                    {invocadas.length > 0 && (
+                      <span className="absolute -right-1.5 -top-1 flex" title={`Invocação no turno dele: ${invocadas.map(({ c }) => c.name).join(', ')}`}>
+                        {invocadas.map(({ t, c }) => {
+                          const u = t.sprite?.url || c?.attributes?.npc?.figure?.url || c?.avatar_url || '';
+                          return (
+                            <span key={t.data.id} className="-ml-1.5 block h-5 w-5 overflow-hidden rounded-full border border-amber-500 bg-zinc-800"
+                              style={u ? { backgroundImage: `url("${u}")`, backgroundSize: '200%', backgroundPosition: '50% 10%' } : undefined}>
+                              {!u && <span className="flex h-full items-center justify-center text-[9px]">🐾</span>}
+                            </span>
+                          );
+                        })}
+                      </span>
+                    )}
                   </span>
                   <span className={`hidden w-full truncate text-center text-[9px] font-bold md:block ${isNow ? 'text-red-300' : 'text-zinc-400'}`}>{name.split(' ')[0]}</span>
                 </button>

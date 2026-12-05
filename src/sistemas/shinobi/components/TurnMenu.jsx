@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { bloodIntensity } from '../../../canvas/Blood.js';
 import { supabase } from '../../../services/supabase/client';
 import { buildRollRow, rollDice } from '../../../services/Rolls';
-import { ACTION_TYPES, actionsForRound, freeSlots, perdaPorCondicao, slotsFor, passarTurno, useAction as registerAction } from '../services/Combat';
+import { ACTION_TYPES, actionsForRound, freeSlots, perdaPorCondicao, slotsFor, passarTurno, useAction as registerAction, acoesDoParceiro, juntarAcoes, semPadraoDe, divisorDoGrupo } from '../services/Combat';
 import { condicoesDe, limitesDoTurno, novaCondicao, podeKawarimi } from '../data/Condicoes';
 import { applySituation, combatProfile, damageUpdate, forecast, resolveAttack, vitalityState } from '../services/Attack';
 import { deslocamentoBlocos, movementBudget } from '../services/Movement';
@@ -48,12 +48,14 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
   const [busy, setBusy] = useState(false);
   const [minimized, setMinimized] = useState(false);
   const [controlando, setControlando] = useState(false); // (Mestre) assumiu o turno de um jogador
+  const [agindoId, setAgindoId] = useState(null);         // invocação (parceiro) agindo agora; null = o titular
   const channelRef = useRef(null);
 
   // ---------- Quem age agora ----------
   useEffect(() => {
     let active = true;
     setControlando(false);
+    setAgindoId(null);
     setStep('menu');
     setResult(null);
     setTarget(null);
@@ -88,7 +90,36 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
   // Condições prejudiciais do personagem do turno (págs. 275–278).
   const condicoes = useMemo(() => condicoesDe(actor), [actor]);
   const limites = useMemo(() => limitesDoTurno(condicoes), [condicoes]);
-  const actionState = perdaPorCondicao(actionsForRound(currentCombatant?.actions, combatState.round), limites);
+  // Comandar Parceiro (pág. 269): invocações do titular que estão no mapa agem neste turno.
+  const titularId = currentCombatant?.character_id || null;
+  const parceiros = (() => {
+    const engine = engineRef.current;
+    if (!engine || !titularId || !combatState.active) return [];
+    return Object.values(engine.tokens || {})
+      .map((t) => ({ tokenId: t.data.id, ficha: engine.characters?.[t.data.character_id] }))
+      .filter((p) => p.ficha?.attributes?.criatura?.invocador === titularId);
+  })();
+  const acoesAgora = agindoId ? acoesDoParceiro(currentCombatant?.actions, combatState.round, agindoId) : actionsForRound(currentCombatant?.actions, combatState.round);
+  const actionState = perdaPorCondicao(acoesAgora, limites);
+  /** Salva as ações de quem está agindo (titular ou invocação) sem apagar as dos outros. */
+  const titularNome = agindoId ? engineRef.current?.characters?.[titularId]?.name : actor?.name;
+  const salvarAcoes = (_combatant, next) => onActionsSaved(currentCombatant, juntarAcoes(currentCombatant?.actions, combatState.round, agindoId, next));
+  const divisorDano = divisorDoGrupo(currentCombatant?.actions, combatState.round, titularId, parceiros.map((p) => p.ficha.id));
+  const alternarPadrao = (id) => {
+    const fora = semPadraoDe(currentCombatant?.actions, combatState.round);
+    const novo = fora.includes(id) ? fora.filter((x) => x !== id) : [...fora, id];
+    const base = currentCombatant?.actions?.round === combatState.round ? currentCombatant.actions : { round: combatState.round, log: [] };
+    onActionsSaved(currentCombatant, { ...base, semPadrao: novo });
+  };
+  const trocarAgindo = async (id) => {
+    if (busy || id === (agindoId || titularId)) return;
+    const { data } = await supabase.from('characters').select('*').eq('id', id).single();
+    if (!data) return;
+    engineRef.current?.cancelTargeting();
+    setStep('menu'); setResult(null); setTarget(null); setAttack(null); setOpcoes({});
+    setAgindoId(id === titularId ? null : id);
+    setActor(data);
+  };
   const free = freeSlots(actionState);
   // Regras do livro valem para todos, inclusive o Mestre controlando inimigos.
   const strict = Boolean(combatState.strict);
@@ -223,6 +254,28 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
     channelRef.current?.send({ type: 'broadcast', event: 'fx', payload: fx });
   };
 
+  /** Invocação volta para casa (pág. 225): fumaça e some do mapa. A ficha dela continua guardada. */
+  const desinvocar = async (tokenIds) => {
+    if (!tokenIds.length) return;
+    tokenIds.forEach((id) => broadcastFx({ tokenId: id, visual: { tipo: 'fumaca' } }));
+    await new Promise((r) => setTimeout(r, 300));
+    const { error } = await supabase.from('map_tokens').delete().in('id', tokenIds);
+    if (error) console.error('Erro ao desfazer a invocação:', error);
+  };
+
+  // Fim do combate (Mestre): as invocações que estão no mapa voltam em fumaça.
+  const estavaAtivo = useRef(combatState.active);
+  useEffect(() => {
+    const antes = estavaAtivo.current;
+    estavaAtivo.current = combatState.active;
+    if (!antes || combatState.active || !isGM) return;
+    const engine = engineRef.current;
+    const ids = Object.values(engine?.tokens || {})
+      .filter((t) => engine.characters?.[t.data.character_id]?.attributes?.criatura)
+      .map((t) => t.data.id);
+    desinvocar(ids);
+  }, [combatState.active]); // eslint-disable-line react-hooks/exhaustive-deps
+
   /** Animação do ataque para todos; espera o golpe "chegar" antes de mostrar o dano. */
   const playAnim = async (anim) => {
     if (!anim.from || !anim.to?.length) return;
@@ -239,10 +292,11 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
   // ---------- Fluxo do ataque ----------
   const actorTokenId = useMemo(() => {
     if (!currentCombatant) return null;
-    if (currentCombatant.token_id) return currentCombatant.token_id;
     const tokens = Object.values(engineRef.current?.tokens || {});
+    if (agindoId) return tokens.find((t) => t.data.character_id === agindoId)?.data.id || null;
+    if (currentCombatant.token_id) return currentCombatant.token_id;
     return tokens.find((t) => t.data.character_id === currentCombatant.character_id)?.data.id || null;
-  }, [currentCombatant, engineRef]);
+  }, [currentCombatant, engineRef, agindoId]);
 
   /**
    * Flanquear (pág. 263): atacante e um aliado em lados opostos do alvo, os dois colados nele.
@@ -277,7 +331,7 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
     if (!next) { alert('Sem ação Parcial sobrando para sacar a arma.'); return; }
     setBusy(true);
     try {
-      await onActionsSaved(currentCombatant, next);
+      await salvarAcoes(currentCombatant, next);
       await sacar(actor.id, option.uid);
       await postChat(`${actor.name} sacou ${option.nome} (ação Parcial).`);
     } finally {
@@ -330,8 +384,9 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
   const targetProfile = situation?.target || null;
   const forecasts = useMemo(() => {
     if (!situation) return null;
-    return Object.fromEntries(DEFENSES.map((d) => [d.key, forecast({ modo: situation.modo, maxGrau: profile.maxGrau, target: situation.target, defense: d.key })]));
-  }, [situation, profile]);
+    const dividir = (f) => (divisorDano > 1 ? { ...f, likelyDamage: Math.floor(f.likelyDamage / divisorDano), expected: f.expected / divisorDano } : f);
+    return Object.fromEntries(DEFENSES.map((d) => [d.key, dividir(forecast({ modo: situation.modo, maxGrau: profile.maxGrau, target: situation.target, defense: d.key }))]));
+  }, [situation, profile, divisorDano]);
 
   const applyResult = async (res) => {
     const { data: fresh } = await supabase.from('characters').select('*').eq('id', res.targetCharacterId).single();
@@ -356,6 +411,11 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
     if (res.dano) msg.push(`${res.dano} de dano${update.absorbed ? ` (${update.absorbed} na armadura)` : ''}. Vitalidade ${update.hpBefore} → ${update.hpAfter}${state ? ` · ${state}` : ''}${res.critico ? ' · sangrando' : ''}`);
     if (drenar) msg.push(`${drenar} de chakra drenado. Chakra ${chakraBefore} → ${chakraBefore - drenar}${chakraBefore - drenar < 0 ? ' (abaixo de zero: risco de morte, pág. 144)' : ''}`);
     await postChat(`${res.attackerName} → ${res.targetName}: ${msg.join(' · ') || 'sem dano'}.`);
+    // Kuchiyose (pág. 225): com a Vitalidade em zero, a invocação volta para casa por instinto.
+    if (fresh.attributes?.criatura && update.hpAfter <= 0 && res.targetTokenId) {
+      await postChat(`💨 ${fresh.name} ficou sem Vitalidade e voltou para casa (não pode ser invocada de novo nesta cena).`);
+      await desinvocar([res.targetTokenId]);
+    }
     return update;
   };
 
@@ -380,7 +440,7 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
       setBusy(false);
       return;
     }
-    await onActionsSaved(currentCombatant, nextActions);
+    await salvarAcoes(currentCombatant, nextActions);
     await aplicarPosturas();
     // Kyoudo Kyouka: o chakra concentrado é liberado no golpe, acertando ou não (pág. 80).
     if (attack.modo.consomeModo) {
@@ -408,6 +468,8 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
       res = { attackDice: [0, 0], attackTotal: 0, defenseRolls: [], defenseTotal: null, hit: false, critico: false, falhaCritica: false, grau: 0, dano: 0, reason: `Kawarimi! ${target.character.name} trocou de lugar com um tronco e pode andar até o deslocamento dele.`, kawarimi: true };
     } else {
       res = resolveAttack({ modo: situation.modo, maxGrau: profile.maxGrau, target: targetProfile, defense: usedDefense === 'kawarimi' ? 'esquiva' : usedDefense });
+      // Comandar Parceiro (pág. 269): dano dividido pelas ações Padrão usadas na rodada.
+      if (divisorDano > 1 && res.dano) res = { ...res, dano: Math.floor(res.dano / divisorDano), reason: `${res.reason} (dano ÷ ${divisorDano}: parceiro na rodada)` };
     }
     const playing = playAnim({ from: actorTokenId, to: [target.token.id], ...fxFor({ tipo: attack.modo.tipo, arma: attack.arma }), hit: [res.hit] });
     const label = `Ataque: ${attack.nome} → ${target.character.name}`;
@@ -465,7 +527,7 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
         await postChat(`${fresh.name} não tem ação de Movimento sobrando para o Kawarimi.`);
         return false;
       }
-      await supabase.from('room_combat').update({ actions: next }).eq('id', linha.id);
+      await supabase.from('room_combat').update({ actions: juntarAcoes(linha.actions, combatState.round, null, next) }).eq('id', linha.id);
     }
     const modes = Array.isArray(fresh.active_modes) ? fresh.active_modes : [];
     await trackedUpdate(defensor.id, {
@@ -571,7 +633,7 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
           {/* Cabeçalho */}
           <div className="flex items-center justify-between gap-2 border-b border-zinc-800 px-3 py-2">
             <div className="min-w-0">
-              <p className="text-[10px] font-bold uppercase tracking-wider text-amber-400">Turno de</p>
+              <p className="text-[10px] font-bold uppercase tracking-wider text-amber-400">{agindoId ? `Turno de ${titularNome || ''} · agindo` : 'Turno de'}</p>
               <p className="titulo-shinobi truncate text-xl leading-tight text-zinc-50">{actor.name}</p>
               <BarrasPersonagem actor={actor} />
               <NasMaos actor={actor} />
@@ -596,6 +658,29 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
             </div>
           </div>
 
+          {parceiros.length > 0 && (
+            <div className="border-b border-zinc-800 px-3 py-1.5 text-[11px]">
+              <div className="flex flex-wrap items-center gap-1">
+                <span className="font-bold text-zinc-400">Agir como:</span>
+                {[{ id: titularId, nome: titularNome || 'Invocador' }, ...parceiros.map((p) => ({ id: p.ficha.id, nome: p.ficha.name }))].map((m) => {
+                  const ativo = (agindoId || titularId) === m.id;
+                  const fora = semPadraoDe(currentCombatant?.actions, combatState.round).includes(m.id);
+                  return (
+                    <span key={m.id} className={`flex items-center overflow-hidden rounded border ${ativo ? 'border-amber-500 bg-amber-900/40' : 'border-zinc-700'}`}>
+                      <button type="button" disabled={busy || step !== 'menu' && !ativo} onClick={() => trocarAgindo(m.id)}
+                        className={`px-2 py-0.5 font-bold ${ativo ? 'text-amber-100' : 'text-zinc-300 hover:bg-zinc-800'}`}>{m.id === titularId ? '🥷' : '🐾'} {m.nome}</button>
+                      <button type="button" onClick={() => alternarPadrao(m.id)}
+                        title={fora ? 'Anunciou que NÃO vai usar a ação Padrão nesta rodada (não divide o dano). Clique para mudar.' : 'Vai usar a ação Padrão nesta rodada (conta na divisão do dano). Clique para anunciar que não vai.'}
+                        className={`border-l border-zinc-700 px-1.5 py-0.5 ${fora ? 'opacity-30 grayscale' : ''}`}>⚔️</button>
+                    </span>
+                  );
+                })}
+              </div>
+              <p className="mt-0.5 text-zinc-500">
+                Invocação age no seu turno, com ações próprias (pág. 269). ⚔️ = vai usar a ação Padrão nesta rodada (no Hijutsu: vai causar dano). {divisorDano > 1 ? `Dano de cada ataque ÷ ${divisorDano}.` : 'Só um com ⚔️: dano inteiro.'}
+              </p>
+            </div>
+          )}
           {!minimized && <div className="max-h-[60dvh] overflow-y-auto p-3">
             {waiting.length > 0 && (
               <div className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-amber-700 bg-amber-950/40 p-2 text-xs">
@@ -649,7 +734,7 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
                 actionState={actionState}
                 strict={strict}
                 currentCombatant={currentCombatant}
-                onActionsSaved={onActionsSaved}
+                onActionsSaved={salvarAcoes}
                 postChat={postChat}
                 broadcastFx={broadcastFx}
                 onBack={resetFlow}
@@ -671,7 +756,8 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
                 isGM={isGM}
                 autoDamage={autoDamage}
                 currentCombatant={currentCombatant}
-                onActionsSaved={onActionsSaved}
+                onActionsSaved={salvarAcoes}
+                divisorDano={divisorDano}
                 onTriggerRoll={onTriggerRoll}
                 applyResult={applyResult}
                 postChat={postChat}

@@ -12,6 +12,7 @@ import {
   sortCombatants,
   undoLastAction,
   useAction as registerAction,
+  juntarAcoes,
 } from '../services/Combat';
 
 /**
@@ -265,7 +266,8 @@ export default function CombatTracker({ roomId, playerId, isGM = false, onRoll }
 
   // ---------------- Ações da rodada ----------------
 
-  const saveActions = async (combatant, nextState) => {
+  const saveActions = async (combatant, novo) => {
+    const nextState = juntarAcoes(combatant.actions, combat.round, null, novo); // não apaga as ações das invocações
     // Atualiza na tela na hora e salva no banco (o Realtime avisa os outros).
     setCombatants((list) => list.map((c) => (c.id === combatant.id ? { ...c, actions: nextState } : c)));
     const { error } = await supabase.from('room_combat').update({ actions: nextState }).eq('id', combatant.id);

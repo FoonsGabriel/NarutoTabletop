@@ -5,7 +5,7 @@ import BarraFerramentas from '../components/BarraFerramentas.jsx';
 import { useParams, useNavigate } from 'react-router-dom';
 import { supabase } from '../services/supabase/client';
 import { buildRollRow, rollDice } from '../services/Rolls';
-import { actionsForRound, freeSlots, initiativeBonus, perdaPorCondicao, rollTiebreak } from '../sistemas/shinobi/services/Combat';
+import { actionsForRound, freeSlots, initiativeBonus, perdaPorCondicao, rollTiebreak, acoesDoParceiro, juntarAcoes } from '../sistemas/shinobi/services/Combat';
 import { deslocamentoBlocos, movementBudget, spendMovement } from '../sistemas/shinobi/services/Movement';
 import { condicoesDe, limitesDoTurno } from '../sistemas/shinobi/data/Condicoes';
 import { isNpcInstance } from '../sistemas/shinobi/services/Npc';
@@ -312,8 +312,38 @@ export default function Room() {
         // Invocação do Kuchiyose (parceiro, pág. 269): age no turno de quem invocou, sem iniciativa própria.
         const invocador = engine.characters[tokenData.character_id]?.attributes?.criatura?.invocador;
         const turnoDele = invocador && list.find((c) => c.character_id === invocador);
-        if (turnoDele && turnoDele.id !== cs.turn && !gmMode) return { canMove: false, reason: 'A invocação só age no turno de quem a invocou.' };
-        return null; // fora do combate: movimento livre
+        if (!turnoDele) return null; // fora do combate: movimento livre
+        if (turnoDele.id !== cs.turn) {
+          if (cs.strict || !gmMode) return { canMove: false, reason: 'A invocação só age no turno de quem a invocou.' };
+          return null;
+        }
+        // No turno do invocador: a invocação tem as próprias ações de Movimento (pág. 269).
+        const ficha = engine.characters[tokenData.character_id];
+        const desloc = deslocamentoBlocos(ficha);
+        const enforceP = Boolean(cs.strict);
+        const lim = limitesDoTurno(condicoesDe(ficha));
+        if (enforceP && desloc <= 0) return { canMove: false, reason: 'Impedido: não pode sair do lugar (condição).' };
+        const est = perdaPorCondicao(acoesDoParceiro(turnoDele.actions, cs.round, ficha.id), lim);
+        const orc = movementBudget(est, desloc);
+        if (enforceP && orc.total <= 0) return { canMove: false, reason: 'A invocação já usou o Movimento nesta rodada.' };
+        return {
+          deslocBlocks: desloc,
+          remaining: enforceP ? orc.total : Infinity,
+          strict: enforceP,
+          gastaPadrao: (blocks) => {
+            const next = spendMovement(est, blocks, desloc, enforceP);
+            return Boolean(next) && freeSlots(est).includes('padrao') && !freeSlots(next).includes('padrao');
+          },
+          commit: async (blocks) => {
+            const next = spendMovement(est, blocks, desloc, enforceP);
+            if (!next) return;
+            const atual = moveCtxRef.current.combatants.find((c) => c.id === turnoDele.id) || turnoDele;
+            const juntas = juntarAcoes(atual.actions, cs.round, ficha.id, next);
+            setCombatants((rows) => rows.map((c) => (c.id === turnoDele.id ? { ...c, actions: juntas } : c)));
+            const { error } = await supabase.from('room_combat').update({ actions: juntas }).eq('id', turnoDele.id);
+            if (error) console.error('Erro ao registrar o movimento da invocação:', error);
+          },
+        };
       }
 
       const isTurn = combatant.id === cs.turn;
@@ -344,8 +374,10 @@ export default function Room() {
         commit: async (blocks) => {
           const next = spendMovement(state, blocks, deslocBlocks, enforce);
           if (!next) return;
-          setCombatants((rows) => rows.map((c) => (c.id === combatant.id ? { ...c, actions: next } : c)));
-          const { error } = await supabase.from('room_combat').update({ actions: next }).eq('id', combatant.id);
+          const atual = moveCtxRef.current.combatants.find((c) => c.id === combatant.id) || combatant;
+          const juntas = juntarAcoes(atual.actions, cs.round, null, next); // não apaga as ações das invocações
+          setCombatants((rows) => rows.map((c) => (c.id === combatant.id ? { ...c, actions: juntas } : c)));
+          const { error } = await supabase.from('room_combat').update({ actions: juntas }).eq('id', combatant.id);
           if (error) console.error('Erro ao registrar o movimento:', error);
         },
       };
