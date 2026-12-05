@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { lerAparelhos, salvarAparelhos, voiceCall } from '../services/VoiceCall';
 
 /**
@@ -141,9 +142,10 @@ export default function AparelhosPanel({ onClose }) {
   };
 
 
-  return (
-    <div className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3" onClick={onClose}>
-      <div className="w-full max-w-sm space-y-2 rounded-xl border border-zinc-700 bg-zinc-950 p-3 text-zinc-100 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+  // Por cima de tudo (fora da caixa da voz, que cortava o painel) e com rolagem em tela pequena.
+  return createPortal((
+    <div className="pointer-events-auto fixed inset-0 z-[9999] flex items-center justify-center bg-black/60 p-3" onClick={onClose}>
+      <div className="max-h-[calc(100dvh-1.5rem)] w-full max-w-sm space-y-2 overflow-y-auto rounded-xl border border-zinc-700 bg-zinc-950 p-3 text-zinc-100 shadow-2xl" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between">
           <p className="text-sm font-black">⚙️ Câmera, fone e microfone</p>
           <button type="button" onClick={onClose} className="px-1 text-zinc-500 hover:text-white">✕</button>
@@ -168,7 +170,7 @@ export default function AparelhosPanel({ onClose }) {
         <button type="button" onClick={salvar} className="w-full rounded-lg bg-emerald-700 py-2 text-sm font-black hover:bg-emerald-600">{salvo ? '✓ Salvo' : 'Usar estes aparelhos'}</button>
       </div>
     </div>
-  );
+  ), document.body);
 }
 
 function Escolher({ campo, rotulo, itens, escolha, setEscolha }) {
