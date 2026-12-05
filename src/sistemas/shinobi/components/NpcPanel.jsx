@@ -13,6 +13,7 @@ import {
 } from '../services/Npc';
 import AppearanceEditor from './AppearanceEditor.jsx';
 import { APARENCIAS_PADRAO, figureFor } from '../data/Aparencias';
+import { GALERIA_NPCS } from '../data/NpcsGaleria';
 import { spawnPoints, withActiveMap } from '../../../canvas/Spawn';
 import { GRADUACOES, VILAS } from '../data/Ficha';
 import { uid } from '../../../services/Uid';
@@ -349,6 +350,25 @@ export default function NpcPanel({ roomId }) {
               <span className="text-2xl">✏️</span>Do zero
             </button>
           </div>
+        )}
+
+        {/* ---------- Galeria extra (imagens prontas; o Mestre ajusta tipo e nome) ---------- */}
+        {!form && (
+          <details className="rounded-lg border border-zinc-800 bg-zinc-950/60 p-2">
+            <summary className="cursor-pointer text-[11px] font-bold uppercase tracking-wider text-zinc-300">🖼️ Mais NPCs ({GALERIA_NPCS.length})</summary>
+            <p className="mt-1 text-[10px] text-zinc-500">Imagens prontas. Nome, tipo e altura são um palpite: confira no formulário antes de criar.</p>
+            <div className="mt-2 grid grid-cols-3 gap-1.5">
+              {GALERIA_NPCS.map((g) => (
+                <button key={g.arquivo} type="button"
+                  onClick={() => openFromBestiary({ name: g.nome, form: { ...g.form, figure: { url: `/sprites/${g.arquivo}`, heightCells: g.altura, fallback: '/sprites/Inimigo-Padrao.png' } } })}
+                  className="flex flex-col items-center rounded-lg border border-zinc-800 bg-zinc-950 p-1.5 text-center hover:border-red-600">
+                  <BestiaryImage img={{ url: `/sprites/${g.arquivo}`, fallback: '/sprites/Inimigo-Padrao.png' }} />
+                  <span className="mt-1 text-[11px] font-bold leading-tight">{g.nome}</span>
+                  <span className="text-[9px] leading-tight text-zinc-500">{g.form.type === 'criatura' ? 'Criatura' : g.form.type === 'capanga' ? 'Capanga' : `Inimigo · ${g.form.style}`}</span>
+                </button>
+              ))}
+            </div>
+          </details>
         )}
 
         {/* ---------- Formulário de criação ---------- */}
