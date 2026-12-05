@@ -462,10 +462,14 @@ function criarMontagem({ engineRef, gmId, gmNome = 'Mestre', obterLayout }) {
     const cols = colunasLive(lista.length, L.personagens);
     const linhas = Math.max(1, Math.ceil(lista.length / cols));
     const gap = 8;
-    const cw = (bp.w - gap * (cols - 1)) / cols;
     const ch = (bp.h - gap * (linhas - 1)) / linhas;
+    const sobra = lista.length % cols; // última fileira incompleta: cartões esticam (sem buraco)
     lista.forEach((p, i) => {
-      const x = bp.x + (i % cols) * (cw + gap);
+      const naSobra = sobra && i >= lista.length - sobra;
+      const porLinha = naSobra ? sobra : cols;
+      const cw = (bp.w - gap * (porLinha - 1)) / porLinha;
+      const col = naSobra ? i - (lista.length - sobra) : i % cols;
+      const x = bp.x + col * (cw + gap);
       const y = bp.y + Math.floor(i / cols) * (ch + gap);
       const b = { x, y, w: cw, h: ch };
       const f = quadro(b, !p.doMestre && falando[p.dono]?.speaking ? '#34d399' : '#27272a');

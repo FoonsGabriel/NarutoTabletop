@@ -67,6 +67,11 @@ export default function TelaLive({
   };
 
   const colunas = colunasLive(personagens.length, layout.personagens);
+  // Última fileira incompleta (ex.: 3 jogadores em 2 colunas): os cartões dela esticam e
+  // ocupam a fileira toda, sem buraco vazio. Grade com colunas × (cartões da última fileira).
+  const sobra = personagens.length % colunas;
+  const gradeCols = sobra ? colunas * sobra : colunas;
+  const spanDe = (i) => (sobra && i >= personagens.length - sobra ? colunas : (sobra || 1));
 
   return (
     <div ref={raizRef} className="pointer-events-none absolute inset-0 z-30 bg-zinc-950">
@@ -78,8 +83,8 @@ export default function TelaLive({
       </div>
 
       {/* Personagens */}
-      <div style={{ ...caixa(layout.personagens), display: 'grid', gridTemplateColumns: `repeat(${colunas}, minmax(0, 1fr))`, gap: '0.5rem' }}>
-        {personagens.map((p) => <CartaoPersonagem key={p.id} p={p} stream={p.doMestre ? null : videoDe(p.dono)} falando={!p.doMestre && participantes[p.dono]?.speaking}
+      <div style={{ ...caixa(layout.personagens), display: 'grid', gridTemplateColumns: `repeat(${gradeCols}, minmax(0, 1fr))`, gridAutoRows: 'minmax(0, 1fr)', gap: '0.5rem' }}>
+        {personagens.map((p, i) => <CartaoPersonagem key={p.id} p={p} span={spanDe(i)} stream={p.doMestre ? null : videoDe(p.dono)} falando={!p.doMestre && participantes[p.dono]?.speaking}
           espelhar={p.dono === voiceCall.playerId} />)}
         {!personagens.length && <p className="self-center text-center text-sm text-zinc-500">Nenhum personagem de jogador nesta mesa.</p>}
       </div>
@@ -217,9 +222,9 @@ function EditorLayout({ raizRef, layout, onMudar, onSalvar, onCancelar }) {
   );
 }
 
-function CartaoPersonagem({ p, stream, falando, espelhar }) {
+function CartaoPersonagem({ p, stream, falando, espelhar, span = 1 }) {
   return (
-    <div className={`relative min-h-0 overflow-hidden rounded-lg border-2 bg-zinc-900 ${falando ? 'border-emerald-400' : 'border-zinc-800'}`}>
+    <div style={{ gridColumn: `span ${span} / span ${span}` }} className={`relative min-h-0 overflow-hidden rounded-lg border-2 bg-zinc-900 ${falando ? 'border-emerald-400' : 'border-zinc-800'}`}>
       {stream
         ? <Video stream={stream} espelhar={espelhar} />
         : p.figura
