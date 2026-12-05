@@ -226,7 +226,7 @@ export class MovePlanner {
       const plan = this.plan;
       plan.esperando = true;
       this.draw();
-      this.engine.onConfirmarMovimento({ blocos: result.cost }).then((ok) => {
+      this.engine.onConfirmarMovimento({ blocos: result.cost, caido: Boolean(rules?.caido) }).then((ok) => {
         if (this.plan !== plan) return;
         plan.esperando = false;
         if (ok) this.commit(cell, true);

@@ -5,7 +5,7 @@ import BarraFerramentas from '../components/BarraFerramentas.jsx';
 import { useParams, useNavigate } from 'react-router-dom';
 import { supabase } from '../services/supabase/client';
 import { buildRollRow, rollDice } from '../services/Rolls';
-import { actionsForRound, freeSlots, initiativeBonus, perdaPorCondicao, rollTiebreak, acoesDoParceiro, juntarAcoes } from '../sistemas/shinobi/services/Combat';
+import { actionsForRound, freeSlots, initiativeBonus, perdaPorCondicao, rollTiebreak, acoesDoParceiro, juntarAcoes, useAction as registrarAcao } from '../sistemas/shinobi/services/Combat';
 import { deslocamentoBlocos, movementBudget, spendMovement } from '../sistemas/shinobi/services/Movement';
 import { condicoesDe, limitesDoTurno } from '../sistemas/shinobi/data/Condicoes';
 import { isNpcInstance } from '../sistemas/shinobi/services/Npc';
@@ -365,12 +365,18 @@ export default function Room() {
       const limites = limitesDoTurno(condicoesDe(character));
       if (enforce && deslocBlocks <= 0) return { canMove: false, reason: 'Impedido: não pode sair do lugar (condição).' };
       if (enforce && limites.semAcoes) return { canMove: false, reason: `${limites.motivo}: sem ações neste turno.` };
-      const state = perdaPorCondicao(actionsForRound(combatant.actions, cs.round), limites);
+      const antes = perdaPorCondicao(actionsForRound(combatant.actions, cs.round), limites);
+      // Caído (pág. 277): para andar, primeiro fica de pé — isso gasta uma ação de Movimento.
+      const caido = Array.isArray(character?.active_modes) && character.active_modes.some((m) => m.condicao === 'caido');
+      const levantado = caido && enforce ? registrarAcao('movimento', { ...antes, log: [...antes.log] }, true) : null;
+      if (caido && enforce && !levantado) return { canMove: false, reason: 'Caído: levantar gasta uma ação de Movimento e não sobrou nenhuma.' };
+      const state = levantado ? { ...levantado, log: levantado.log.map((e, i) => (i === levantado.log.length - 1 ? { ...e, type: 'levantar' } : e)) } : antes;
       const budget = movementBudget(state, deslocBlocks);
-      if (enforce && budget.total <= 0) return { canMove: false, reason: 'Sem ações de movimento nesta rodada.' };
+      if (enforce && budget.total <= 0) return { canMove: false, reason: caido ? 'Caído: levantar gasta o Movimento e não sobra ação para andar.' : 'Sem ações de movimento nesta rodada.' };
 
       return {
         deslocBlocks,
+        caido,
         remaining: enforce ? budget.total : Infinity,
         strict: enforce,
         // true quando andar `blocks` usaria também a ação Padrão (aí o planejador pede confirmação)
@@ -386,6 +392,11 @@ export default function Room() {
           setCombatants((rows) => rows.map((c) => (c.id === combatant.id ? { ...c, actions: juntas } : c)));
           const { error } = await supabase.from('room_combat').update({ actions: juntas }).eq('id', combatant.id);
           if (error) console.error('Erro ao registrar o movimento:', error);
+          if (caido) {
+            const { data: f } = await supabase.from('characters').select('active_modes').eq('id', character.id).single();
+            const modos = (f?.active_modes || []).filter((m) => m.condicao !== 'caido');
+            await supabase.from('characters').update({ active_modes: modos }).eq('id', character.id);
+          }
         },
       };
     };
@@ -422,9 +433,9 @@ export default function Room() {
     engine.onSlow = (fps) => { if (isMounted) setSlowHint(fps); };
 
     // Andar demais gasta também a ação Padrão: pergunta antes de confirmar.
-    engine.onConfirmarMovimento = ({ blocos }) => new Promise((resolve) => {
+    engine.onConfirmarMovimento = ({ blocos, caido }) => new Promise((resolve) => {
       if (!isMounted) { resolve(false); return; }
-      setConfirmarMov({ blocos, responder: (ok) => { setConfirmarMov(null); resolve(ok); } });
+      setConfirmarMov({ blocos, caido, responder: (ok) => { setConfirmarMov(null); resolve(ok); } });
     });
 
     // Toque/clique num token: abre o card do personagem.
@@ -969,14 +980,16 @@ export default function Room() {
           {confirmarMov && (
             <div className="pointer-events-auto absolute inset-x-0 top-24 z-40 flex justify-center px-3">
               <div className="w-full max-w-sm rounded-xl border-2 border-amber-600 bg-zinc-950/95 p-3 text-zinc-100 shadow-2xl">
-                <p className="text-sm font-black text-amber-300">⚠️ Esse caminho gasta 2 ações</p>
+                <p className="text-sm font-black text-amber-300">{confirmarMov.caido ? '🛌 Você está caído' : '⚠️ Esse caminho gasta 2 ações'}</p>
                 <p className="mt-1 text-xs text-zinc-300">
-                  Andar <b>{confirmarMov.blocos} {confirmarMov.blocos === 1 ? 'bloco' : 'blocos'}</b> usa a ação de <b>Movimento</b> e também a ação <b>Padrão</b>.
+                  {confirmarMov.caido
+                    ? <>Primeiro você <b>se levanta</b> (gasta a ação de <b>Movimento</b>, pág. 277) e depois anda <b>{confirmarMov.blocos} {confirmarMov.blocos === 1 ? 'bloco' : 'blocos'}</b> usando a ação <b>Padrão</b>. </>
+                    : <>Andar <b>{confirmarMov.blocos} {confirmarMov.blocos === 1 ? 'bloco' : 'blocos'}</b> usa a ação de <b>Movimento</b> e também a ação <b>Padrão</b>. </>}
                   Depois disso você não poderá atacar nem usar técnicas de ação Padrão neste turno.
                 </p>
                 <div className="mt-3 flex gap-2">
                   <button type="button" onClick={() => confirmarMov.responder(false)} className="flex-1 rounded-lg border border-zinc-600 py-2 text-sm font-bold text-zinc-200 hover:border-zinc-400">Cancelar</button>
-                  <button type="button" onClick={() => confirmarMov.responder(true)} className="flex-1 rounded-lg bg-amber-600 py-2 text-sm font-black text-black hover:bg-amber-500">Andar mesmo assim</button>
+                  <button type="button" onClick={() => confirmarMov.responder(true)} className="flex-1 rounded-lg bg-amber-600 py-2 text-sm font-black text-black hover:bg-amber-500">{confirmarMov.caido ? 'Levantar e andar' : 'Andar mesmo assim'}</button>
                 </div>
               </div>
             </div>
