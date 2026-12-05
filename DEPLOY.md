@@ -46,7 +46,7 @@ create table if not exists pedidos_ficha (
   player_id    text not null,
   player_name  text,
   ficha_nome   text,
-  modo         text not null check (modo in ('copia', 'original')),
+  modo         text not null check (modo in ('copia', 'original', 'envio')), -- envio = o Mestre manda a ficha pro jogador
   status       text not null default 'pendente' check (status in ('pendente', 'aceito', 'negado')),
   created_at   timestamptz default now()
 );
@@ -193,3 +193,9 @@ Mande o link + o arquivo **GUIA-DO-MESTRE.md**.
 - **404 ao recarregar na sala** → o `vercel.json` não subiu.
 - **Imagem não sobe** → bucket `game-assets` público + policies de insert.
 - **Nada atualiza ao vivo** → tabela fora do Realtime (SQL do passo 1).
+
+### Mesa que já tinha `pedidos_ficha` (antes de 05/12): liberar o envio de ficha do Mestre
+```sql
+alter table public.pedidos_ficha drop constraint pedidos_ficha_modo_check;
+alter table public.pedidos_ficha add constraint pedidos_ficha_modo_check check (modo in ('copia', 'original', 'envio'));
+```
