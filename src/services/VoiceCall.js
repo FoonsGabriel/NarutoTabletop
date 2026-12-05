@@ -54,6 +54,21 @@ const ICE_SERVERS = {
   ],
 };
 
+// TURN (opcional): quando dois jogadores não conseguem se ligar direto (internet com NAT
+// fechado, comum em 4G e em alguns provedores), o áudio e o vídeo passam por um servidor de
+// retransmissão. VITE_TURN_URL = endereço que devolve as credenciais (Open Relay da Metered:
+// https://SEU-APP.metered.live/api/v1/turn/credentials?apiKey=SUA_CHAVE). Sem ele: só STUN.
+const TURN_URL = import.meta.env?.VITE_TURN_URL || '';
+async function servidoresIce() {
+  if (!TURN_URL) return ICE_SERVERS;
+  try {
+    const r = await fetch(TURN_URL);
+    const extra = await r.json();
+    if (Array.isArray(extra) && extra.length) return { iceServers: [...ICE_SERVERS.iceServers, ...extra] };
+  } catch (e) { console.warn('TURN indisponível, seguindo só com STUN:', e); }
+  return ICE_SERVERS;
+}
+
 class VoiceCallManager {
   constructor() {
     this.roomId = null;
@@ -129,6 +144,10 @@ class VoiceCallManager {
     this.roomId = roomId;
     this.playerId = playerId;
     this.playerName = playerName || 'Ninja';
+    this.ice = await servidoresIce();
+    // Vigia: quem está na chamada mas não ligou comigo (ou caiu) é religado sozinho.
+    clearInterval(this.vigia);
+    this.vigia = setInterval(() => this.vigiarConexoes(), 8000);
 
     try {
       // 1. Captura o microfone local
@@ -238,6 +257,7 @@ class VoiceCallManager {
    */
   leave() {
     this.isConnected = false;
+    clearInterval(this.vigia);
 
     // Para VAD
     if (this.vadTimer) clearInterval(this.vadTimer);
@@ -476,7 +496,7 @@ class VoiceCallManager {
       return this.peers.get(remotePeerId).pc;
     }
 
-    const pc = new RTCPeerConnection(ICE_SERVERS);
+    const pc = new RTCPeerConnection(this.ice || ICE_SERVERS);
     const audioEl = new Audio();
     audioEl.autoplay = true;
     const { fone } = lerAparelhos();
@@ -533,11 +553,54 @@ class VoiceCallManager {
         if (p) p.kbps = null;
         this.atualizarVideoPara(remotePeerId);
       }
+      // Falhou (rede trocou, NAT fechado…): tenta de novo do zero.
+      if (pc.connectionState === 'failed') this.religar(remotePeerId);
     };
 
-    const peerObj = { pc, audioEl, stream: null, pendingCandidates: [] };
+    const peerObj = { pc, audioEl, stream: null, pendingCandidates: [], criadoEm: Date.now() };
     this.peers.set(remotePeerId, peerObj);
     return pc;
+  }
+
+  /** Fecha só a conexão com essa pessoa (ela continua na lista da chamada). */
+  fecharConexao(peerId) {
+    const peer = this.peers.get(peerId);
+    if (!peer) return;
+    try {
+      peer.pc.onconnectionstatechange = null;
+      peer.pc.close();
+      if (peer.audioEl) { peer.audioEl.pause(); peer.audioEl.srcObject = null; peer.audioEl.remove(); }
+    } catch { /* ignore */ }
+    this.peers.delete(peerId);
+    this.remoteVideo.delete(peerId);
+  }
+
+  /** Refaz a ligação com uma pessoa. Quem tem o ID maior oferece; o outro pede a oferta. */
+  religar(peerId) {
+    if (!this.isConnected || !this.participants.has(peerId)) return;
+    const agora = Date.now();
+    this.ultimaTentativa = this.ultimaTentativa || new Map();
+    if (agora - (this.ultimaTentativa.get(peerId) || 0) < 6000) return; // sem enxurrada de tentativas
+    this.ultimaTentativa.set(peerId, agora);
+    this.fecharConexao(peerId);
+    this.notify();
+    if (this.playerId > peerId) {
+      setTimeout(() => { if (!this.peers.has(peerId)) this.initiateCallTo(peerId); }, 500);
+    } else {
+      this.channel?.send({ type: 'broadcast', event: 'signal', payload: { from: this.playerId, to: peerId, type: 'religar' } });
+    }
+  }
+
+  /** A cada 8 s: quem está na chamada e não ligou (ou travou ligando) é religado. */
+  vigiarConexoes() {
+    if (!this.isConnected) return;
+    this.participants.forEach((_, id) => {
+      if (id === this.playerId) return;
+      const peer = this.peers.get(id);
+      const estado = peer?.pc?.connectionState;
+      const travado = peer && estado !== 'connected' && Date.now() - (peer.criadoEm || 0) > 15000;
+      if (!peer || travado || estado === 'failed' || estado === 'closed') this.religar(id);
+    });
   }
 
   setupRemoteVAD(peerId, stream) {
@@ -608,6 +671,17 @@ class VoiceCallManager {
   async handleSignal(payload) {
     if (!payload || payload.to !== this.playerId) return;
     const { from, type, sdp, candidate } = payload;
+    // O outro lado pediu para religar: eu ofereço de novo do zero.
+    if (type === 'religar') {
+      this.fecharConexao(from);
+      if (this.participants.has(from)) this.initiateCallTo(from);
+      return;
+    }
+    // Oferta nova chegando por cima de uma conexão velha: começa do zero.
+    if (type === 'offer') {
+      const velho = this.peers.get(from)?.pc;
+      if (velho && (velho.remoteDescription || ['failed', 'closed', 'disconnected'].includes(velho.connectionState))) this.fecharConexao(from);
+    }
     const pc = this.createPeerConnection(from);
     const peerObj = this.peers.get(from);
 
