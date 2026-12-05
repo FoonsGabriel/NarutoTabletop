@@ -19,6 +19,7 @@ const COR_ELEMENTO = [
   [/areia|suna|sabaku/, 0xd6b37a],
   [/iryou|cura|medic/, 0x4ade80],
   [/kikai|inseto/, 0x27272a],
+  [/kujaku|pavao|pavão/, 0xa855f7],
 ];
 
 /** Cor do elemento pelo nome do poder/técnica (padrão: chakra azul). */

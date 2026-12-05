@@ -12,7 +12,15 @@ import { corDoPoder } from './EfeitosVisuais.js';
  *   hachimon   · contorno verde + faíscas subindo
  *   senjutsu   · contorno laranja
  *   bijuu      · manto de chakra + caudas balançando (uma por cauda liberada)
+ *   kujaku     · Kujaku Myoho (Hoshigakure): dragão oriental de chakra roxo enrolado no corpo
+ *                no combate (pedido do Gabriel; no anime o chakra da estrela vira um dragão); com Criar Arma, foice de chakra roxo na mão direita
+ *                (o braço vai corroendo: faíscas e rachaduras roxas).
+ *                A mão vem de attributes.figure.mao = { x, y } (0–1 na imagem).
  */
+
+const ROXO = 0xa855f7;
+const ROXO_CLARO = 0xe9d5ff;
+const ROXO_ESCURO = 0x6b21a8;
 
 // Cor do chakra de cada Bijuu (manto e caudas).
 const COR_BIJUU = {
@@ -57,7 +65,10 @@ export function aurasDe(character) {
   if (tem(/terceiro olho/)) lista.olhoAreia = true;
   // Arma carregada de chakra (Energizar, Afiar, Arma Elétrica, Criar Arma): faíscas na mão, na cor do elemento.
   const armaModo = modos.find((m) => /energizar|afiar|arma eletrica|arma elétrica|criar arma/i.test(m?.name || ''));
-  if (armaModo) lista.armaCor = corDoPoder(armaModo.name);
+  const temKujaku = (character?.attributes?.powers_list || []).some((p) => p?.id === 'kujaku_myoho');
+  if (armaModo && temKujaku && /criar arma/i.test(armaModo.name || '')) lista.foice = true; // foice de chakra roxo
+  else if (armaModo) lista.armaCor = corDoPoder(armaModo.name);
+  if (temKujaku) lista.kujaku = true;
   if (tem(/jinchuuriki: (manto|modo)|modo kurama|manto bijuu|modo bijuu/)) {
     const { bijuu, nivel } = jinchuuriki(character);
     const max = CAUDAS_MAX[bijuu] || 1;
@@ -105,6 +116,8 @@ export class AurasToken {
   /** Chamado quando a ficha muda (modos ligados/desligados). */
   atualizar(character) {
     const novas = aurasDe(character);
+    const mao = character?.attributes?.figure?.mao;
+    this.mao = mao && Number.isFinite(Number(mao.x)) ? { x: Number(mao.x), y: Number(mao.y) } : { x: 0.25, y: 0.55 };
     const chave = JSON.stringify(novas);
     if (chave === this.chave && this.contornoDe === this.token.visual) return;
     const antes = this.ativas;
@@ -119,11 +132,23 @@ export class AurasToken {
     if (ligou) this.pulso = 1;
   }
 
-  vazio() { return !Object.keys(this.ativas).length; }
+  /** Kujaku Myoho aceso: no combate (o Mestre pôs na iniciativa) ou com a foice. */
+  kujakuAceso() {
+    if (!this.ativas.kujaku) return false;
+    if (this.ativas.foice) return true;
+    const cid = this.token.data.character_id;
+    return Boolean(cid && this.token.engine?.emCombate?.has(cid));
+  }
+
+  vazio() {
+    const k = Object.keys(this.ativas).filter((x) => x !== 'kujaku');
+    return !k.length && !this.kujakuAceso();
+  }
 
   corContorno() {
     const a = this.ativas;
     if (a.bijuu) return a.bijuu.cor;
+    if (this.kujakuAceso()) return ROXO;
     if (a.sharingan) return COR_CONTORNO.sharingan;
     if (a.hachimon) return COR_CONTORNO.hachimon;
     if (a.senjutsu) return COR_CONTORNO.senjutsu;
@@ -244,6 +269,13 @@ export class AurasToken {
   tick(dt) {
     const token = this.token;
     if (token.container.destroyed) return;
+    // Entrou/saiu do combate: o Kujaku acende ou apaga (contorno roxo + leque abrindo).
+    const aceso = this.kujakuAceso();
+    if (aceso !== this.acesoAntes) {
+      this.acesoAntes = aceso;
+      this.montarContorno();
+      if (aceso) { this.pulso = 1; this.leque = 0; }
+    }
     if (this.contornoDe !== token.visual) this.montarContorno();
     this.t += dt;
     this.tras.clear();
@@ -306,6 +338,13 @@ export class AurasToken {
       }
     }
 
+    // Kujaku Myoho: leque de penas atrás (abre devagar) e a foice na mão.
+    if (aceso) {
+      this.leque = Math.min(1, (this.leque ?? 1) + dt * 1.2);
+      this.desenharDragao(pe, altura, g);
+    }
+    if (this.ativas.foice) this.desenharFoice(pe, altura, g, disc);
+
     // Caudas da Bijuu: saem das costas e balançam.
     if (this.ativas.bijuu) this.desenharCaudas(this.ativas.bijuu, pe, altura, g);
 
@@ -338,6 +377,151 @@ export class AurasToken {
         alvo.ellipse(x, y, p.tam * 1.6, p.tam).fill({ color: 0x0b0b0b, alpha: frente ? 0.95 : 0.65 });
         if (!this.leve) alvo.ellipse(x - 1, y - 1.3, p.tam * 1.1, p.tam * 0.5).fill({ color: 0xd4d4d8, alpha: 0.35 });
       }
+    }
+  }
+
+  /**
+   * Dragão oriental de chakra roxo enrolado no corpo: o corpo sobe em espiral do chão
+   * até acima da cabeça (passa na frente e atrás do boneco) e a cabeça olha para fora.
+   * Ao entrar no combate ele "nasce" do chão e cresce até o tamanho todo.
+   */
+  desenharDragao(pe, altura, g) {
+    const cresce = 1 - (1 - this.leque) ** 3;
+    const passos = this.leve ? 30 : 56;
+    const rx = g * 0.74;
+    const ry = g * 0.22;
+    const topo = altura * 0.98;
+    const giro = this.t * 0.8;
+    const pontos = [];
+    for (let k = 0; k <= passos; k += 1) {
+      const sPos = k / passos;                // 0 = cabeça, 1 = cauda
+      const sReal = 1 - (1 - sPos) * cresce;   // enquanto nasce, só a parte de baixo aparece
+      const ang = giro + sReal * Math.PI * 2.3;
+      const h = (1 - sReal) * topo + Math.sin(this.t * 2 + sReal * 6) * g * 0.04;
+      pontos.push({
+        x: Math.cos(ang) * rx * (0.8 + 0.2 * sReal),
+        y: pe - h * 0.95 - g * 0.04 + Math.sin(ang) * ry,
+        frente: Math.sin(ang) > 0,
+        r: g * (0.025 + 0.05 * Math.sin(Math.min(1, sPos * 1.1 + 0.1) * Math.PI) * (1 - sPos * 0.4)),
+      });
+    }
+    // Corpo contínuo (da cauda para a cabeça): meio transparente na frente para não tapar o ninja.
+    for (let k = pontos.length - 1; k > 0; k -= 1) {
+      const p = pontos[k];
+      const q = pontos[k - 1];
+      const frente = p.frente && q.frente;
+      const alvo = frente ? this.frente : this.tras;
+      const a = frente ? 0.5 : 0.75;
+      alvo.moveTo(p.x, p.y).lineTo(q.x, q.y).stroke({ width: p.r * 4.2, color: ROXO, alpha: 0.1 * a, cap: 'round' });
+      alvo.moveTo(p.x, p.y).lineTo(q.x, q.y).stroke({ width: p.r * 2, color: ROXO, alpha: 0.75 * a, cap: 'round' });
+      if (!this.leve) alvo.moveTo(p.x, p.y - p.r * 0.45).lineTo(q.x, q.y - q.r * 0.45).stroke({ width: p.r * 0.55, color: ROXO_CLARO, alpha: 0.6 * a, cap: 'round' });
+      if (k % 6 === 0 && k > 4 && k < passos - 4) { // crina em espinhos
+        alvo.moveTo(p.x - p.r * 0.6, p.y - p.r * 0.9).lineTo(p.x, p.y - p.r * 2.4).lineTo(p.x + p.r * 0.6, p.y - p.r * 0.9)
+          .fill({ color: ROXO_CLARO, alpha: 0.55 * a });
+      }
+    }
+    if (cresce < 0.35) return; // a cabeça só aparece quando ele já subiu
+    // Cabeça: no topo, virada para fora, com chifres, olho e bigodes balançando.
+    const c0 = pontos[0];
+    const c1 = pontos[2];
+    const dx = c0.x - c1.x;
+    const dir = dx >= 0 ? 1 : -1;
+    const hx = c0.x;
+    const hy = c0.y;
+    const R = g * 0.13;
+    const alvo = this.frente; // a cabeça sempre por cima, para aparecer
+    const al = (c0.frente ? 1 : 0.7) * Math.min(1, (cresce - 0.35) / 0.4);
+    alvo.ellipse(hx + dir * R * 0.3, hy, R * 1.25, R * 0.85).fill({ color: ROXO, alpha: 0.85 * al });           // crânio
+    alvo.ellipse(hx + dir * R * 1.35, hy + R * 0.15, R * 0.8, R * 0.48).fill({ color: ROXO, alpha: 0.85 * al }); // focinho
+    alvo.moveTo(hx + dir * R * 0.9, hy + R * 0.42).lineTo(hx + dir * R * 2.05, hy + R * 0.32)                     // boca
+      .stroke({ width: 1.4, color: ROXO_ESCURO, alpha: 0.9 * al });
+    alvo.moveTo(hx - dir * R * 0.1, hy - R * 0.55).quadraticCurveTo(hx - dir * R * 0.9, hy - R * 1.6, hx - dir * R * 1.6, hy - R * 1.9) // chifres
+      .stroke({ width: 2.4, color: ROXO_CLARO, alpha: 0.9 * al });
+    alvo.moveTo(hx + dir * R * 0.3, hy - R * 0.6).quadraticCurveTo(hx - dir * R * 0.2, hy - R * 1.7, hx - dir * R * 0.9, hy - R * 2.2)
+      .stroke({ width: 2, color: ROXO_CLARO, alpha: 0.8 * al });
+    alvo.ellipse(hx + dir * R * 0.55, hy - R * 0.2, R * 0.26, R * 0.16).fill({ color: 0xffffff, alpha: 0.95 * al }); // olho
+    alvo.circle(hx + dir * R * 0.6, hy - R * 0.2, R * 0.09).fill({ color: ROXO_ESCURO, alpha: al });
+    for (let i = 0; i < 2; i += 1) { // bigodes de dragão
+      const onda = Math.sin(this.t * 3 + i * 1.3) * R * 0.5;
+      const bx = hx + dir * R * 1.8;
+      const by = hy + R * (0.1 + i * 0.35);
+      alvo.moveTo(bx, by).quadraticCurveTo(bx + dir * R * 1.2, by + onda, bx + dir * R * 2.4, by - R * 0.4 + onda * 1.6)
+        .stroke({ width: 1.3, color: ROXO_CLARO, alpha: 0.75 * al });
+    }
+    // Brilho roxo em volta do corpo.
+    this.tras.ellipse(0, pe - altura * 0.45, g * 0.42, altura * 0.55).fill({ color: ROXO, alpha: 0.07 + 0.03 * Math.sin(this.t * 2.2) });
+  }
+
+  /** Ponto da mão direita no espaço do token (segue o lado para onde ele olha e o andar). */
+  pontoDaMao(pe, altura, g, disc) {
+    const token = this.token;
+    const body = token.body;
+    const vis = token.visual;
+    if (disc || !vis || vis.destroyed || !body) return { x: g * 0.32, y: pe - altura * 0.42, lado: 1 };
+    const lx = (this.mao.x - 0.5) * vis.width;
+    const ly = vis.y - (1 - this.mao.y) * vis.height;
+    const sx = body.scale.x || 1;
+    return { x: body.x + lx * sx, y: body.y + ly * (body.scale.y || 1), lado: Math.sign(sx) || 1 };
+  }
+
+  /** Foice de chakra roxo (Criar Arma do Kujaku Myoho) com o braço corroendo. */
+  desenharFoice(pe, altura, g, disc) {
+    const { x: hx, y: hy, lado } = this.pontoDaMao(pe, altura, g, disc);
+    const esc = disc ? g * 0.9 : altura;
+    const balanco = Math.sin(this.t * 1.6) * 0.04;
+    // Cabo: atravessa o punho, quase em pé, inclinado para fora.
+    const ang = -Math.PI / 2 - lado * (0.32 + balanco);
+    const cx = Math.cos(ang);
+    const cy = Math.sin(ang);
+    const topoX = hx + cx * esc * 0.55;
+    const topoY = hy + cy * esc * 0.55;
+    const baseX = hx - cx * esc * 0.28;
+    const baseY = hy - cy * esc * 0.28;
+    const brilho = 0.75 + Math.sin(this.t * 6) * 0.15;
+    this.frente.moveTo(baseX, baseY).lineTo(topoX, topoY).stroke({ width: 7, color: ROXO, alpha: 0.25 });
+    this.frente.moveTo(baseX, baseY).lineTo(topoX, topoY).stroke({ width: 2.6, color: ROXO_CLARO, alpha: 0.9 });
+    // Lâmina: meia-lua saindo do topo para trás (lado contrário ao que ele olha).
+    const tras = -lado;
+    const comp = esc * 0.42;
+    const pontaX = topoX + tras * comp * 0.95;
+    const pontaY = topoY + esc * 0.12;
+    const c1x = topoX + tras * comp * 0.55;
+    const c1y = topoY - esc * 0.17;
+    const c2x = topoX + tras * comp * 0.5;
+    const c2y = topoY - esc * 0.04;
+    this.frente.moveTo(topoX, topoY - esc * 0.02)
+      .quadraticCurveTo(c1x, c1y, pontaX, pontaY)
+      .quadraticCurveTo(c2x, c2y, topoX, topoY + esc * 0.05).closePath()
+      .fill({ color: ROXO, alpha: 0.35 * brilho + 0.2 });
+    this.frente.moveTo(topoX, topoY - esc * 0.02).quadraticCurveTo(c1x, c1y, pontaX, pontaY)
+      .stroke({ width: 2, color: ROXO_CLARO, alpha: 0.95 });
+    this.frente.circle(topoX, topoY, 3.2).fill({ color: ROXO_CLARO, alpha: 0.9 });
+    // Chakra pingando do fio da lâmina.
+    const gotas = this.leve ? 3 : 6;
+    for (let i = 0; i < gotas; i += 1) {
+      const f = (this.t * 0.7 + i / gotas) % 1;
+      const u = 0.35 + (i / gotas) * 0.6; // ponto ao longo do fio
+      const bx = (1 - u) * (1 - u) * topoX + 2 * (1 - u) * u * c2x + u * u * pontaX;
+      const by = (1 - u) * (1 - u) * (topoY + esc * 0.05) + 2 * (1 - u) * u * c2y + u * u * pontaY;
+      this.frente.circle(bx, by + f * esc * 0.3, 2.2 * (1 - f * 0.6)).fill({ color: ROXO, alpha: 0.85 * (1 - f) });
+    }
+    // Braço corroendo: faíscas roxas subindo da mão e rachaduras que piscam.
+    const faiscas = this.leve ? 4 : 9;
+    for (let i = 0; i < faiscas; i += 1) {
+      const f = (this.t * 1.1 + i / faiscas) % 1;
+      const x = hx + Math.sin(this.t * 4 + i * 2.1) * 4 - lado * f * 3;
+      const y = hy - f * esc * 0.24;
+      this.frente.circle(x, y, 2 * (1 - f)).fill({ color: i % 3 ? ROXO : ROXO_CLARO, alpha: 0.9 * (1 - f) });
+    }
+    if (!disc) {
+      for (let i = 0; i < 3; i += 1) {
+        const a = 0.35 + 0.35 * Math.sin(this.t * (5 + i * 1.7) + i);
+        if (a < 0.25) continue;
+        const y0 = hy - esc * (0.03 + i * 0.05);
+        this.frente.moveTo(hx - 3, y0).lineTo(hx + 1, y0 - 5).lineTo(hx - 1, y0 - 9).lineTo(hx + 3, y0 - 13)
+          .stroke({ width: 1.3, color: ROXO, alpha: a });
+      }
+      this.frente.circle(hx, hy, 7 + Math.sin(this.t * 9) * 2).fill({ color: ROXO, alpha: 0.3 });
     }
   }
 

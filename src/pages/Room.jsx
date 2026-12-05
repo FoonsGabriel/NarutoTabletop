@@ -218,6 +218,13 @@ export default function Room() {
     moveCtxRef.current = { combatState, combatants };
   }, [combatState, combatants]);
 
+  // Quem está no combate (a aura do Kujaku Myoho acende sozinha nesses personagens).
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    engine.emCombate = new Set(combatState.active ? combatants.map((c) => c.character_id).filter(Boolean) : []);
+  }, [combatState, combatants]);
+
   const currentCombatant = useMemo(
     () => (combatState.active ? combatants.find((c) => c.id === combatState.turn) ?? null : null),
     [combatState, combatants]
@@ -277,6 +284,7 @@ export default function Room() {
 
     const engine = new CanvasEngine(canvasRef.current);
     engineRef.current = engine;
+    { const { combatState: cs, combatants: list } = moveCtxRef.current; engine.emCombate = new Set(cs?.active ? (list || []).map((c) => c.character_id).filter(Boolean) : []); }
     engine.setTurnHighlight(turnTargetRef.current); // mantém o destaque se o mapa for recriado
     engine.playerId = playerId;
     engine.setHudLocal(hudLocalRef.current);          // o que este aparelho escondeu
