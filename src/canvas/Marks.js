@@ -59,6 +59,7 @@ export class Marks {
     this.preview.clear();
     if (this.tipo === 'regua') this.drawRuler(this.preview, this.drawing, this.color, 1);
     else if (this.tipo === 'limpar') this.drawLimpar(this.preview, this.drawing);
+    else if (this.tipo === 'selecionar') this.drawSelecionar(this.preview, this.drawing);
     else this.drawArrow(this.preview, this.drawing, this.color, 0.6);
   }
 
@@ -80,6 +81,24 @@ export class Marks {
     this.previewText.visible = true;
   }
 
+  /** 🔲 Grupo: retângulo azul; quem estiver dentro (e você puder mover) entra na seleção. */
+  drawSelecionar(g, d) {
+    const x = Math.min(d.x, d.x2);
+    const y = Math.min(d.y, d.y2);
+    const w = Math.abs(d.x2 - d.x);
+    const h = Math.abs(d.y2 - d.y);
+    g.rect(x, y, w, h).fill({ color: 0x0ea5e9, alpha: 0.12 }).stroke({ width: 3, color: 0x38bdf8, alpha: 0.95 });
+    const n = this.engine.selecao?.contar({ x1: x, y1: y, x2: x + w, y2: y + h }) ?? 0;
+    if (!this.previewText) {
+      this.previewText = new PIXI.Text({ text: '', style: RULER_STYLE });
+      this.previewText.anchor.set(0.5, 1.15);
+      this.layer.addChild(this.previewText);
+    }
+    this.previewText.text = `🔲 ${n} ${n === 1 ? 'personagem' : 'personagens'}`;
+    this.previewText.position.set(x + w / 2, y);
+    this.previewText.visible = true;
+  }
+
   end() {
     if (!this.drawing) return;
     const d = this.drawing;
@@ -87,6 +106,10 @@ export class Marks {
     this.preview.clear();
     if (this.previewText) this.previewText.visible = false;
     const long = Math.hypot(d.x2 - d.x, d.y2 - d.y) > this.engine.gridSize * 0.6;
+    if (this.tipo === 'selecionar') {
+      if (long) this.engine.selecao?.definir({ x1: Math.min(d.x, d.x2), y1: Math.min(d.y, d.y2), x2: Math.max(d.x, d.x2), y2: Math.max(d.y, d.y2) });
+      return;
+    }
     if (this.tipo === 'limpar') {
       if (long) this.onLimpar?.({ x1: Math.min(d.x, d.x2), y1: Math.min(d.y, d.y2), x2: Math.max(d.x, d.x2), y2: Math.max(d.y, d.y2) });
       return;

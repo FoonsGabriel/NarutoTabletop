@@ -205,6 +205,13 @@ export function findPath(start, goal, blocked, maxBlocks = 80, costOf = unitCost
   const came = new Map([[startKey, null]]);
   // A*: estimativa = distância em blocos até o destino (diagonal conta 1, custo mínimo 1).
   const guess = (c) => Math.max(Math.abs(c.col - goal.col), Math.abs(c.row - goal.row));
+  // Desempate (não muda quantos blocos custa): entre caminhos do mesmo tamanho, prefere o que
+  // fica perto da linha reta até o destino e não faz diagonal à toa — sem zigue-zague.
+  const lx = goal.col - start.col;
+  const ly = goal.row - start.row;
+  const llen = Math.hypot(lx, ly) || 1;
+  const longeDaReta = (c) => Math.abs((c.col - start.col) * ly - (c.row - start.row) * lx) / llen;
+  const desvio = (de, para) => 0.0001 * (de.col !== para.col && de.row !== para.row ? Math.SQRT2 : 1) + 0.0002 * Math.min(10, longeDaReta(para)); // soma sempre < 1 bloco
   const open = new Heap();
   open.push({ cell: start, g: 0, d: guess(start) });
 
@@ -222,8 +229,8 @@ export function findPath(start, goal, blocked, maxBlocks = 80, costOf = unitCost
       return path;
     }
     for (const next of steps(cell, blocked)) {
-      const nd = d + costOf(next);
-      if (nd > maxBlocks) continue;
+      const nd = d + costOf(next) + desvio(cell, next);
+      if (nd > maxBlocks + 0.5) continue;
       const nextKey = cellKey(next);
       if (nd >= (dist.get(nextKey) ?? Infinity)) continue;
       dist.set(nextKey, nd);

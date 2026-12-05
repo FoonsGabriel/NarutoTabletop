@@ -730,6 +730,18 @@ export class Token {
       }
       event.stopPropagation();
 
+      // 🔲 Grupo selecionado: arrastar um leva todos juntos (fora do combate).
+      const selecao = this.engine.selecao;
+      if (selecao?.temGrupo(this)) {
+        const motivo = selecao.motivoBloqueio();
+        if (!motivo) {
+          selecao.iniciar(event.getLocalPosition(this.engine.viewport));
+          this.grupoArrastando = true;
+          return;
+        }
+        selecao.limpar(); // em combate: segue o movimento normal, só este token
+      }
+
       // Regras de movimento (turno, blocos disponíveis). Se não pode, nem começa a arrastar.
       this.moveOrigin = { x: this.container.x, y: this.container.y };
       if (planner && !planner.start(this)) return;
@@ -759,6 +771,7 @@ export class Token {
 
     // globalpointermove: continua acompanhando mesmo se o mouse sair do token.
     this.container.on('globalpointermove', (event) => {
+      if (this.grupoArrastando) { this.engine.selecao?.mover(event.getLocalPosition(this.engine.viewport)); return; }
       if (!this.isDragging) return;
 
       const pointer = event.getLocalPosition(this.engine.viewport);
@@ -772,7 +785,12 @@ export class Token {
       if (!this.propDrag) this.engine.planner?.preview(this.container.x, this.container.y);
     });
 
-    const stopDrag = () => {
+    const stopDrag = (event) => {
+      if (this.grupoArrastando) {
+        this.grupoArrastando = false;
+        this.engine.selecao?.soltar(event.getLocalPosition(this.engine.viewport));
+        return;
+      }
       if (!this.isDragging || this.container.destroyed) return;
       this.isDragging = false;
       this.dragOffset = null;

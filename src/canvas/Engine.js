@@ -8,6 +8,7 @@ import { MovePlanner } from './MovePlanner.js';
 import { Terrain } from './Terrain.js';
 import { Fog } from './Fog.js';
 import { Marks } from './Marks.js';
+import { Selecao } from './Selecao.js';
 import { playAttackSound } from '../services/Sfx';
 import { DangerZone } from './DangerZone.js';
 import { AttackFx } from './AttackFx.js';
@@ -142,6 +143,7 @@ export class CanvasEngine {
     this.terrain = new Terrain(this);
     this.terrain.onChange = (cells) => this.onTerrainChange?.(cells);
     this.marks = new Marks(this); // ping e seta no mapa
+    this.selecao = new Selecao(this); // 🔲 vários personagens andando juntos
     this.fog = new Fog(this);
     this.fog.onChange = (key, cells) => {
       this.onFogChange?.(key, cells);
@@ -1024,6 +1026,16 @@ export class CanvasEngine {
         return;
       }
 
+      // 🔲 Shift + arrastar no mapa: seleciona um grupo (sem precisar trocar de ferramenta).
+      if (event.shiftKey && this.marks && !this.marks.mode && !this.fog?.editing && !this.terrain?.editing && !this.planner?.isTapMode) {
+        const point = this.viewport.toLocal(event.global);
+        this.marks.tipoAntes = this.marks.tipo;
+        this.marks.tipo = 'selecionar';
+        this.downPos = null;
+        this.marks.begin(point.x, point.y);
+        return;
+      }
+
       // Marcar (📍): tocar = ping, arrastar = seta.
       if (this.marks?.mode) {
         const point = this.viewport.toLocal(event.global);
@@ -1100,10 +1112,17 @@ export class CanvasEngine {
       this.lastPos = { x: event.global.x, y: event.global.y };
     });
 
+    // Clique no mapa vazio (sem arrastar a câmera): desfaz a seleção do grupo.
+    this.viewport.on('pointerup', (event) => {
+      if (!this.downPos || this.planner?.isTapMode || this.marks?.mode) return;
+      if (Math.hypot(event.global.x - this.downPos.x, event.global.y - this.downPos.y) < 6) this.selecao?.limpar();
+    });
+
     const stopDrag = () => {
       this.terrain?.end();
       this.fog?.end();
       this.marks?.end();
+      if (this.marks?.tipoAntes) { this.marks.tipo = this.marks.tipoAntes; this.marks.tipoAntes = null; }
       this.isDragging = false;
       this.lastPos = null;
     };
@@ -1251,6 +1270,7 @@ export class CanvasEngine {
     // Se o init ainda não terminou, ele mesmo descarta o app ao retomar.
     if (!this.isReady || !this.app) return;
 
+    this.selecao?.destroy();
     this.app.canvas.removeEventListener('contextmenu', this.handleContextMenu);
     this.app.canvas.removeEventListener('wheel', this.handleWheel);
     this.app.canvas.removeEventListener('pointerdown', this.handleTouchDown);

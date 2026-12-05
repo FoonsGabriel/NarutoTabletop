@@ -14,8 +14,22 @@ export default function BarraFerramentas({ engineRef, isGM, onAbrirNoMenu, paine
 
   const escolher = (qual) => {
     setFerramenta(qual);
-    engineRef.current?.marks?.setMode(qual !== 'mover', qual);
+    engineRef.current?.marks?.setMode(qual !== 'mover', qual === 'grupo' ? 'selecionar' : qual);
   };
+
+  // 🔲 Grupo: depois de selecionar, volta para Mover (aí é só arrastar um deles).
+  const [selecionados, setSelecionados] = useState(0);
+  useEffect(() => {
+    const ouvir = (e) => {
+      setSelecionados(e.detail?.quantos || 0);
+      setFerramenta((atual) => {
+        if (atual === 'grupo') engineRef.current?.marks?.setMode(false, 'marcar');
+        return atual === 'grupo' ? 'mover' : atual;
+      });
+    };
+    window.addEventListener('vtt:selecao', ouvir);
+    return () => window.removeEventListener('vtt:selecao', ouvir);
+  }, [engineRef]);
 
   // Esc volta para Mover.
   useEffect(() => {
@@ -28,6 +42,7 @@ export default function BarraFerramentas({ engineRef, isGM, onAbrirNoMenu, paine
   const itens = [
     { id: 'mover', icone: '✋', nome: 'Mover', dica: 'Mover: arraste os bonecos e o mapa (ferramenta normal)', ativo: ferramenta === 'mover', onClick: () => escolher('mover') },
     { id: 'regua', icone: '📏', nome: ferramenta === 'regua' ? 'Medindo' : 'Régua', dica: 'Régua: arraste de um quadrado a outro para medir (diagonal conta 1 bloco; 1 bloco = 2 m). Todos veem por alguns segundos. Esc volta para Mover.', ativo: ferramenta === 'regua', onClick: () => escolher(ferramenta === 'regua' ? 'mover' : 'regua') },
+    { id: 'grupo', icone: '🔲', nome: ferramenta === 'grupo' ? 'Arraste' : selecionados > 1 ? `Grupo ${selecionados}` : 'Grupo', dica: 'Grupo: arraste um retângulo em volta dos personagens; depois arraste UM deles e todos andam juntos (fora do combate). Atalho: Shift + arrastar no mapa. Esc ou clicar no mapa vazio desfaz.', ativo: ferramenta === 'grupo' || selecionados > 1, onClick: () => escolher(ferramenta === 'grupo' ? 'mover' : 'grupo') },
     { id: 'marcar', icone: '📍', nome: ferramenta === 'marcar' ? 'Marcando' : 'Marcar', dica: 'Marcar no mapa: toque = ping, arraste = seta (todos veem). Esc volta para Mover. Dica: toque duplo no mapa faz um ping rápido.', ativo: ferramenta === 'marcar', onClick: () => escolher(ferramenta === 'marcar' ? 'mover' : 'marcar') },
     ...(isGM ? [
       { id: 'nevoa', icone: '🌫️', nome: 'Névoa', dica: 'Névoa de guerra: revelar e cobrir partes do mapa', onClick: () => onAbrirNoMenu('mestre', 'nevoa') },
