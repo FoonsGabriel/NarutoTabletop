@@ -42,6 +42,7 @@ import { missingPrereqs } from '../data/PreRequisitos';
 import { trackedUpdate } from '../../../services/Undo';
 import { useLiberacoes } from '../../../services/RegrasMesa';
 import { LiberacoesFicha, idsDosClas } from '../../../components/Liberacoes';
+import VersoesSkinEditor from './VersoesSkinEditor';
 import { jutsuList, jutsuParams, kikaichuuStatus } from '../services/Jutsus';
 import { limparTexto } from '../services/JutsuTexto';
 import { deslocamentoMetros } from '../services/Movement';
@@ -795,6 +796,17 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
     setSavingFigure(false);
   };
 
+  // Versões da skin (canvas/VersoesSkin.js): o token escolhe sozinho; aqui só salva a lista.
+  const saveVersoes = async (versoes, fixa) => {
+    if (!character) return;
+    const nextAttributes = { ...(character.attributes || {}), figure_versoes: versoes, figure_versao_fixa: fixa };
+    const { error: updateError } = await supabase.from('characters').update({ attributes: nextAttributes }).eq('id', character.id);
+    if (updateError) { setError(`Erro ao salvar as versões: ${updateError.message}`); return; }
+    setCharacter((current) => ({ ...current, attributes: nextAttributes }));
+    setDraft((current) => ({ ...current, attributes: { ...(current.attributes || {}), figure_versoes: versoes, figure_versao_fixa: fixa } }));
+    setNotice('Versões da skin salvas!');
+  };
+
   // Contador de Kikaichuu (Aburame): só aparece com a aptidão.
   const temKikaichuu = [...(data.aptidoes_gratuitas_list || []), ...(data.aptidoes_extra_list || [])]
     .some((item) => findAptitude(item?.id, aptitudesCatalog)?.nome === 'Kikaichuu (Inseto Parasita Destruidor)');
@@ -1429,6 +1441,7 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
                 {savingFigure ? 'Aplicando…' : '✓ Aplicar aparência no mapa'}
               </button>
             )}
+            <VersoesSkinEditor key={character.id} character={character} temKujaku={temKujaku} temAparencia={Boolean(savedFigure.url)} onSalvar={saveVersoes} />
           </div>
 
           <button onClick={placeOnMap} disabled={placing} className="w-full rounded border border-zinc-700 bg-zinc-900 px-4 py-2 text-sm font-bold text-zinc-200 transition hover:border-red-600 disabled:cursor-wait disabled:opacity-60">{placing ? 'Colocando...' : '📍 Colocar no mapa'}</button>

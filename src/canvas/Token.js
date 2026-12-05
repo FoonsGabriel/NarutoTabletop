@@ -1,4 +1,5 @@
 import * as PIXI from 'pixi.js';
+import { spriteComVersao } from './VersoesSkin.js';
 import { condicoesDe } from '../sistemas/shinobi/data/Condicoes.js';
 import { builtinTexture } from './PropFx.js';
 import { supabase } from '../services/supabase/client';
@@ -151,7 +152,9 @@ export class Token {
   // ---------------------------------------------------------------
 
   get sprite() {
-    return this.data.sprite && typeof this.data.sprite === 'object' ? this.data.sprite : {};
+    const base = this.data.sprite && typeof this.data.sprite === 'object' ? this.data.sprite : {};
+    // Versões da skin (Saúde do Kujaku, modo ativo…): escolhidas pela ficha a cada mudança.
+    return spriteComVersao(base, this.getCharacter?.());
   }
 
   get mode() {
