@@ -52,3 +52,4 @@ _PARA_APAGAR/
 
 # Prévias, PDFs e imagens de teste que o Claude manda (ficam só no PC)
 Claude outputs/
+.env*
