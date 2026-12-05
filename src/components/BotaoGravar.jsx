@@ -8,7 +8,7 @@ import {
 import { conectarYoutube, desconectarYoutube, onYoutube } from '../services/YouTube';
 
 /** ⚙️ Ajustes da gravação: valem já (até no meio da gravação) e ficam guardados. */
-function AjustesGravacao() {
+function AjustesGravacao({ jogadores = null }) {
   const [a, setA] = useState({});
   const [yt, setYt] = useState({});
   const [ytErro, setYtErro] = useState('');
@@ -24,6 +24,12 @@ function AjustesGravacao() {
   return (
     <div className="mt-2 border-t border-zinc-800 pt-2">
       <p className="px-1.5 text-[10px] font-bold uppercase tracking-wider text-zinc-500">⚙️ Ajustes da gravação</p>
+      {jogadores && (
+        <label className="flex cursor-pointer items-start gap-2 rounded p-1.5 hover:bg-zinc-800">
+          <input type="checkbox" className="mt-0.5" checked={jogadores.valor} onChange={(e) => jogadores.mudar(e.target.checked)} />
+          <span><b className="block text-xs text-zinc-100">👥 Jogadores também podem gravar</b><span className="text-[11px] text-zinc-400">Aparece o botão ⏺ Gravar para os jogadores. O vídeo sai do PC deles (o seu PC não pesa) e vai para o canal de quem conectar o YouTube.</span></span>
+        </label>
+      )}
       {opcao('nevoaJogador', 'Névoa como os jogadores veem', 'No vídeo, o que está na névoa fica escondido. Desmarque para mostrar o que você (Mestre) vê.')}
       {opcao('abertura', 'Abertura', 'Começa com 5 s de cartaz: Sessão Zero, nome da mesa e data.')}
       {opcao('vinheta', 'Vinheta no fim', 'Ao parar, 4 s de encerramento antes de salvar.')}
@@ -69,7 +75,7 @@ function AjustesGravacao() {
  * Botão de gravação do Mestre (Modo live parte 4). Aparece na barra de cima da mesa e nos
  * controles da tela de gravação; os dois mostram a mesma gravação.
  */
-export default function BotaoGravar({ engineRef, gmId, gmNome, obterLayout }) {
+export default function BotaoGravar({ engineRef, gmId, gmNome, obterLayout, jogadores = null }) {
   const [g, setG] = useState({ estado: 'parado' });
   const [menu, setMenu] = useState(false);
   const [ajustesAbertos, setAjustesAbertos] = useState(false);
@@ -137,7 +143,7 @@ export default function BotaoGravar({ engineRef, gmId, gmNome, obterLayout }) {
         <button type="button" onClick={() => setAjustesAbertos((v) => !v)} title="Ajustes da gravação (valem na hora)"
           className="absolute -left-9 top-0 rounded border border-zinc-700 bg-zinc-900 px-2 py-1.5 text-zinc-300 hover:text-white">⚙️</button>
       )}
-      {ajustesAbertos && g.estado === 'gravando' && flutuar(<AjustesGravacao />)}
+      {ajustesAbertos && g.estado === 'gravando' && flutuar(<AjustesGravacao jogadores={jogadores} />)}
       {g.estado === 'salvando' && <span className="rounded border border-zinc-700 px-3 py-1.5 text-zinc-300">Salvando…</span>}
 
       {menu && g.estado === 'parado' && flutuar(
@@ -155,7 +161,7 @@ export default function BotaoGravar({ engineRef, gmId, gmNome, obterLayout }) {
             </button>
           )}
           <p className="mt-1 px-2 text-[11px] text-zinc-500">Primeiro você escolhe onde salvar o vídeo; ele vai sendo salvo enquanto grava.</p>
-          <AjustesGravacao />
+          <AjustesGravacao jogadores={jogadores} />
         </>,
       )}
       {g.aviso && g.estado !== 'gravando' && !menu && (

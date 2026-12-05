@@ -3,6 +3,7 @@ import { figuraAtualUrl } from '../canvas/VersoesSkin.js';
 import Configuracoes from './Configuracoes';
 import UndoButton from './UndoButton.jsx';
 import BotaoGravar from './BotaoGravar.jsx';
+import { supabase } from '../services/supabase/client';
 import { personagensDaLive } from '../services/Live';
 
 /**
@@ -16,6 +17,16 @@ export default function BarraTopo({
   obterLayoutLive, liveTodos, saiuDaLive, onAbrirLive, onVerLive, onSair,
 }) {
   const rodada = combatState?.active ? (combatState.round || 1) : null;
+  // O Mestre pode deixar os jogadores gravarem (o vídeo sai do PC deles, não do PC do Mestre).
+  const jogadoresGravam = Boolean(roomData?.hud_settings?.jogadores_gravam);
+  const liberarGravacao = {
+    valor: jogadoresGravam,
+    mudar: async (valor) => {
+      const { data } = await supabase.from('rooms').select('hud_settings').eq('id', roomData.id).single();
+      const { error } = await supabase.from('rooms').update({ hud_settings: { ...(data?.hud_settings || {}), jogadores_gravam: valor } }).eq('id', roomData.id);
+      if (error) alert('Não deu para mudar: ' + error.message);
+    },
+  };
 
   return (
     <div className="faixa-bandana z-40 flex h-12 shrink-0 items-center gap-2 px-2 md:h-14 md:px-3">
@@ -55,7 +66,7 @@ export default function BarraTopo({
               <BotaoBarra icone="🎵" nome="Música" onClick={() => onAbrirNoMenu('mestre', 'musica')} title="Música da mesa (toca para todos)" />
             </span>
             <span className="hidden md:block">
-              <BotaoGravar engineRef={engineRef} gmId={roomData?.gm_id} obterLayout={obterLayoutLive} />
+              <BotaoGravar engineRef={engineRef} gmId={roomData?.gm_id} obterLayout={obterLayoutLive} jogadores={liberarGravacao} />
             </span>
             <span className="hidden md:block">
               <BotaoBarra icone="🎬" nome={liveTodos ? 'Live (todos)' : 'Live'} onClick={onAbrirLive}
@@ -63,6 +74,11 @@ export default function BarraTopo({
             </span>
             <UndoButton />
           </>
+        )}
+        {!isGM && jogadoresGravam && (
+          <span className="hidden md:block">
+            <BotaoGravar engineRef={engineRef} gmId={roomData?.gm_id} obterLayout={obterLayoutLive} />
+          </span>
         )}
         {!isGM && liveTodos && saiuDaLive && (
           <BotaoBarra icone="🎬" nome="Ver a live" onClick={onVerLive} title="Voltar para a tela de gravação do Mestre" />

@@ -167,6 +167,7 @@ export default function Room() {
         if (mudou('hud_settings')) engineRef.current?.setHud(sala.hud_settings); // Mestre mudou a visibilidade do HUD
         if (mudou('hud_settings')) setLiveTodos(Boolean(sala.hud_settings?.live_todos)); // Mestre mostrou/tirou a tela de gravação
         if (mudou('hud_settings')) setMoverDireto(Boolean(sala.hud_settings?.mover_direto));
+        if (mudou('hud_settings')) setRoomData((r) => (r ? { ...r, hud_settings: sala.hud_settings } : r)); // ex.: Mestre liberou os jogadores gravarem
         if (mudou('hud_settings')) setLayoutSalvo(lerLayoutLive(sala.hud_settings?.live_layout)); // Mestre arrumou a tela de gravação
         if (mudou('scene_env')) {
           engineRef.current?.setSceneEnv(sala.scene_env); // clima e horário
