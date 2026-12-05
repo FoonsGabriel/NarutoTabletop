@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { supabase } from '../services/supabase/client';
-import { apagarRegra, criarRegra, editarRegra, listarRegras } from '../services/RegrasMesa';
+import { apagarRegra, criarRegra, editarRegra, liberacaoVazia, listarRegras, resumoLiberacao } from '../services/RegrasMesa';
+import { CamposLiberacao, DADOS_VAZIOS } from './Liberacoes';
 import { iaConfigurada, interpretarRegraIA } from '../services/IA';
 
 /**
@@ -8,8 +9,9 @@ import { iaConfigurada, interpretarRegraIA } from '../services/IA';
  * Mestre: cria (à mão ou com a IA), edita, apaga, oculta/mostra, "esta mesa" ou "todas as minhas mesas".
  * Jogador: vê só as regras visíveis. Liberações de poder/aptidão também aparecem na ficha de quem foi liberado.
  * liberaveis: itens do sistema que podem ser liberados [{ id, nome, tipo: 'poder' | 'aptidao', cla }].
+ * Pedidos dos jogadores (tipo 'pedido') aparecem no topo para o Mestre aprovar ou recusar.
  */
-const VAZIA = { id: null, texto: '', tipo: 'livre', itens: [], personagem_id: '', todasMesas: false, visivel: false };
+const VAZIA = { id: null, texto: '', tipo: 'livre', dados: DADOS_VAZIOS, personagem_id: '', todasMesas: false, visivel: false };
 
 export default function RegrasMesaPanel({ roomId, isGM, playerId, liberaveis = [] }) {
   const [gmId, setGmId] = useState(null);
@@ -29,7 +31,7 @@ export default function RegrasMesaPanel({ roomId, isGM, playerId, liberaveis = [
       const { data: sala } = await supabase.from('rooms').select('gm_id').eq('id', roomId).single();
       setGmId(sala?.gm_id || null);
       const todas = await listarRegras(roomId, sala?.gm_id, { souMestre: isGM });
-      setRegras(isGM ? todas : todas.filter((r) => r.visivel));
+      setRegras(isGM ? todas : todas.filter((r) => r.visivel && r.tipo !== 'pedido'));
       setErro('');
     } catch (e) {
       setErro(e.message);
@@ -52,13 +54,13 @@ export default function RegrasMesaPanel({ roomId, isGM, playerId, liberaveis = [
   const salvar = async () => {
     const texto = form.texto.trim();
     if (!texto) return setErro('Escreva a regra.');
-    if (form.tipo === 'liberar' && !form.itens.length) return setErro('Escolha pelo menos um poder ou aptidão para liberar.');
+    if (form.tipo === 'liberar' && liberacaoVazia(form.dados)) return setErro('Escolha pelo menos uma coisa para liberar.');
     const linha = {
       texto,
       tipo: form.tipo,
       visivel: form.visivel,
       room_id: form.todasMesas ? null : roomId,
-      dados: form.tipo === 'liberar' ? { itens: form.itens, personagem_id: form.personagem_id || null } : {},
+      dados: form.tipo === 'liberar' ? { ...form.dados, personagem_id: form.personagem_id || null } : {},
     };
     try {
       if (form.id) await editarRegra(form.id, linha);
@@ -82,6 +84,21 @@ export default function RegrasMesaPanel({ roomId, isGM, playerId, liberaveis = [
     }
   };
 
+  const aprovar = async (p) => {
+    try {
+      await editarRegra(p.id, { tipo: 'liberar', visivel: true });
+      await supabase.from('room_messages').insert({ room_id: roomId, player_name: '📜 Mestre', message: `Aprovado para ${p.dados?.pedido_por || 'o jogador'}: ${resumoLiberacao(p.dados, nomeItem)}.` });
+      carregar();
+    } catch (e) { setErro(e.message); }
+  };
+  const recusar = async (p) => {
+    try {
+      await apagarRegra(p.id);
+      await supabase.from('room_messages').insert({ room_id: roomId, player_name: '📜 Mestre', message: `Pedido de ${p.dados?.pedido_por || 'jogador'} recusado: ${resumoLiberacao(p.dados, nomeItem)}.` });
+      carregar();
+    } catch (e) { setErro(e.message); }
+  };
+
   const alternarVisivel = async (r) => {
     try {
       await editarRegra(r.id, { visivel: !r.visivel });
@@ -102,7 +119,7 @@ export default function RegrasMesaPanel({ roomId, isGM, playerId, liberaveis = [
         ...VAZIA,
         texto: r.texto || pedidoIA.trim(),
         tipo: r.tipo === 'liberar' && r.itens?.length ? 'liberar' : 'livre',
-        itens: (r.itens || []).map((i) => i.id),
+        dados: { ...DADOS_VAZIOS, itens: (r.itens || []).map((i) => i.id) },
         personagem_id: r.personagem_id || '',
       });
       setExplicacaoIA(r.explicacao || '');
@@ -128,19 +145,34 @@ export default function RegrasMesaPanel({ roomId, isGM, playerId, liberaveis = [
 
       {erro && <p role="alert" className="rounded-md border border-red-800 bg-red-950/50 px-3 py-2 text-xs text-red-100">{erro}</p>}
 
-      {regras.length === 0 && !form && (
+      {isGM && regras.some((r) => r.tipo === 'pedido') && (
+        <ul className="space-y-2">
+          {regras.filter((r) => r.tipo === 'pedido').map((p) => (
+            <li key={p.id} className="rounded-lg border border-sky-700 bg-sky-950/30 p-3 text-xs text-sky-100">
+              <p className="font-bold">✋ {p.dados?.pedido_por || 'Um jogador'} pediu: {resumoLiberacao(p.dados, nomeItem)}</p>
+              {p.texto && !p.texto.startsWith('Pedido de ') && <p className="mt-0.5 text-zinc-400">“{p.texto}”</p>}
+              <div className="mt-2 flex gap-2">
+                <button type="button" onClick={() => aprovar(p)} className="rounded bg-emerald-800 px-2 py-0.5 font-bold text-emerald-50">Aprovar</button>
+                <button type="button" onClick={() => recusar(p)} className="rounded border border-zinc-700 px-2 py-0.5 font-bold text-zinc-300">Recusar</button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {regras.filter((r) => r.tipo !== 'pedido').length === 0 && !form && (
         <p className="rounded-lg border border-dashed border-zinc-800 px-3 py-3 text-center text-xs text-zinc-500">
           {isGM ? 'Nenhuma regra ainda. Crie a primeira abaixo.' : 'O Mestre ainda não mostrou nenhuma regra da casa.'}
         </p>
       )}
 
       <ul className="space-y-2">
-        {regras.map((r) => (
+        {regras.filter((r) => r.tipo !== 'pedido').map((r) => (
           <li key={r.id} className="rounded-lg border border-zinc-800 bg-zinc-950 p-3">
             <p className="whitespace-pre-wrap text-sm text-zinc-100">{r.texto}</p>
             {r.tipo === 'liberar' && (
               <p className="mt-1 text-[11px] text-amber-200">
-                🔓 Libera {(r.dados?.itens || []).map((i) => nomeItem[i] || i).join(', ')} para{' '}
+                🔓 Libera {resumoLiberacao(r.dados, nomeItem)} para{' '}
                 {r.dados?.personagem_id ? (nomePersonagem[r.dados.personagem_id] || 'um personagem') : 'todos da mesa'}
               </p>
             )}
@@ -150,7 +182,7 @@ export default function RegrasMesaPanel({ roomId, isGM, playerId, liberaveis = [
                 <span className="rounded bg-zinc-800 px-1.5 py-0.5 font-bold text-zinc-300">{r.room_id ? 'Esta mesa' : 'Todas as suas mesas'}</span>
                 <span className="flex-1" />
                 <button type="button" onClick={() => alternarVisivel(r)} className="rounded border border-zinc-700 px-2 py-0.5 font-bold text-zinc-300 hover:border-red-600">{r.visivel ? 'Ocultar' : 'Mostrar'}</button>
-                <button type="button" onClick={() => { setExplicacaoIA(''); setForm({ id: r.id, texto: r.texto, tipo: r.tipo, itens: r.dados?.itens || [], personagem_id: r.dados?.personagem_id || '', todasMesas: !r.room_id, visivel: r.visivel }); }}
+                <button type="button" onClick={() => { setExplicacaoIA(''); setForm({ id: r.id, texto: r.texto, tipo: r.tipo, dados: { ...DADOS_VAZIOS, ...(r.dados || {}) }, personagem_id: r.dados?.personagem_id || '', todasMesas: !r.room_id, visivel: r.visivel }); }}
                   className="rounded border border-zinc-700 px-2 py-0.5 font-bold text-zinc-300 hover:border-red-600">Editar</button>
                 <button type="button" onClick={() => apagar(r)} className="rounded border border-zinc-700 px-2 py-0.5 font-bold text-red-300 hover:border-red-600">Apagar</button>
               </div>
@@ -177,24 +209,16 @@ export default function RegrasMesaPanel({ roomId, isGM, playerId, liberaveis = [
       )}
 
       {isGM && form && (
-        <FormRegra form={form} setForm={setForm} personagens={personagens} liberaveis={liberaveis} nomeItem={nomeItem}
+        <FormRegra form={form} setForm={setForm} personagens={personagens} liberaveis={liberaveis}
           explicacaoIA={explicacaoIA} onSalvar={salvar} onCancelar={() => { setForm(null); setExplicacaoIA(''); setErro(''); }} />
       )}
     </div>
   );
 }
 
-function FormRegra({ form, setForm, personagens, liberaveis, nomeItem, explicacaoIA, onSalvar, onCancelar }) {
-  const [busca, setBusca] = useState('');
+function FormRegra({ form, setForm, personagens, liberaveis, explicacaoIA, onSalvar, onCancelar }) {
   const muda = (campo, valor) => setForm((f) => ({ ...f, [campo]: valor }));
-  const achados = useMemo(() => {
-    const t = busca.trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
-    if (t.length < 2) return [];
-    return liberaveis
-      .filter((i) => !form.itens.includes(i.id))
-      .filter((i) => `${i.nome} ${[].concat(i.cla || []).join(' ')}`.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').includes(t))
-      .slice(0, 8);
-  }, [busca, liberaveis, form.itens]);
+  const setDados = (fn) => setForm((f) => ({ ...f, dados: typeof fn === 'function' ? fn(f.dados || DADOS_VAZIOS) : fn }));
 
   const Opcao = ({ nome, valor, campo, children }) => (
     <label className="flex cursor-pointer items-center gap-2 text-xs text-zinc-300">
@@ -217,35 +241,12 @@ function FormRegra({ form, setForm, personagens, liberaveis, nomeItem, explicaca
       <fieldset className="space-y-1">
         <legend className="mb-1 text-xs font-bold text-zinc-300">Tipo</legend>
         <Opcao nome="tipo" valor="livre" campo="tipo">Só texto (você decide na hora)</Opcao>
-        <Opcao nome="tipo" valor="liberar" campo="tipo">Liberar poder/aptidão de outro clã (a ficha aceita sozinha)</Opcao>
+        <Opcao nome="tipo" valor="liberar" campo="tipo">Liberar algo na ficha: pontos a mais, poder acima do NC, clã ou poder de outro clã (a ficha aceita sozinha)</Opcao>
       </fieldset>
 
       {form.tipo === 'liberar' && (
         <div className="space-y-2 rounded-md border border-zinc-800 p-2">
-          <div className="flex flex-wrap gap-1">
-            {form.itens.map((id) => (
-              <button key={id} type="button" onClick={() => muda('itens', form.itens.filter((x) => x !== id))}
-                className="rounded-full border border-amber-700 bg-amber-950/40 px-2 py-0.5 text-[11px] text-amber-100" title="Tirar">
-                {nomeItem[id] || id} ✕
-              </button>
-            ))}
-            {!form.itens.length && <span className="text-[11px] text-zinc-500">Nada escolhido ainda.</span>}
-          </div>
-          <input type="search" value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Buscar poder ou aptidão (ex.: Satetsu)"
-            aria-label="Buscar poder ou aptidão para liberar"
-            className="w-full rounded-md border border-zinc-700 bg-zinc-900 px-2 py-1 text-sm text-zinc-50 placeholder:text-zinc-600 focus:border-red-500 focus:outline-none" />
-          {achados.length > 0 && (
-            <ul className="max-h-40 space-y-0.5 overflow-y-auto">
-              {achados.map((i) => (
-                <li key={i.id}>
-                  <button type="button" onClick={() => { muda('itens', [...form.itens, i.id]); setBusca(''); }}
-                    className="w-full rounded px-2 py-1 text-left text-xs text-zinc-200 hover:bg-zinc-800">
-                    {i.tipo === 'poder' ? '🌀' : '⭐'} {i.nome} <span className="text-zinc-500">· {[].concat(i.cla || []).join(' ou ')}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
+          <CamposLiberacao dados={form.dados || DADOS_VAZIOS} setDados={setDados} liberaveis={liberaveis} />
           <label className="block text-xs font-bold text-zinc-300">
             Para quem
             <select value={form.personagem_id} onChange={(e) => muda('personagem_id', e.target.value)}

@@ -84,8 +84,11 @@ export default function TelaLive({
         {!personagens.length && <p className="self-center text-center text-sm text-zinc-500">Nenhum personagem de jogador nesta mesa.</p>}
       </div>
 
-      {/* Controles: só aparecem passando o mouse no canto de cima (fora da gravação). */}
-      <div className="pointer-events-auto absolute right-0 top-0 z-40 p-2 opacity-0 transition-opacity hover:opacity-100 focus-within:opacity-100">
+      {/* Controles: ficam POR CIMA de tudo (o mapa é desenhado depois e cobria eles — bug 04/12).
+          Vão para o body com z alto; meio apagados, acendem ao passar o mouse.
+          No vídeo "Só a tela de gravação" eles não aparecem (o vídeo é montado à parte). */}
+      {createPortal(
+      <div className="pointer-events-auto fixed right-2 top-2 z-[65] opacity-50 transition-opacity hover:opacity-100 focus-within:opacity-100">
         <div className="flex flex-wrap justify-end gap-1 rounded-lg border border-zinc-700 bg-zinc-950/95 p-1.5 text-xs font-bold shadow-xl">
           {isGM && <BotaoGravar engineRef={engineRef} gmId={gmId} gmNome={gmNome} obterLayout={obterLayout} />}
           {isGM && (
@@ -101,7 +104,7 @@ export default function TelaLive({
           )}
           <button type="button" onClick={onSair} className="rounded border border-zinc-700 px-2 py-1 text-zinc-300 hover:text-white">↩ Tela normal</button>
         </div>
-      </div>
+      </div>, document.body)}
 
       {arrumando && (
         <EditorLayout raizRef={raizRef} layout={layout} onMudar={(l) => onRascunho?.(l)}

@@ -290,7 +290,7 @@ export default function JutsuPanel({
 
   /** Paga ação e chakra. Retorna false se não pôde. */
   const pay = async () => {
-    const { data: fresh } = await supabase.from('characters').select('chakra_current, active_modes').eq('id', actor.id).single();
+    const { data: fresh } = await supabase.from('characters').select('chakra_current, active_modes, attributes').eq('id', actor.id).single();
     const modosAntes = Array.isArray(fresh?.active_modes) ? [...fresh.active_modes] : []; // para o cartão: antes → depois
     const current = Number(fresh?.chakra_current ?? chakra);
     if (strict && params.custo > current) {
@@ -430,7 +430,21 @@ export default function JutsuPanel({
       }
     }
     if (ef.modoEremita) modoLigado = { nome: 'Modo Eremita', turnos: null };
-    const { error } = await trackedUpdate(actor.id, patch, `${actor.name}: ${jutsu.nome} (−${params.custo} CK)`);
+    // Kujaku Myoho (Hijutsus Vol. 2 pág. 15): todo efeito custa 1 Ponto de Saúde (10 ao comprar).
+    // O 10º gasto tira 1 de Vigor para sempre e reinicia os 10 — o site avisa; o Mestre ajusta o Vigor na ficha.
+    let avisoSaude = '';
+    if (jutsu.poderId === 'kujaku_myoho') {
+      const at = fresh?.attributes || {};
+      let saude = Number(at.saude_kujaku ?? 10) - 1;
+      const perdeu = saude <= 0;
+      if (perdeu) saude = 10;
+      patch.attributes = { ...at, saude_kujaku: saude, kujaku_vigor_perdido: Number(at.kujaku_vigor_perdido || 0) + (perdeu ? 1 : 0) };
+      avisoSaude = perdeu
+        ? ' · ⚠️ 10º ponto de Saúde: perdeu 1 de Vigor PARA SEMPRE (manchas roxas, tosse, febre) e fica fatigado após o combate — Saúde volta a 10'
+        : ` · −1 Saúde (${saude}/10)`;
+      if (perdeu) alert(`${actor.name} gastou o 10º ponto de Saúde do Kujaku Myoho: perde 1 de Vigor para sempre (e 3 de Vitalidade) e fica fatigado depois do combate. A Saúde volta a 10.`);
+    }
+    const { error } = await trackedUpdate(actor.id, patch, `${actor.name}: ${jutsu.nome} (−${params.custo} CK)${avisoSaude}`);
     if (error) alert('Erro ao gastar o chakra: ' + error.message);
     else if (modoLigado) {
       // O que mudou nos números (antes → depois) e a mesma coisa em palavras simples.

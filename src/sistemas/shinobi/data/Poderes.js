@@ -269,9 +269,10 @@ export function validatePower(item, context) {
 
   if (!poder) return ['Escolha um poder.'];
 
-  const limite = maxPowerLevel(nc);
+  // context.nivelExtra: níveis acima do limite liberados pelo Mestre.
+  const limite = maxPowerLevel(nc) + Math.max(0, Number(context.nivelExtra || 0));
   if (Number(item.level) > limite) {
-    problemas.push(`${poder.nome}: nível máximo no NC ${nc} é ${limite}.`);
+    problemas.push(`${poder.nome}: nível máximo no NC ${nc} é ${limite}${context.nivelExtra ? ' (já com o que o Mestre liberou)' : ''}.`);
   }
 
   Object.entries(poder.requisitos.atributos || {}).forEach(([key, minimo]) => {

@@ -161,6 +161,12 @@ export const ELEMENTOS = {
     canhoesGratis: ['katon', 'fuuton'],
     nota: 'Elemento Calor (Hijutsus Vol. 2 pág. 122). Só Shakuton, Katon e Fuuton como elementos.',
   },
+  kujaku_myoho: {
+    nome: 'Kujaku Myoho', alcance: { base: 10, porEsp: 2, rotulo: 'Médio' }, tamanho: 2, danoBonus: 1, durezaBonus: 0,
+    permitidos: ['canhao', 'criar_arma', 'orbe', 'raio', 'barreira', 'flechas', 'lanca', 'ricochete', 'coluna', 'energizar', 'sopro', 'correnteza', 'missil', 'onda_explosiva', 'algemar', 'meteoros'],
+    exclusivos: ['voo_kujaku'],
+    nota: 'Chakra roxo de Hoshigakure (Hijutsus Vol. 2 págs. 15–16): versão do Ninpou, +1 de dano em todo efeito. PONTOS DE SAÚDE: 10 ao comprar o poder; todo efeito custa 1 de Saúde além do chakra. Até 9 gastos voltam com uma noite de sono; o 10º tira 1 de Vigor para sempre (e 3 de Vitalidade), reinicia os 10 e deixa fatigado após o combate (2 vezes no dia: exausto). Recupera o Vigor com tratamento de Iryou Ninjutsu 7+ sem usar o poder (tempo do Mestre).',
+  },
   shouton: {
     nome: 'Shouton', alcance: { base: 10, porEsp: 2, rotulo: 'Médio' }, tamanho: 1, danoBonus: 0, difBonus: 1, durezaBonus: 2,
     permitidos: 'todos', extras: ['imergir', 'pele_de_pedra'], canhoesGratis: ['doton'],
@@ -293,6 +299,9 @@ export const EFEITOS = [
     evolucoes: [{ nivel: 10, texto: 'Tamanho colossal; golpes comuns recebem Selar Chakra.' }] },
 
   // ---------------- Sabaku Hijutsu / Jiton ----------------
+  { id: 'voo_kujaku', nome: 'Voo (Kujaku Myoho)', fica: 'Voo do Kujaku (asas)', nivel: 4, pagina: 16, acao: 'padrao', alcance: 'pessoal', ataque: null, custo: 4, livro: 'Hijutsus Vol. 2',
+    resumo: 'Asas de chakra roxo: +10 m no deslocamento, perícia Voo igual ao Espírito e a condição Alado (regras da perícia Voo). Sustentada. Custa 4 de chakra (+1 de Saúde).',
+    evolucoes: [{ nivel: 7, texto: 'Alcance Toque: pagando +4 de chakra, um 2º alvo (que aceite) também voa; você sustenta a técnica pelos dois.' }] },
   { id: 'areia_especial', nome: 'Areia Especial', nivel: 2, pagina: 32, acao: 'livre', alcance: 'pessoal', ataque: null, custo: 0, livro: 'Hijutsus',
     resumo: '1 compartimento de areia/ferro por nível do poder, gasto 1 por nível usado (e reaproveitado). Defesa Rápida: reação que bloqueia golpes e projéteis com 1 compartimento e teste de LM, sem chakra. Barreira Rápida como reação.',
     evolucoes: [{ nivel: 8, texto: 'Barreira/Defesa Rápida mesmo fintado (exceto finta super acelerada) e contra Amaterasu.' }] },

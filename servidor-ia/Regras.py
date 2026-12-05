@@ -58,6 +58,26 @@ async def personagens(regras, jogador_id):
     return {str(x['id']): x.get('name') or '?' for x in citados}, [x.get('name') for x in meus if x.get('name')]
 
 
+PONTOS = {'atributos': 'Atributos', 'pericias': 'Perícias', 'poderes': 'Poder', 'sociais': 'Sociais'}
+
+
+def descrever_liberacao(dados, nomes):
+    """Texto do que uma liberação dá: pontos a mais, nível de poder acima do NC, clã inteiro, poderes de outro clã."""
+    partes = []
+    for chave, nome in PONTOS.items():
+        n = int((dados.get('pontos') or {}).get(chave) or 0)
+        if n > 0:
+            partes.append(f'+{n} ponto(s) de {nome} a mais')
+    if int(dados.get('nivel_poder') or 0) > 0:
+        partes.append(f'poder até {dados["nivel_poder"]} nível(is) acima do limite do NC')
+    for c in dados.get('clas') or []:
+        partes.append(f'todos os poderes e aptidões do clã {c}')
+    itens = ', '.join(nomes.get(i, i) for i in dados.get('itens') or [])
+    if itens:
+        partes.append(f'{itens} mesmo sendo de outro clã')
+    return '; '.join(partes) or 'nada'
+
+
 def para_prompt(regras, nomes, eh_mestre, nomes_personagens=None, meus=()):
     """Bloco de texto para a IA. nomes: {id: nome} dos poderes/aptidões; nomes_personagens: {id: nome};
     meus: personagens de quem pergunta (para responder "posso usar X?")."""
@@ -68,13 +88,14 @@ def para_prompt(regras, nomes, eh_mestre, nomes_personagens=None, meus=()):
     visiveis, ocultas = [], []
     for r in regras:
         texto = r.get('texto', '').strip()
+        if r.get('tipo') == 'pedido':
+            continue  # pedido de jogador que o Mestre ainda não aprovou: não é regra
         if r.get('tipo') == 'liberar':
             dados = r.get('dados') or {}
-            itens = ', '.join(nomes.get(i, i) for i in dados.get('itens', []))
             pid = dados.get('personagem_id')
             dono = nomes_personagens.get(str(pid), 'escolhido pelo Mestre') if pid else ''
             quem = f'só para o personagem {dono}' if pid else 'para todos os personagens da mesa'
-            texto += f' (libera {itens} mesmo sendo de outro clã, {quem})'
+            texto += f' (libera {descrever_liberacao(dados, nomes)}, {quem})'
             # Avaliação de 21/11: o modelo dizia "Sim" para quem não era o dono da liberação.
             # O servidor já diz se vale para quem pergunta, para o modelo não precisar deduzir.
             if not eh_mestre and meus_norm:

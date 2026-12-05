@@ -63,8 +63,8 @@ create table if not exists regras_mesa (
   mestre_id  text not null,
   room_id    text,                       -- vazio = vale para todas as mesas desse Mestre
   texto      text not null,
-  tipo       text not null default 'livre' check (tipo in ('livre', 'liberar')),
-  dados      jsonb default '{}'::jsonb,  -- 'liberar': { "itens": [ids], "personagem_id": id ou null }
+  tipo       text not null default 'livre' check (tipo in ('livre', 'liberar', 'pedido')),
+  dados      jsonb default '{}'::jsonb,  -- 'liberar'/'pedido': { "itens", "clas", "pontos", "nivel_poder", "personagem_id" }
   visivel    boolean not null default false,
   created_at timestamptz default now()
 );

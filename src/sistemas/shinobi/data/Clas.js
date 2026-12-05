@@ -234,7 +234,7 @@ export const APTIDOES_CLAS = [
     ] }),
 
   // Uzumaki (pág. 193)
-  apt('Chakra Expandido', ['Uzumaki', 'Hoshigaki'], 193,
+  apt('Chakra Expandido', ['Uzumaki', 'Hoshigaki', 'Hoshigakure'], 193,
     'Chakra máximo +50% (já entra na ficha).'),
   apt('Mil Clones', 'Uzumaki', 194,
     'Por 6 de Vitalidade e uma ação Padrão: 1 Kage Bunshin por ponto de chakra (fica com 1). Clones falham em testes de combate; com 8+ clones, Ataque em Grupo (flanqueado, +3 de dano). Pré-req.: Espírito 10; Chakra Expandido; Clone 2; Clone Verdadeiro.',

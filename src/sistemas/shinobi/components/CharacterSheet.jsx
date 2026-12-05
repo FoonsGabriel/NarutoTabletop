@@ -41,6 +41,7 @@ import { CLAS_E_HIJUTSUS, GRADUACOES, TODOS_CLAS, VILAS } from '../data/Ficha';
 import { missingPrereqs } from '../data/PreRequisitos';
 import { trackedUpdate } from '../../../services/Undo';
 import { useLiberacoes } from '../../../services/RegrasMesa';
+import { LiberacoesFicha, idsDosClas } from '../../../components/Liberacoes';
 import { jutsuList, jutsuParams, kikaichuuStatus } from '../services/Jutsus';
 import { limparTexto } from '../services/JutsuTexto';
 import { deslocamentoMetros } from '../services/Movement';
@@ -224,6 +225,8 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
     try { if (id && minha) window.localStorage.setItem(chaveFicha, id); else if (minha) window.localStorage.removeItem(chaveFicha); } catch { /* sem localStorage */ }
   };
   const [fichasMesa, setFichasMesa] = useState([]);
+  // "➕ Criar outra ficha para esta mesa": abre a ficha em branco aqui mesmo (não sai da mesa).
+  const [criandoNova, setCriandoNova] = useState(false);
   const carregarFichasMesa = useCallback(() => {
     if (!roomId || foraDaMesa || !playerId) return;
     let query = supabase.from('characters').select('id, name, owner_id, attributes').eq('room_id', roomId).eq('is_npc', false);
@@ -337,6 +340,12 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
       setLoading(false);
       return;
     }
+    if (criandoNova) {
+      setCharacter(null);
+      setDraft(emptyCharacter(playerName));
+      setLoading(false);
+      return;
+    }
     let query = supabase.from('characters').select('*').eq('room_id', roomId).eq('is_npc', false);
     if (verFichaId) query = query.eq('id', verFichaId);
     else if (playerId) query = query.eq('owner_id', playerId);
@@ -355,9 +364,11 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
       setDraft(emptyCharacter(playerName));
     }
     setLoading(false);
-  }, [roomId, playerId, playerName, verFichaId, foraDaMesa, fichaId]);
+  }, [roomId, playerId, playerName, verFichaId, foraDaMesa, fichaId, criandoNova]);
 
   useEffect(() => { loadCharacter(); }, [loadCharacter]);
+  // Fechou a ficha nova sem criar: volta para a ficha em uso.
+  useEffect(() => { if (!expanded && criandoNova) setCriandoNova(false); }, [expanded, criandoNova]);
 
   // Quando o Mestre altera Vitalidade/Chakra ou concede EXP/recompensas, a ficha aberta acompanha.
   useEffect(() => {
@@ -410,14 +421,21 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
   // Na evolução pode guardar pontos para depois (não precisa gastar tudo).
   const ganho = data.exp_ganho || {};
   const evolucao = ['atributos', 'pericias', 'poderes'].some((k) => Number(ganho[k] || 0) > 0);
-  const ATTR_TOTAL = ATTRIBUTE_POINTS + Math.floor(Number(ganho.atributos || 0));
-  const SKILL_TOTAL = SKILL_POINTS + Math.floor(Number(ganho.pericias || 0));
-  const POWER_TOTAL = POWER_POINTS + Math.floor(Number(ganho.poderes || 0));
+  // Liberações do Mestre (Regras da mesa): pontos a mais, nível de poder acima do NC, clãs e poderes de outro clã.
+  const { liberados: liberadosRegras, extras, pedidos: pedidosLiberacao, regras: regrasLiberar, gmId: gmDaMesa } = useLiberacoes(foraDaMesa ? null : (character?.room_id || roomId), character?.id);
+  const bonus = extras.pontos;
+  // Os pontos dados pelo Mestre contam como pontos da criação (precisam ser gastos como os outros).
+  const ATTR_BASE = ATTRIBUTE_POINTS + bonus.atributos;
+  const SKILL_BASE = SKILL_POINTS + bonus.pericias;
+  const POWER_BASE = POWER_POINTS + bonus.poderes;
+  const ATTR_TOTAL = ATTR_BASE + Math.floor(Number(ganho.atributos || 0));
+  const SKILL_TOTAL = SKILL_BASE + Math.floor(Number(ganho.pericias || 0));
+  const POWER_TOTAL = POWER_BASE + Math.floor(Number(ganho.poderes || 0));
   // Tabela de Evolução (págs. 31–32): o atributo mínimo começa em 0 e sobe 1 a cada NC ímpar;
   // a partir do NC 7, cada novo mínimo dá +2 pontos para Carisma ou Manipulação.
   const ncAtual = Number(draft?.level || NC_DEFAULT);
   const minAtributo = Math.max(0, Math.floor((ncAtual - 3) / 2));
-  const SOCIAL_TOTAL = SOCIAL_POINTS + (ncAtual >= 7 ? 2 * Math.floor((ncAtual - 5) / 2) : 0);
+  const SOCIAL_TOTAL = SOCIAL_POINTS + bonus.sociais + (ncAtual >= 7 ? 2 * Math.floor((ncAtual - 5) / 2) : 0);
   const limiteMetade = Math.floor(ncAtual / 2); // perícias e sociais: até metade do NC
   const attributes = data.attributes || emptyAttributes();
   const skillSpending = data.skill_spending || emptySkillSpending();
@@ -453,7 +471,12 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
   const regrasLivresMestre = Boolean(data?.regras_livres_mestre || draft?.overrides?.regras_livres);
   const allClans = [draft?.clan, data?.segundo_cla].filter(Boolean).join(' / ');
   // Regras da mesa: poderes/aptidões de outro clã que o Mestre liberou (ex.: roleta de poderes).
-  const { liberados } = useLiberacoes(foraDaMesa ? null : (character?.room_id || roomId), character?.id);
+  const liberaveisSistema = useMemo(() => [
+    ...PODERES_RESTRITOS.filter((p) => p.requisitos?.cla).map((p) => ({ id: p.id, nome: p.nome, tipo: 'poder', cla: p.requisitos.cla })),
+    ...APTIDOES_RESTRITAS.filter((a) => a.cla && !a.apenasNpc).map((a) => ({ id: a.id, nome: a.nome, tipo: 'aptidao', cla: a.cla })),
+  ], []);
+  // Clã inteiro liberado = todos os poderes e aptidões dele.
+  const liberados = useMemo(() => new Set([...liberadosRegras, ...idsDosClas(liberaveisSistema, extras.clas)]), [liberadosRegras, extras.clas, liberaveisSistema]);
   const aptitudeIssues = validateAptitudes(freeAptList, extraAptList, aptitudesCatalog, allClans, { regrasLivres: regrasLivresMestre, liberados });
   const freeAptitudes = freeAptList.filter((item) => item.id);
   const extraAptitudes = extraAptList;
@@ -469,6 +492,7 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
     clan: allClans,
     regrasLivres: regrasLivresMestre,
     liberados,
+    nivelExtra: extras.nivelPoder, // o Mestre liberou nível de poder acima do limite do NC
   };
   const powerIssues = validatePowerList(powerList, powerContext);
   const powerSpent = powersCost(powerList) + extraAptitudes.length * 2;
@@ -556,9 +580,9 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
       if (spent > total) issues.push(`Você usou ${spent - total} ponto(s) de ${nome} a mais (tem ${total}).`);
       else if (spent < base) issues.push(`Distribua pelo menos os ${base} pontos de ${nome} da criação (faltam ${base - spent}).`);
     };
-    conta(attributeSpent, ATTRIBUTE_POINTS, ATTR_TOTAL, 'atributos');
+    conta(attributeSpent, ATTR_BASE, ATTR_TOTAL, 'atributos');
     if (ATTRIBUTES.some(({ key }) => Number(attributes[key]) < 0 || Number(attributes[key]) > Number(draft?.level || NC_DEFAULT))) issues.push('Cada atributo deve ficar entre 0 e o NC da campanha.');
-    conta(skillSpent, SKILL_POINTS, SKILL_TOTAL, 'perícia');
+    conta(skillSpent, SKILL_BASE, SKILL_TOTAL, 'perícia');
     if (SKILLS.some(({ key }) => Number(skillSpending[key]) < 0 || Number(skillSpending[key]) > Math.floor(Number(draft?.level || NC_DEFAULT) / 2))) issues.push('Cada perícia respeita o limite de metade do NC, arredondado para baixo.');
     if (!evolucao && socialSpent !== SOCIAL_TOTAL) issues.push(`Distribua exatamente ${SOCIAL_TOTAL} pontos sociais (${howMany(socialSpent, SOCIAL_TOTAL)}).`);
     if (evolucao && socialSpent > SOCIAL_TOTAL) issues.push(`Você usou pontos sociais a mais: ${socialSpent - SOCIAL_TOTAL} (tem ${SOCIAL_TOTAL}).`);
@@ -571,13 +595,13 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
     if (freeAptitudes.length !== 3) issues.push('Escolha as 3 aptidões gratuitas.');
     if (extraAptList.some((item) => !item.id)) issues.push('Há uma aptidão adicional sem escolha.');
     issues.push(...aptitudeIssues);
-    if (!evolucao && powerSpent !== POWER_POINTS) issues.push(`Distribua os ${POWER_POINTS} pontos de Poder: cada nível de poder custa 1 ponto e cada aptidão adicional custa 2 (usados: ${powerSpent}).`);
+    if (!evolucao && powerSpent !== POWER_BASE) issues.push(`Distribua os ${POWER_BASE} pontos de Poder: cada nível de poder custa 1 ponto e cada aptidão adicional custa 2 (usados: ${powerSpent}).`);
     if (evolucao && powerSpent > POWER_TOTAL) issues.push(`Você usou ${powerSpent - POWER_TOTAL} ponto(s) de Poder a mais (tem ${POWER_TOTAL}).`);
-    if (evolucao && powerSpent < POWER_POINTS) issues.push(`Distribua pelo menos os ${POWER_POINTS} pontos de Poder da criação (faltam ${POWER_POINTS - powerSpent}).`);
+    if (evolucao && powerSpent < POWER_BASE) issues.push(`Distribua pelo menos os ${POWER_BASE} pontos de Poder da criação (faltam ${POWER_BASE - powerSpent}).`);
     issues.push(...powerIssues);
     if (Number(attributes.vigor || 0) > Number(draft?.level || NC_DEFAULT)) issues.push('Vigor ultrapassa o limite do NC.');
     return issues;
-  }, [draft, attributes, attributeSpent, skillSpent, skillSpending, socialSpent, combatMoved, freeAptitudes, extraAptList, aptitudeIssues, powerSpent, powerIssues, evolucao, ATTR_TOTAL, SKILL_TOTAL, POWER_TOTAL, SOCIAL_TOTAL, minAtributo, ncAtual]);
+  }, [draft, attributes, attributeSpent, skillSpent, skillSpending, socialSpent, combatMoved, freeAptitudes, extraAptList, aptitudeIssues, powerSpent, powerIssues, evolucao, ATTR_BASE, SKILL_BASE, POWER_BASE, ATTR_TOTAL, SKILL_TOTAL, POWER_TOTAL, SOCIAL_TOTAL, minAtributo, ncAtual]);
 
   // Em qual aba cada pendência se resolve (selo ✓ / número em cada aba e o botão "Próximo passo").
   const tabOfIssue = (issue) => {
@@ -659,6 +683,13 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
       setDraft(saved);
       setNotice(foraDaMesa ? 'Ficha salva!' : 'Ficha salva no Supabase!');
       onSalvo?.(saved);
+      // Ficha nova criada dentro da mesa: passa a ser a ficha em uso.
+      if (criandoNova && !foraDaMesa) {
+        setCriandoNova(false);
+        setVerFichaIdBruto(saved.id);
+        try { window.localStorage.setItem(chaveFicha, saved.id); } catch { /* sem localStorage */ }
+        carregarFichasMesa();
+      }
     }
     setSaving(false);
   };
@@ -777,6 +808,24 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
     setDraft((current) => ({ ...current, attributes: { ...(current.attributes || {}), kikaichuu_perdas: perdas } }));
     const { error: updateError } = await trackedUpdate(character.id, { attributes: nextAttributes }, `${character.name}: kikaichuu ${delta < 0 ? '−1' : '+1'}`);
     if (updateError) setError(`Erro ao salvar os kikaichuu: ${updateError.message}`);
+  };
+
+  // Kujaku Myoho (Hijutsus Vol. 2 pág. 15): 10 Pontos de Saúde; o 10º gasto tira 1 de Vigor para sempre.
+  const temKujaku = (Array.isArray(data.powers_list) ? data.powers_list : []).some((p) => p.id === 'kujaku_myoho');
+  const saudeKujaku = Number(data.saude_kujaku ?? 10);
+  const vigorPerdidoKujaku = Number(data.kujaku_vigor_perdido || 0);
+  const changeSaude = async (delta) => {
+    if (!character) return;
+    let saude = saudeKujaku + delta;
+    let perdido = vigorPerdidoKujaku;
+    if (delta === 'sono') saude = 10;
+    if (saude <= 0) { saude = 10; perdido += 1; alert('10º ponto de Saúde: perde 1 de Vigor para sempre (e 3 de Vitalidade) e fica fatigado depois do combate. Ajuste o Vigor na aba Atributos (Mestre).'); }
+    saude = Math.min(10, saude);
+    const nextAttributes = { ...(character.attributes || {}), saude_kujaku: saude, kujaku_vigor_perdido: perdido };
+    setCharacter((current) => ({ ...current, attributes: nextAttributes }));
+    setDraft((current) => ({ ...current, attributes: { ...(current.attributes || {}), saude_kujaku: saude, kujaku_vigor_perdido: perdido } }));
+    const { error: updateError } = await trackedUpdate(character.id, { attributes: nextAttributes }, `${character.name}: Saúde do Kujaku ${saude}/10`);
+    if (updateError) setError(`Erro ao salvar a Saúde: ${updateError.message}`);
   };
 
   const saveModes = async (nextModes) => {
@@ -1064,7 +1113,7 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
         })()}
 
         {activeTab === 'identidade' && <section className="space-y-3">
-          {!character && <div className="rounded border border-amber-800/70 bg-amber-950/30 p-3 text-xs text-amber-100">Você ainda não tem um personagem nesta mesa. Preencha a ficha e salve para criar seu Genin.</div>}
+          {!character && <div className="rounded border border-amber-800/70 bg-amber-950/30 p-3 text-xs text-amber-100">{criandoNova ? 'Ficha nova para esta mesa. Preencha e clique em "Criar personagem": ela vira a sua ficha em uso (dá para trocar em "Ficha em uso").' : 'Você ainda não tem um personagem nesta mesa. Preencha a ficha e salve para criar seu Genin.'}</div>}
           <Field label="Nome do personagem"><input value={draft.name || ''} onChange={(e) => updateDraft('name', e.target.value)} className={inputClass} placeholder="Nome do shinobi" /></Field>
           <div className="grid grid-cols-2 gap-2">
             <Field label="Clã ou Hijutsu">
@@ -1164,11 +1213,9 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
               <span className="text-[10px] bg-amber-900/80 px-2 py-0.5 rounded font-black text-amber-100">REGRAS LIVRES</span>
             </div>
           )}
-          {liberados.size > 0 && !regrasLivresMestre && (
-            <div className="rounded border border-amber-700 bg-amber-950/40 p-2.5 text-xs text-amber-200">
-              📜 <b>Liberado pelo Mestre nas Regras da mesa:</b>{' '}
-              {[...liberados].map((id) => findPower(id, powersCatalog)?.nome || findAptitude(id, aptitudesCatalog)?.nome || id).join(', ')} — pode ter mesmo sendo de outro clã.
-            </div>
+          {character?.id && !foraDaMesa && (
+            <LiberacoesFicha roomId={character.room_id || roomId} gmId={gmDaMesa || roomInfo?.gm_id} isGM={isGM} character={character}
+              regras={regrasLiberar} pedidos={pedidosLiberacao} liberaveis={liberaveisSistema} />
           )}
           {prereqWarnings.length > 0 && (
             <div className="rounded border border-sky-800/70 bg-sky-950/30 p-2 text-xs text-sky-100">
@@ -1235,6 +1282,18 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
                   </div>
                 </div>
                 <p className="mt-1 text-[10px] text-zinc-500">1 por nível de Lidar com Animais (100 insetos cada). Ataque de alvo único destrói 1; em área, todos da área. Cada perdido volta sozinho em 2 dias{kikaichuu.proxima ? ` — o próximo em ${new Date(kikaichuu.proxima).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}` : ''}.</p>
+              </div>
+            )}
+            {temKujaku && character && (
+              <div className="mt-2 rounded border border-purple-900 bg-zinc-950 p-2">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="font-bold text-purple-200">🦚 Saúde (Kujaku): {saudeKujaku} de 10</p>
+                  <div className="flex gap-1">
+                    <button type="button" onClick={() => changeSaude(-1)} title="Gastou 1 ponto (Saimin, ou técnica usada fora do painel de jutsus)" className="rounded border border-zinc-700 px-2 py-0.5 font-bold text-zinc-200">−1</button>
+                    <button type="button" disabled={saudeKujaku >= 10} onClick={() => changeSaude('sono')} title="Uma noite de sono completa recupera os pontos gastos" className="rounded border border-zinc-700 px-2 py-0.5 font-bold text-zinc-200 disabled:opacity-40">😴 Dormiu</button>
+                  </div>
+                </div>
+                <p className="mt-1 text-[10px] text-zinc-500">Cada técnica do Kujaku Myoho gasta 1 sozinha (Saimin 1, Cura 2: use o −1). Ao gastar o 10º: −1 de Vigor para sempre, fatigado após o combate e volta a 10.{vigorPerdidoKujaku ? ` Vigor já perdido: ${vigorPerdidoKujaku}.` : ''}</p>
               </div>
             )}
             {(data.itens_recebidos || []).length > 0 && (
@@ -1312,11 +1371,11 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
           </label>
         )}
         {!foraDaMesa && (
-          <a href="/fichas/shinobi" target="_blank" rel="noreferrer"
-            title="Abre Minhas fichas em outra aba: crie a ficha lá e peça para trazer para esta mesa (o Mestre aceita)."
+          <button type="button" onClick={() => { setCriandoNova(true); setExpanded(true); }}
+            title="Abre uma ficha em branco aqui mesmo. Ao criar, ela entra nesta mesa e vira a sua ficha em uso."
             className="mt-1.5 inline-block text-[11px] font-bold text-zinc-500 underline-offset-2 hover:text-red-300 hover:underline">
             ➕ Criar outra ficha para esta mesa
-          </a>
+          </button>
         )}
         <div className="mt-3 flex gap-1.5">
           <button onClick={() => setExpanded(true)} className="flex-1 rounded border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm font-bold text-zinc-200 transition hover:border-red-600 hover:text-white">⤢ {character ? 'Abrir ficha completa' : 'Criar personagem'}</button>
@@ -1460,7 +1519,7 @@ const CUSTOM_GROUP_LABEL = '★ Criados pelo Mestre';
 function PowerPicker({ list, context, legacyText, isGM, onCreate, onChange, onClearLegacy }) {
   const [creatingFor, setCreatingFor] = useState(null); // índice da linha que pediu o "+", ou 'new'
   const catalog = context.catalog;
-  const limit = maxPowerLevel(context.nc);
+  const limit = maxPowerLevel(context.nc) + Math.max(0, Number(context.nivelExtra || 0));
   const usedIds = list.map((item) => item.id);
 
   const updateItem = (index, patch) => onChange(list.map((item, i) => (i === index ? { ...item, ...patch } : item)));
