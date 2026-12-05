@@ -214,6 +214,8 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
   const [catalogRows, setCatalogRows] = useState([]); // poderes/aptidões criados pelo Mestre
 
   const isGM = Boolean(roomInfo && playerId && roomInfo.gm_id === playerId);
+  // Jogador na mesa pode gastar (tirar) Vida e Chakra, mas não aumentar: isso é com o Mestre.
+  const podeSubirRecursos = isGM || !roomInfo;
   // O Mestre pode abrir a ficha de qualquer jogador da mesa (para conferir, liberar regras, ajustar).
   // Várias fichas na mesma mesa (o Mestre com os personagens dele, ou um jogador com mais de um):
   // a escolhida fica guardada neste navegador, por mesa.
@@ -761,6 +763,8 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
   // Ajuste rápido de Vitalidade/Chakra no modo compacto (salva na hora).
   const adjustResource = async (field, maxField, delta) => {
     if (!character) return;
+    // Na mesa, só o Mestre aumenta Vida e Chakra à mão (cura, descanso e pílula sobem sozinhos).
+    if (delta > 0 && !podeSubirRecursos) { setError('Só o Mestre aumenta Vida e Chakra. Cura, descanso e pílula do soldado já sobem sozinhos.'); return; }
 
     const max = Number(character[maxField] ?? 0);
     const next = Math.max(0, Math.min(max, Number(character[field] ?? 0) + delta));
@@ -1329,7 +1333,7 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
             onRyo={(valor) => updateDraft('ryo', valor)}
           />
           <div className="grid grid-cols-2 gap-2"><ResourceCard label="Vitalidade máxima" value={vitalityMax} /><ResourceCard label="Chakra máximo" value={chakraMax} /></div>
-          <div className="rounded border border-zinc-800 bg-zinc-900 p-3"><h3 className="mb-3 text-sm font-bold text-red-300">Recursos atuais</h3><Field label={`Vitalidade atual (máx. ${vitalityMax})`}><input type="number" min="0" max={vitalityMax} value={draft.hp_current ?? vitalityMax} onChange={(e) => updateDraft('hp_current', Math.max(0, Math.min(vitalityMax, Number(e.target.value))))} className={inputClass} /></Field><Field label={`Chakra atual (máx. ${chakraMax})`}><input type="number" min="0" max={chakraMax} value={draft.chakra_current ?? chakraMax} onChange={(e) => updateDraft('chakra_current', Math.max(0, Math.min(chakraMax, Number(e.target.value))))} className={inputClass} /></Field><Field label="Ryos"><input type="number" min="0" value={draft.ryo ?? 100} onChange={(e) => updateDraft('ryo', Math.max(0, Number(e.target.value)))} className={inputClass} /></Field><p className="mt-2 text-[10px] text-zinc-500">Vitalidade = 10 + 3 × Vigor + 5 × NC. Chakra = 10 + 3 × Espírito. Genin começa com 100 Ryos para equipamentos.</p></div>
+          <div className="rounded border border-zinc-800 bg-zinc-900 p-3"><h3 className="mb-3 text-sm font-bold text-red-300">Recursos atuais</h3><Field label={`Vitalidade atual (máx. ${vitalityMax})`}><input type="number" min="0" max={vitalityMax} value={draft.hp_current ?? vitalityMax} onChange={(e) => updateDraft('hp_current', Math.max(0, Math.min(podeSubirRecursos ? vitalityMax : Number(character?.hp_current ?? vitalityMax), Number(e.target.value))))} className={inputClass} /></Field><Field label={`Chakra atual (máx. ${chakraMax})`}><input type="number" min="0" max={chakraMax} value={draft.chakra_current ?? chakraMax} onChange={(e) => updateDraft('chakra_current', Math.max(0, Math.min(podeSubirRecursos ? chakraMax : Number(character?.chakra_current ?? chakraMax), Number(e.target.value))))} className={inputClass} /></Field><Field label="Ryos"><input type="number" min="0" value={draft.ryo ?? 100} onChange={(e) => updateDraft('ryo', Math.max(0, Number(e.target.value)))} className={inputClass} /></Field><p className="mt-2 text-[10px] text-zinc-500">Vitalidade = 10 + 3 × Vigor + 5 × NC. Chakra = 10 + 3 × Espírito. Genin começa com 100 Ryos para equipamentos.</p></div>
           <div className="rounded border border-zinc-800 bg-zinc-900 p-3"><h3 className="text-sm font-bold text-red-300">Testes rápidos</h3><p className="mb-2 text-[10px] text-zinc-500">Sistema de testes do SNS: 2d8 + precisão.</p><div className="grid grid-cols-2 gap-2">{ATTRIBUTES.map((attr) => <button key={attr.key} onClick={() => rollTest(attr.label, attributes[attr.key])} className="rounded border border-zinc-700 bg-zinc-950 px-2 py-2 text-xs font-semibold hover:border-red-600">🎲 {attr.label} ({attributes[attr.key]})</button>)}{SKILLS.filter((skill) => (!skill.unavailableAtNc4 || Number(draft.level || NC_DEFAULT) !== 4) && derivedSkills[skill.key] !== null).map((skill) => <button key={skill.key} onClick={() => rollTest(skill.label, derivedSkills[skill.key])} className="rounded border border-zinc-700 bg-zinc-950 px-2 py-2 text-xs font-semibold hover:border-red-600">🎲 {skill.label} ({derivedSkills[skill.key]})</button>)}</div></div>
         </section>}
       </div>
@@ -1413,8 +1417,8 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
         {!character && <div className="rounded border border-amber-800/70 bg-amber-950/30 p-3 text-xs text-amber-100">Você ainda não tem um personagem nesta mesa. Abra a ficha completa para criar seu Genin.</div>}
 
         {character && <>
-          <AjusteRapido rotulo="Vida" onAdjust={(delta) => adjustResource('hp_current', 'hp_max', delta)} />
-          <AjusteRapido rotulo="Chakra" onAdjust={(delta) => adjustResource('chakra_current', 'chakra_max', delta)} />
+          <AjusteRapido rotulo="Vida" soTirar={!podeSubirRecursos} onAdjust={(delta) => adjustResource('hp_current', 'hp_max', delta)} />
+          <AjusteRapido rotulo="Chakra" soTirar={!podeSubirRecursos} onAdjust={(delta) => adjustResource('chakra_current', 'chakra_max', delta)} />
 
           <div>
             <p className="mb-1 flex items-baseline justify-between text-[10px] font-bold uppercase tracking-wider text-zinc-500">
@@ -2048,11 +2052,11 @@ function BarraCartao({ rotulo, atual, max, cor }) {
 }
 
 /** Ajuste rápido de Vida ou Chakra (−5 −1 +1 +5), numa linha só. */
-function AjusteRapido({ rotulo, onAdjust }) {
+function AjusteRapido({ rotulo, onAdjust, soTirar = false }) {
   return (
     <div className="flex items-center gap-1">
       <span className="w-12 shrink-0 text-[10px] font-bold uppercase tracking-wider text-zinc-500">{rotulo}</span>
-      {[-5, -1, 1, 5].map((delta) => (
+      {(soTirar ? [-5, -1] : [-5, -1, 1, 5]).map((delta) => (
         <button key={delta} onClick={() => onAdjust(delta)} title={`${delta > 0 ? 'Somar' : 'Tirar'} ${Math.abs(delta)} de ${rotulo}`}
           className="flex-1 rounded border border-zinc-700 bg-zinc-950 py-0.5 text-xs font-bold text-zinc-300 hover:border-red-600">{delta > 0 ? `+${delta}` : delta}</button>
       ))}
