@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { figuraAtualUrl } from '../canvas/VersoesSkin.js';
 import Configuracoes from './Configuracoes';
 import UndoButton from './UndoButton.jsx';
 import BotaoGravar from './BotaoGravar.jsx';
@@ -115,7 +116,7 @@ function RetratosJogadores({ engineRef, gmId }) {
       const engine = engineRef.current;
       const nova = personagensDaLive(engine, gmId).map((p) => {
         const ficha = engine?.characters?.[p.id];
-        return { ...p, figura: ficha?.attributes?.figure?.url || ficha?.avatar_url || '' };
+        return { ...p, figura: figuraAtualUrl(ficha) || ficha?.avatar_url || '' };
       });
       setLista((atual) => (JSON.stringify(atual) === JSON.stringify(nova) ? atual : nova));
     };

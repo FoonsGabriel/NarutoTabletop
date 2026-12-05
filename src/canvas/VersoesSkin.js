@@ -50,3 +50,8 @@ export function spriteComVersao(sprite, character) {
   const v = versaoAtual(character);
   return v ? { ...sprite, url: v.url } : sprite;
 }
+
+/** Imagem de corpo inteiro que vale agora (versão da skin ou a aparência normal) — para os retratos. */
+export function figuraAtualUrl(character) {
+  return versaoAtual(character)?.url || character?.attributes?.figure?.url || '';
+}

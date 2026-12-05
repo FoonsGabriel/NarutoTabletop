@@ -43,6 +43,7 @@ import { trackedUpdate } from '../../../services/Undo';
 import { useLiberacoes } from '../../../services/RegrasMesa';
 import { LiberacoesFicha, idsDosClas } from '../../../components/Liberacoes';
 import VersoesSkinEditor from './VersoesSkinEditor';
+import { figuraAtualUrl } from '../../../canvas/VersoesSkin';
 import { jutsuList, jutsuParams, kikaichuuStatus } from '../services/Jutsus';
 import { limparTexto } from '../services/JutsuTexto';
 import { deslocamentoMetros } from '../services/Movement';
@@ -2014,7 +2015,7 @@ function ModesPanel({ modes, onAdd, onRemove, onUpdate }) {
 
 /** Retrato do cartão: a figura do token (aparência) ou a imagem do personagem; sem imagem, as iniciais. */
 function RetratoFicha({ character }) {
-  const url = character?.attributes?.figure?.url || character?.avatar_url || '';
+  const url = figuraAtualUrl(character) || character?.avatar_url || ''; // versão da skin que vale agora
   const nome = character?.name || '?';
   return (
     <div className="h-20 w-16 shrink-0 overflow-hidden rounded-lg border-2 border-red-800 bg-zinc-800 bg-cover"
