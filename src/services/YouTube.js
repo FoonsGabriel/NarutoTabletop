@@ -51,7 +51,9 @@ export async function conectarYoutube({ silencioso = false } = {}) {
       scope: ESCOPO,
       callback: (resp) => {
         const p = pendente; pendente = null;
-        if (resp?.access_token) {
+        if (resp?.access_token && !window.google.accounts.oauth2.hasGrantedAllScopes(resp, ESCOPO)) {
+          p?.reject(new Error('Na janela do Google, marque a caixinha de permissão do YouTube (enviar vídeos) e conecte de novo.'));
+        } else if (resp?.access_token) {
           token = resp.access_token;
           expiraEm = Date.now() + (Number(resp.expires_in || 3600) - 60) * 1000;
           avisar();
@@ -100,7 +102,14 @@ export async function criarEnvioYoutube({ titulo, descricao = '', privacidade = 
   const sessao = resp.headers.get('Location');
   if (!resp.ok || !sessao) {
     const txt = await resp.text().catch(() => '');
-    throw new Error(`O YouTube não abriu o envio (${resp.status}). ${/quota/i.test(txt) ? 'Limite diário do YouTube atingido.' : ''}`.trim());
+    console.warn('[YouTube] envio recusado', resp.status, txt);
+    let motivo = '';
+    if (/youtubeSignupRequired/i.test(txt)) motivo = 'Essa conta do Google não tem canal no YouTube. Crie o canal (ou escolha a conta do canal ao conectar).';
+    else if (/quota/i.test(txt)) motivo = 'Limite diário do YouTube atingido.';
+    else if (/insufficient|scope/i.test(txt)) motivo = 'Faltou dar a permissão do YouTube: desconecte e conecte de novo marcando a caixinha.';
+    else if (resp.status === 401) motivo = 'O login do Google não valeu: desconecte e conecte de novo.';
+    if (resp.status === 401 || resp.status === 403) { token = ''; expiraEm = 0; avisar(); }
+    throw new Error(`O YouTube não abriu o envio (${resp.status}). ${motivo}`.trim());
   }
 
   const fila = [];       // pedaços gravados ainda não enviados
