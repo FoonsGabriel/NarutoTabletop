@@ -33,7 +33,9 @@ import {
 } from '../data/Aptidoes';
 import { ARMAS, ARMADURAS, GRUPOS_DE_ARMA, METROS_POR_BLOCO, findArmor, resolveWeapon, attackModes, damageGrade, finalDamage, defenses as computeDefenses } from '../data/Armas';
 import { figureFor } from '../data/Aparencias';
-import { ELEMENTOS, PODERES_VERSATEIS, efeitosDoPoder, findEfeito, usaEfeitos, validarEfeitos, validarVersatilidade } from '../data/Efeitos';
+import { baseDeCombate } from '../services/Attack';
+import { ELEMENTOS, PODERES_VERSATEIS, efeitosDoPoder, findEfeito, nomeVersatil, usaEfeitos, validarEfeitos, validarVersatilidade } from '../data/Efeitos';
+import { APTIDOES_CLAS, TECNICAS_PODERES } from '../data/Clas';
 import { spawnPoints } from '../../../canvas/Spawn';
 import ArteArma from './ArteArma.jsx';
 import { uid } from '../../../services/Uid';
@@ -86,6 +88,60 @@ const SKILLS = [
   { key: 'rastrear', label: 'Rastrear', attr: 'percepcao' },
   { key: 'veneficio', label: 'Venefício', attr: 'inteligencia', trained: true, unavailableAtNc4: true },
 ];
+
+const aptIdsDe = (d) => [...(d?.aptidoes_gratuitas_list || []), ...(d?.aptidoes_extra_list || [])].map((item) => item?.id);
+
+// ---------------------------------------------------------------------
+// Tensai (Livro Básico págs. 241–247)
+// ---------------------------------------------------------------------
+const TENSAI_RESTRITAS = ['aprendizagem_rapida', 'talento_natural', 'tecnica_avancada'];
+const TENSAI_ESPECIAIS = new Set([
+  ...APTIDOES_CLAS.filter((a) => {
+    const clas = Array.isArray(a.cla) ? a.cla : [a.cla];
+    return (clas.includes('Tensai') || /especial do Tensai/i.test(a.resumo || '')) && !TENSAI_RESTRITAS.includes(a.id);
+  }).map((a) => a.id),
+  'presa_de_prata', 'vontade_do_fogo', 'maximizar',
+]);
+/** Avisos das regras do Tensai: até 2 especiais diferentes, Aprendizagem Rápida, Talento Natural. */
+function problemasTensai(data, powerList) {
+  const ids = aptIdsDe(data);
+  const problemas = [];
+  const especiais = [...new Set(ids.filter((id) => TENSAI_ESPECIAIS.has(id)))];
+  if (especiais.length > 2) problemas.push(`Tensai: no máximo 2 aptidões especiais diferentes (o nível 2 não conta). Você tem ${especiais.length}.`);
+  const versats = (powerList || []).filter((p) => p.id === 'versatilidade');
+  const aprendizagem = ids.filter((id) => id === 'aprendizagem_rapida').length;
+  if (versats.length > 1 + aprendizagem) problemas.push('Versatilidade só pode ser comprada de novo com Aprendizagem Rápida (uma vez por compra da aptidão).');
+  if (aprendizagem && !versats.some((p) => Number(p.level || 0) >= 5)) problemas.push('Aprendizagem Rápida pede Versatilidade 5.');
+  if (ids.includes('talento_natural') && !(data.talento_natural?.poder && data.talento_natural?.efeito)) problemas.push('Talento Natural: escolha o poder e o efeito (aba Poderes).');
+  return problemas;
+}
+
+/** Talento Natural (pág. 243): um efeito (não exclusivo) para um poder versátil ou Hibon Ninpou. */
+function TalentoNaturalPicker({ valor, powerList, onChange }) {
+  const poderes = [];
+  (powerList || []).forEach((p) => {
+    if (p.id === 'hibon_ninpou') poderes.push({ id: 'hibon_ninpou', nome: p.name || 'Hibon Ninpou' });
+    if (p.id === 'versatilidade') (p.versateis || []).filter((v) => ELEMENTOS[v]).forEach((v) => poderes.push({ id: v, nome: `${nomeVersatil(v)} versátil` }));
+  });
+  const poder = valor?.poder || '';
+  const exclusivos = ELEMENTOS[poder]?.exclusivos || [];
+  const efeitos = poder ? efeitosDoPoder(poder).filter((e) => !exclusivos.includes(e.id)) : [];
+  return <div className="mt-2 space-y-1 rounded border border-amber-900/60 bg-amber-950/20 p-2">
+    <p className="text-[10px] font-bold uppercase tracking-wider text-amber-300">🌟 Talento Natural (pág. 243)</p>
+    <p className="text-[10px] text-zinc-400">Um efeito extra, com todas as evoluções de graça quando o poder chega no nível delas. Não conta no limite de escolhas.</p>
+    {!poderes.length && <p className="text-[10px] text-amber-300">Precisa de Versatilidade ou Hibon Ninpou.</p>}
+    {poderes.length > 0 && <div className="grid grid-cols-2 gap-1">
+      <select value={poder} onChange={(e) => onChange({ poder: e.target.value, efeito: '' })} className={`${inputClass} px-1 py-1 text-xs`}>
+        <option value="">— poder —</option>
+        {poderes.map((p) => <option key={p.id} value={p.id}>{p.nome}</option>)}
+      </select>
+      <select value={valor?.efeito || ''} onChange={(e) => onChange({ poder, efeito: e.target.value })} disabled={!poder} className={`${inputClass} px-1 py-1 text-xs`}>
+        <option value="">— efeito —</option>
+        {efeitos.map((e) => <option key={e.id} value={e.id}>{e.nome} (Nv {e.nivel})</option>)}
+      </select>
+    </div>}
+  </div>;
+}
 
 const COMBAT = [
   { key: 'cc', label: 'Combate Corporal', short: 'CC', attr: 'forca' },
@@ -504,20 +560,31 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
     regrasLivres: regrasLivresMestre,
     liberados,
     nivelExtra: extras.nivelPoder, // o Mestre liberou nível de poder acima do limite do NC
+    aprendizagemRapida: aptIdsDe(data).filter((id) => id === 'aprendizagem_rapida').length,
   };
   const powerIssues = validatePowerList(powerList, powerContext);
-  const powerSpent = powersCost(powerList) + extraAptitudes.length * 2;
+  // Técnica Avançada (Tensai, pág. 243): duas aptidões de técnica de graça.
+  const tecnicasGratis = aptIdsDe(data).includes('tecnica_avancada')
+    ? Math.min(2, extraAptitudes.filter((item) => findAptitude(item.id, aptitudesCatalog)?.categoria === 'tecnicas').length) : 0;
+  const powerSpent = powersCost(powerList) + (extraAptitudes.length - tecnicasGratis) * 2;
   // Corpulência (Akimichi, pág. 150): +3 × Vigor de Vitalidade. Chakra Expandido (Uzumaki, pág. 193): +50% de chakra.
   const aptIdsFicha = [...(data.aptidoes_gratuitas_list || []), ...(data.aptidoes_extra_list || [])].map((item) => item?.id);
   const vitalityMax = 10 + 3 * Number(attributes.vigor || 0) + 5 * Number(draft?.level || NC_DEFAULT)
     + (aptIdsFicha.includes('corpulencia') ? 3 * Number(attributes.vigor || 0) : 0);
   // Chakra Expandido ×1,5 (pág. 193); Rinnegan sempre ativo: −10% (Hijutsus pág. 65).
-  const chakraMax = Math.floor((10 + 3 * Number(attributes.espirito || 0)) * (aptIdsFicha.includes('chakra_expandido') ? 1.5 : 1) * (aptIdsFicha.includes('rinnegan') ? 0.9 : 1));
+  // Controle Perfeito (Tensai, pág. 244): Inteligência no lugar do Espírito em tudo que usa Espírito,
+  // inclusive o chakra; Nível 2 (comprado de novo, Int 12): + Inteligência de chakra.
+  const intFicha = Number(attributes.inteligencia || 0);
+  const controlePerfeito = aptIdsFicha.filter((id) => id === 'controle_perfeito').length;
+  const espChakra = controlePerfeito ? Math.max(Number(attributes.espirito || 0), intFicha) : Number(attributes.espirito || 0);
+  const chakraMax = Math.floor((10 + 3 * espChakra) * (aptIdsFicha.includes('chakra_expandido') ? 1.5 : 1) * (aptIdsFicha.includes('rinnegan') ? 0.9 : 1))
+    + (controlePerfeito >= 2 && intFicha >= 12 ? intFicha : 0);
 
   // ---------- Combate: precisões, equipamento e defesas ----------
   // Precisão de combate = atributo + valor base (CC/FOR, CD/DES, ESQ/AGI, LM/PER).
+  const baseComInstinto = baseDeCombate(data); // Instinto de Batalha (Tensai): +1 na base escolhida
   const combatTotals = Object.fromEntries(COMBAT.map((item) => [
-    item.key, Number(attributes[item.attr] || 0) + Number(combatBase[item.key] ?? 3),
+    item.key, Number(attributes[item.attr] || 0) + Number(baseComInstinto[item.key] ?? 3),
   ]));
   const equipment = data.equipment || { weapons: [], armor: 'nenhuma' };
   const weaponItems = Array.isArray(equipment.weapons) ? equipment.weapons : [];
@@ -610,6 +677,7 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
     if (evolucao && powerSpent > POWER_TOTAL) issues.push(`Você usou ${powerSpent - POWER_TOTAL} ponto(s) de Poder a mais (tem ${POWER_TOTAL}).`);
     if (evolucao && powerSpent < POWER_BASE) issues.push(`Distribua pelo menos os ${POWER_BASE} pontos de Poder da criação (faltam ${POWER_BASE - powerSpent}).`);
     issues.push(...powerIssues);
+    issues.push(...problemasTensai(data, powerList));
     if (Number(attributes.vigor || 0) > Number(draft?.level || NC_DEFAULT)) issues.push('Vigor ultrapassa o limite do NC.');
     return issues;
   }, [draft, attributes, attributeSpent, skillSpent, skillSpending, socialSpent, combatMoved, freeAptitudes, extraAptList, aptitudeIssues, powerSpent, powerIssues, evolucao, ATTR_BASE, SKILL_BASE, POWER_BASE, ATTR_TOTAL, SKILL_TOTAL, POWER_TOTAL, SOCIAL_TOTAL, minAtributo, ncAtual]);
@@ -1247,7 +1315,7 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
               <ul className="list-disc space-y-0.5 pl-4">{prereqWarnings.map((w) => <li key={w.nome}><b>{w.nome}</b> pede {w.falta.join(' e ')}</li>)}</ul>
             </div>
           )}
-          <div className="rounded border border-zinc-800 bg-zinc-900 p-3"><h3 className="mb-2 text-sm font-bold text-red-300">Aptidões e Poderes</h3><p className="mb-2 text-[11px] text-zinc-500">Escolha 3 aptidões gratuitas. Aptidões adicionais custam 2 pontos de Poder; cada nível de Poder custa 1 ponto.</p><AptitudePicker title="Aptidões gratuitas" fixedSlots list={freeAptList} onlyFree catalog={aptitudesCatalog} isGM={isGM} onCreate={createCatalogEntry} onChange={(next) => updateData('aptidoes_gratuitas_list', next)} /><PowerPicker list={powerList} context={powerContext} legacyText={legacyPowers} isGM={isGM} onCreate={createCatalogEntry} onChange={(next) => updateData('powers_list', next)} onClearLegacy={() => updateData('powers', '')} /><AptitudePicker title="Aptidões adicionais (2 pontos cada)" list={extraAptList} catalog={aptitudesCatalog} isGM={isGM} onCreate={createCatalogEntry} onChange={(next) => updateData('aptidoes_extra_list', next)} /><p className={`mt-2 text-xs font-bold ${powerSpent === POWER_TOTAL ? 'text-emerald-400' : 'text-amber-300'}`}>Pontos de Poder utilizados: {powerSpent}/{POWER_TOTAL}</p></div>
+          <div className="rounded border border-zinc-800 bg-zinc-900 p-3"><h3 className="mb-2 text-sm font-bold text-red-300">Aptidões e Poderes</h3><p className="mb-2 text-[11px] text-zinc-500">Escolha 3 aptidões gratuitas. Aptidões adicionais custam 2 pontos de Poder; cada nível de Poder custa 1 ponto.</p><AptitudePicker title="Aptidões gratuitas" fixedSlots list={freeAptList} onlyFree catalog={aptitudesCatalog} isGM={isGM} onCreate={createCatalogEntry} onChange={(next) => updateData('aptidoes_gratuitas_list', next)} /><PowerPicker list={powerList} context={powerContext} legacyText={legacyPowers} isGM={isGM} onCreate={createCatalogEntry} onChange={(next) => updateData('powers_list', next)} onClearLegacy={() => updateData('powers', '')} />{aptIdsDe(data).includes('talento_natural') && <TalentoNaturalPicker valor={data.talento_natural} powerList={powerList} onChange={(v) => updateData('talento_natural', v)} />}<AptitudePicker title="Aptidões adicionais (2 pontos cada)" list={extraAptList} catalog={aptitudesCatalog} isGM={isGM} onCreate={createCatalogEntry} onChange={(next) => updateData('aptidoes_extra_list', next)} /><p className={`mt-2 text-xs font-bold ${powerSpent === POWER_TOTAL ? 'text-emerald-400' : 'text-amber-300'}`}>Pontos de Poder utilizados: {powerSpent}/{POWER_TOTAL}</p></div>
           {character?.id && !foraDaMesa && (
             <InvocacoesPanel
               invocador={character}
@@ -1548,7 +1616,10 @@ function PowerPicker({ list, context, legacyText, isGM, onCreate, onChange, onCl
   const [creatingFor, setCreatingFor] = useState(null); // índice da linha que pediu o "+", ou 'new'
   const catalog = context.catalog;
   const limit = maxPowerLevel(context.nc) + Math.max(0, Number(context.nivelExtra || 0));
-  const usedIds = list.map((item) => item.id);
+  // Aprendizagem Rápida (Tensai, pág. 243): cada compra libera mais uma Versatilidade.
+  const versatilExtra = Number(context.aprendizagemRapida || 0);
+  const usedIds = list.map((item) => item.id)
+    .filter((id, i, arr) => id !== 'versatilidade' || arr.filter((x) => x === 'versatilidade').length > versatilExtra);
 
   const updateItem = (index, patch) => onChange(list.map((item, i) => (i === index ? { ...item, ...patch } : item)));
   const removeItem = (index) => onChange(list.filter((_, i) => i !== index));
@@ -1744,7 +1815,11 @@ function VersatilidadePicker({ item, onChange }) {
   const setVersatil = (i, poder) => { const next = [versateis[0] || '', versateis[1] || '']; next[i] = poder; onChange({ versateis: next }); };
   const setNivel1 = (poder, id) => onChange({ nivel1: { ...(item.nivel1 || {}), [poder]: id } });
   const setSlot = (slot, valor) => { const next = Array.from({ length: level }, (_, i) => slots[i] || ''); next[slot] = valor; onChange({ efeitos: next }); };
-  const escolhidos = versateis.filter((p) => ELEMENTOS[p]);
+  const escolhidos = versateis.filter((p) => ELEMENTOS[p] || p === 'fuuinjutsu');
+  // Opções de um poder versátil até um nível: efeitos (elementos/Ninpou) ou técnicas (Fuuinjutsu).
+  const opcoes = (p, ate) => (p === 'fuuinjutsu'
+    ? (TECNICAS_PODERES.fuuinjutsu || []).filter((t) => t.nivel <= ate).map((t) => ({ id: t.nome, nome: t.nome, nivel: t.nivel }))
+    : efeitosDoPoder(p).filter((e) => e.nivel <= ate));
 
   return <div className="mt-2 space-y-1 rounded border border-zinc-800 bg-zinc-900/60 p-2">
     <p className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">Poderes versáteis</p>
@@ -1752,15 +1827,15 @@ function VersatilidadePicker({ item, onChange }) {
       {[0, 1].map((i) => (
         <select key={i} value={versateis[i] || ''} onChange={(e) => setVersatil(i, e.target.value)} className={`${inputClass} px-1 py-1 text-xs`}>
           <option value="">— escolha —</option>
-          {PODERES_VERSATEIS.map((p) => <option key={p} value={p} disabled={versateis[1 - i] === p}>{ELEMENTOS[p].nome}</option>)}
+          {PODERES_VERSATEIS.map((p) => <option key={p} value={p} disabled={versateis[1 - i] === p}>{nomeVersatil(p)}</option>)}
         </select>
       ))}
     </div>
     {escolhidos.map((p) => (
       <div key={p} className="grid grid-cols-[2.2rem_1fr] items-center gap-1">
         <span className="text-[11px] font-bold text-zinc-400">Nv 1</span>
-        <select value={item.nivel1?.[p] || 'canhao'} onChange={(e) => setNivel1(p, e.target.value)} className={`${inputClass} px-1 py-1 text-xs`}>
-          {efeitosDoPoder(p).filter((e) => e.nivel <= 1).map((e) => <option key={e.id} value={e.id}>{ELEMENTOS[p].nome}: {e.nome}</option>)}
+        <select value={item.nivel1?.[p] || (p === 'fuuinjutsu' ? 'Selo de Armazenamento' : 'canhao')} onChange={(e) => setNivel1(p, e.target.value)} className={`${inputClass} px-1 py-1 text-xs`}>
+          {opcoes(p, 1).map((e) => <option key={e.id} value={e.id}>{nomeVersatil(p)}: {e.nome}</option>)}
         </select>
       </div>
     ))}
@@ -1771,8 +1846,8 @@ function VersatilidadePicker({ item, onChange }) {
         <select value={slots[slot] || ''} onChange={(e) => setSlot(slot, e.target.value)} className={`${inputClass} px-1 py-1 text-xs`}>
           <option value="">— escolha —</option>
           {escolhidos.map((p) => (
-            <optgroup key={p} label={`${ELEMENTOS[p].nome} versátil`}>
-              {efeitosDoPoder(p).filter((e) => e.nivel <= slot + 1).map((e) => <option key={e.id} value={`${p}:${e.id}`}>{e.nome} (Nv {e.nivel})</option>)}
+            <optgroup key={p} label={`${nomeVersatil(p)} versátil`}>
+              {opcoes(p, slot + 1).map((e) => <option key={e.id} value={`${p}:${e.id}`}>{e.nome} (Nv {e.nivel})</option>)}
             </optgroup>
           ))}
         </select>
@@ -1858,6 +1933,13 @@ const rotuloDoComplemento = (aptidao, valor) => {
 };
 
 function ComplementInput({ aptidao, value, onChange }) {
+  // Instinto de Batalha (pág. 244): qual Habilidade de Combate ganha +1.
+  if (aptidao.complemento === 'habilidade') {
+    return <select value={value} onChange={(e) => onChange(e.target.value)} className={`${inputClass} mt-1 px-2`}>
+      <option value="">— escolha a Habilidade de Combate —</option>
+      {COMBAT.map((c) => <option key={c.key} value={c.key}>{c.label} ({c.short})</option>)}
+    </select>;
+  }
   if (aptidao.complemento === 'pericia') {
     return <select value={value} onChange={(e) => onChange(e.target.value)} className={`${inputClass} mt-1 px-2`}>
       <option value="">— escolha a perícia —</option>

@@ -100,9 +100,16 @@ export default function JutsuPanel({
     ...(metaValida === 'pot_dano' ? { dano: baseParams.dano + 1 } : {}),
   } : comParams;
   // Ações do jutsu: as do efeito + Movimento se usar meta-aptidão.
-  const acoesUsadas = (efeito) => (comboJutsu && efeito === jutsu?.efeito
-    ? ['completa']
-    : [...acoesDoEfeito(efeito), ...(metaValida && efeito === jutsu?.efeito ? ['movimento'] : [])]);
+  // Capacidade Nv 2 (Tensai, pág. 243; Espírito 12): a meta-aptidão gasta só uma ação Parcial
+  // (não vale em técnica de ação completa).
+  const aptsAtor = [...(actor.attributes?.aptidoes_gratuitas_list || []), ...(actor.attributes?.aptidoes_extra_list || [])].map((a) => a?.id);
+  const capacidade2 = aptsAtor.filter((id) => id === 'capacidade').length >= 2 && Number(actor.attributes?.attributes?.espirito || 0) >= 12;
+  const acoesUsadas = (efeito) => {
+    if (comboJutsu && efeito === jutsu?.efeito) return ['completa'];
+    const base = acoesDoEfeito(efeito);
+    if (!(metaValida && efeito === jutsu?.efeito)) return base;
+    return [...base, capacidade2 && !base.includes('completa') ? 'parcial' : 'movimento'];
+  };
   const chakra = Number(actor.chakra_current ?? 0);
 
   // Kuchiyose (pág. 224): 1 criatura de NC até 2 × nível, ou 2 de NC até 2 × nível − 2.

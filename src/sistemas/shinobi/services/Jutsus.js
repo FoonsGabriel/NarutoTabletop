@@ -65,6 +65,25 @@ export function jutsuList(character) {
       });
     });
 
+    // Talento Natural (Tensai, pág. 243): um efeito escolhido para um poder versátil ou Hibon,
+    // com todas as evoluções de graça ao chegar no nível delas; não conta nas escolhas.
+    const talento = data.talento_natural;
+    if (aptIds.includes('talento_natural') && talento?.efeito && talento.poder === item.id && (item.versatil || item.id === 'hibon_ninpou')) {
+      const efeito = findEfeito(talento.efeito);
+      if (efeito && !seen.has(efeito.id) && !(el.exclusivos || []).includes(efeito.id) && efeito.nivel <= nivelPoder) {
+        seen.add(efeito.id);
+        const poderNome = item.versatil ? `${el.nome} Versátil` : item.name || el.nome;
+        list.push({
+          key: `${powerIndex}-${efeito.id}-talento`, poderId: item.id, poderNome, efeito,
+          nome: `${poderNome}: ${efeito.nome} (Talento Natural)`,
+          nivelPoder, nivelMin: Math.min(efeito.nivel, nivelPoder),
+          evolucoes: (efeito.evolucoes || []).filter((ev) => ev.nivel <= nivelPoder),
+          esp, capacidade: capacidade && !(el.exclusivos || []).includes(efeito.id), danoExtra: bonusElemento[item.id] || 0,
+          hibon: el.hibon ? (Array.isArray(item.hibon) ? item.hibon : ['dano', 'dano']) : undefined,
+        });
+      }
+    }
+
     // Jiton: Canhão de Fuuton e Doton grátis, no nível do Jiton (Hijutsus pág. 53).
     (el.canhoesGratis || []).forEach((elementoId) => {
       if (list.some((j) => j.poderId === elementoId && j.efeito.id === 'canhao')) return;
@@ -160,7 +179,9 @@ export function jutsuList(character) {
     if (!lista) return;
     const nivelPoder = Number(item.level || 1);
     const nome = { fuuinjutsu: 'Fuuinjutsu', iryou_ninjutsu: 'Iryou Ninjutsu', hyouton: 'Hyouton', jiton_sakin: 'Sakin', jiton_satetsu: 'Satetsu' }[item.id] || item.id;
-    lista.filter((t) => t.nivel <= nivelPoder).forEach((t) => list.push(tecnicaItem(t, nome, nivelPoder, item.id, { fuuinjutsu: 114, iryou_ninjutsu: 120, hyouton: 20, jiton_sakin: 66, jiton_satetsu: 68 }[item.id])));
+    // Fuuinjutsu versátil (pág. 242): só as técnicas escolhidas nos níveis dele.
+    const escolhidas = item.versatil && Array.isArray(item.tecnicas) ? new Set(item.tecnicas) : null;
+    lista.filter((t) => t.nivel <= nivelPoder && (!escolhidas || escolhidas.has(t.nome))).forEach((t) => list.push(tecnicaItem(t, escolhidas ? `${nome} Versátil` : nome, nivelPoder, item.id, { fuuinjutsu: 114, iryou_ninjutsu: 120, hyouton: 20, jiton_sakin: 66, jiton_satetsu: 68 }[item.id])));
   });
 
   // Técnicas de aptidões comuns (Clone, Fascinar, Miragem, Kyoudo Kyouka…).

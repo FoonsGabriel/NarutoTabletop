@@ -94,7 +94,7 @@ export const APTIDOES_CLAS = [
   apt('Controle Perfeito', 'Tensai', 244,
     '[Especial] Usa Inteligência no lugar do Espírito em todos os parâmetros dos seus poderes e aptidões (todos de uma vez; não afeta pré-requisitos). Nível 2 (Int 12): + Inteligência de chakra máximo. Requer Inteligência 8.'),
   apt('Instinto de Batalha', 'Tensai', 244,
-    '[Especial] +1 no valor base de uma Habilidade de Combate (não se alguma estiver em 5, antes ou depois). Nível 2 (Des ou Agi 12): penalidade máxima de precisão num teste passa a −2. Requer Destreza ou Agilidade 8.'),
+    '[Especial] +1 no valor base de uma Habilidade de Combate (não se alguma estiver em 5, antes ou depois). Nível 2 (Des ou Agi 12): penalidade máxima de precisão num teste passa a −2. Requer Destreza ou Agilidade 8. Escolha a habilidade no complemento.', { complemento: 'habilidade' }),
   apt('Deus do Trovão', 'Tensai', 244,
     '[Especial] Libera o Hiraishin (técnicas no painel de jutsus). Nível 2 (Int 18): Hiraishin: Dōrai. Requer Fuuinjutsu 8 e Inteligência 14.',
     { tecnicas: [

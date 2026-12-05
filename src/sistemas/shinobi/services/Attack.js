@@ -49,6 +49,25 @@ function durezaDeCorpo(character, modes, aptIds) {
 }
 
 /** Perfil + condições prejudiciais ativas (págs. 275–278). */
+// ---------------------------------------------------------------------
+// Instinto de Batalha (Tensai, pág. 244): +1 no valor base de uma Habilidade de Combate
+// (a escolhida no complemento). Não vale se alguma base for 5, antes ou depois do ponto.
+// Nível 2 (comprar de novo, Des ou Agi 12): penalidade máxima num teste vira −2.
+// ---------------------------------------------------------------------
+export function baseDeCombate(data) {
+  const base = { cc: 3, cd: 3, esq: 3, lm: 3, ...(data?.combat_base || {}) };
+  const apts = [...(data?.aptidoes_gratuitas_list || []), ...(data?.aptidoes_extra_list || [])].filter((a) => a?.id === 'instinto_de_batalha');
+  const chave = String(apts[0]?.complemento || '').toLowerCase();
+  if (!apts.length || !['cc', 'cd', 'esq', 'lm'].includes(chave)) return base;
+  if (Object.values(base).some((v) => Number(v) >= 5) || Number(base[chave]) + 1 >= 5) return base;
+  return { ...base, [chave]: Number(base[chave]) + 1 };
+}
+export function limitePenalidadeDe(data) {
+  const apts = [...(data?.aptidoes_gratuitas_list || []), ...(data?.aptidoes_extra_list || [])].filter((a) => a?.id === 'instinto_de_batalha');
+  const at = data?.attributes || {};
+  return apts.length >= 2 && Math.max(Number(at.destreza || 0), Number(at.agilidade || 0)) >= 12 ? -2 : -3;
+}
+
 export function combatProfile(character) {
   const perfil = perfilBase(character);
   const extras = ataquesDeCla(character, perfil);
@@ -96,6 +115,7 @@ export function combatProfile(character) {
     defenses,
     attacks,
     condicoes: condicoesDe(character),
+    limitePenalidade: limitePenalidadeDe(character?.attributes),
     durezaCorpo: durezaDeCorpo(character, modes, aptIds),
     // Camuflagem própria (Magen: Falsa Posição…): 2 = parcial, 4 = total (pág. 273).
     camuflagem: modes.reduce((max, m) => Math.max(max, Number(m.camuflagem || 0)), 0),
@@ -174,7 +194,7 @@ function perfilBase(character) {
     };
   }
 
-  const base = data.combat_base || { cc: 3, cd: 3, esq: 3, lm: 3 };
+  const base = baseDeCombate(data);
   const combat = Object.fromEntries(COMBAT_KEYS.map(([key, attr]) => [key, Number(attrs[attr] || 0) + Number(base[key] ?? 3)]));
 
   const aptitudes = [...(data.aptidoes_gratuitas_list || []), ...(data.aptidoes_extra_list || [])]
@@ -250,10 +270,11 @@ export function applySituation(attacker, modo, target, { flanked = false, bonusA
   // Ataque furtivo (pág. 261): o alvo é considerado desprevenido.
   const defConds = desprevenido ? [...(target.condicoes || []), findCondicao('desprevenido')] : (target.condicoes || []);
   const area = modo.area || modo.ataque === 'area';
-  const atkPen = penalidadeAtaque(atkConds, modo.tipo);
+  const atkPen = penalidadeAtaque(atkConds, modo.tipo, attacker.limitePenalidade ?? -3);
   if (atkPen) notes.push(`Condições de quem ataca (${atkConds.map((c) => c.nome).join(', ')}): ${atkPen} de precisão`);
-  let defMod = penalidadeDefesa(defConds, { tipo: modo.tipo, area }) - flank;
-  if (defMod < -3 && !defConds.some((c) => c.regras?.caido && modo.tipo === 'cd' && !area)) defMod = -3;
+  const limDef = target.limitePenalidade ?? -3;
+  let defMod = penalidadeDefesa(defConds, { tipo: modo.tipo, area, limite: limDef }) - flank;
+  if (defMod < limDef && !defConds.some((c) => c.regras?.caido && modo.tipo === 'cd' && !area)) defMod = limDef;
   const condDef = defMod + flank; // só a parte das condições
   if (condDef) notes.push(`Condições do alvo (${defConds.map((c) => c.nome).join(', ')}): ${condDef > 0 ? '+' : ''}${condDef} na defesa`);
   const penalty = -defMod; // positivo = defesa pior

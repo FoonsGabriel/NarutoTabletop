@@ -136,18 +136,18 @@ const somar = (lista, chaves) => {
 };
 
 /** Penalidade no teste de ataque (tipo: 'cc' | 'cd' | 'jutsu'). */
-export const penalidadeAtaque = (lista, tipo) => somar(lista, tipo === 'cc' ? ['todos', 'ataque', 'cc'] : ['todos', 'ataque']);
+export const penalidadeAtaque = (lista, tipo, limite = LIMITE) => Math.max(limite, somar(lista, tipo === 'cc' ? ['todos', 'ataque', 'cc'] : ['todos', 'ataque']));
 
 /** Bônus de postura por tipo de defesa (Lutar na Defensiva, Defesa Total). */
 export const bonusDefesa = (lista, chave) => lista.reduce((acc, c) => acc + Math.max(0, Number(c.mods?.[chave] || 0)), 0);
 
 /** Penalidade na defesa contra um ataque (tipo do ataque, se é em área). */
-export function penalidadeDefesa(lista, { tipo, area = false } = {}) {
+export function penalidadeDefesa(lista, { tipo, area = false, limite = LIMITE } = {}) {
   let total = lista.reduce((acc, c) => acc + Number(c.mods?.todos || 0) + Math.min(0, Number(c.mods?.defesa || 0)), 0);
   if (lista.some((c) => c.regras?.desprevenido)) total -= 3;
   const caido = lista.some((c) => c.regras?.caido);
   if (caido && (tipo === 'cc' || area)) total -= 3;
-  total = Math.max(LIMITE, total);
+  total = Math.max(limite, total);
   if (caido && tipo === 'cd' && !area) total += 3; // cobertura parcial contra outros ataques à distância
   return total;
 }

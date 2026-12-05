@@ -365,14 +365,26 @@ export const findEfeito = (id) => BY_ID[id] || null;
 // item = { id: 'versatilidade', level, versateis: ['katon','suiton'],
 //          nivel1: { katon: 'canhao', suiton: 'canhao' }, efeitos: ['', 'suiton:nevoa', ...] }
 // ---------------------------------------------------------------------
-export const PODERES_VERSATEIS = ['ninpou', 'suiton', 'katon', 'doton', 'fuuton', 'raiton'];
+// Fuuinjutsu também pode ser versátil (pág. 242): funciona por técnicas — cada nível escolhido
+// para ele dá acesso a uma técnica de Fuuinjutsu daquele nível (ou menor).
+export const PODERES_VERSATEIS = ['ninpou', 'suiton', 'katon', 'doton', 'fuuton', 'raiton', 'fuuinjutsu'];
+export const nomeVersatil = (p) => (p === 'fuuinjutsu' ? 'Fuuinjutsu' : ELEMENTOS[p]?.nome || p);
 
 /** Expande a Versatilidade em dois "poderes virtuais" com efeitos por nível. */
 export function expandirVersatilidade(item) {
   const level = Number(item.level || 1);
-  const versateis = (Array.isArray(item.versateis) ? item.versateis : []).filter((p) => ELEMENTOS[p]).slice(0, 2);
+  const versateis = (Array.isArray(item.versateis) ? item.versateis : []).filter((p) => ELEMENTOS[p] || p === 'fuuinjutsu').slice(0, 2);
   const slots = Array.isArray(item.efeitos) ? item.efeitos : [];
   return versateis.map((poder) => {
+    if (poder === 'fuuinjutsu') {
+      // Fuuinjutsu versátil: guarda os NOMES das técnicas escolhidas (Nv 1 + níveis dele).
+      const tecnicas = [item.nivel1?.fuuinjutsu || 'Selo de Armazenamento'];
+      for (let i = 1; i < level; i += 1) {
+        const [p, ...resto] = String(slots[i] || '').split(':');
+        if (p === 'fuuinjutsu' && resto.length) tecnicas.push(resto.join(':'));
+      }
+      return { id: 'fuuinjutsu', level, versatil: true, tecnicas, efeitos: [], jutsus: [] };
+    }
     const efeitos = Array.from({ length: level }, (_, i) => {
       if (i === 0) return item.nivel1?.[poder] || 'canhao';
       const [p, id] = String(slots[i] || '').split(':');
@@ -392,7 +404,7 @@ export function validarVersatilidade(item) {
   for (let i = 3; i < level; i += 1) {
     if (donos[i] && donos[i] === donos[i - 1] && donos[i] === donos[i - 2]) problemas.push(`Nv ${i + 1}: depois de 2 níveis seguidos no mesmo poder, este precisa ser do outro.`);
   }
-  expandirVersatilidade(item).forEach((v) => {
+  expandirVersatilidade(item).filter((v) => v.id !== 'fuuinjutsu').forEach((v) => {
     validarEfeitos(v.id, v.efeitos, level).filter((p) => !p.startsWith('Escolha o efeito')).forEach((p) => problemas.push(`${ELEMENTOS[v.id].nome} versátil — ${p}`));
   });
   for (let i = 1; i < level; i += 1) if (!(item.efeitos || [])[i]) problemas.push(`Nv ${i + 1}: escolha o poder e o efeito.`);
