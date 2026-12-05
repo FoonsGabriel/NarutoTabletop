@@ -4,7 +4,8 @@ import { getEngine } from '../../../canvas/Spawn';
 import {
   ACTION_TYPES,
   actionsForRound,
-  applyTurnStartEffects,
+  efeitosDoTurno,
+  limparMarcasDeCena,
   freeSlots,
   initiativeBonus,
   rollTiebreak,
@@ -145,6 +146,7 @@ export default function CombatTracker({ roomId, playerId, isGM = false, onRoll }
     if (!window.confirm('Encerrar o combate? A fila de turnos será apagada.')) return;
     setBusy(true);
     await desfazerArmasSustentadas(combatants.map((c) => c.character_id).filter(Boolean));
+    await limparMarcasDeCena(roomId); // fim do combate = fim da cena (Kuchiyose, Kawarimi… valem de novo)
     await supabase.from('room_combat').delete().eq('room_id', roomId);
     await updateRoomCombat({ combat_active: false, combat_round: 0, combat_turn: null });
     setCombatants([]);
@@ -166,7 +168,7 @@ export default function CombatTracker({ roomId, playerId, isGM = false, onRoll }
     });
 
     // Início do turno: modos ativos descontam dreno e duração.
-    if (ok) setTurnLog(await applyTurnStartEffects(next.character_id));
+    if (ok) setTurnLog(await efeitosDoTurno(next.character_id));
     setBusy(false);
   };
 
@@ -219,7 +221,8 @@ export default function CombatTracker({ roomId, playerId, isGM = false, onRoll }
     const noMapa = (token) => !engine?.onActiveMap || engine.onActiveMap(token);
     const inCombat = (token) => combatants.some((c) => c.token_id === token.id || (token.character_id && c.character_id === token.character_id));
     setMapList((tokens || [])
-      .filter((token) => noMapa(token) && token.sprite?.mode !== 'prop' && token.character_id && byId[token.character_id] && !inCombat(token))
+      // Invocações e clones ficam de fora: agem no turno do dono (pág. 269).
+      .filter((token) => noMapa(token) && token.sprite?.mode !== 'prop' && token.character_id && byId[token.character_id] && !byId[token.character_id].attributes?.criatura && !token.is_clone && !inCombat(token))
       .map((token) => ({ token, character: byId[token.character_id] })));
   };
 
@@ -309,9 +312,12 @@ export default function CombatTracker({ roomId, playerId, isGM = false, onRoll }
         <p className="text-4xl">⚔️</p>
         <p className="text-sm text-zinc-400">Nenhum combate em andamento.</p>
         {isGM ? (
-          <button onClick={startCombat} disabled={busy} className="rounded-lg bg-red-600 px-5 py-2.5 text-sm font-black hover:bg-red-700 disabled:opacity-50">
-            Iniciar combate
-          </button>
+          <>
+            <button onClick={startCombat} disabled={busy} className="rounded-lg bg-red-600 px-5 py-2.5 text-sm font-black hover:bg-red-700 disabled:opacity-50">
+              Iniciar combate
+            </button>
+            <BotaoNovaCena roomId={roomId} />
+          </>
         ) : (
           <p className="text-xs text-zinc-500">Quando o Mestre iniciar, você rola sua iniciativa aqui.</p>
         )}
@@ -466,6 +472,7 @@ export default function CombatTracker({ roomId, playerId, isGM = false, onRoll }
           </form>
           <p className="text-[10px] text-zinc-600">Rola 1d8 + bônus. Um único teste pode valer para um grupo inteiro de inimigos.</p>
           <button onClick={endCombat} disabled={busy} className="w-full rounded border border-red-900 py-1.5 text-xs font-bold text-red-400 hover:bg-red-950/50 disabled:opacity-50">Encerrar combate</button>
+          <BotaoNovaCena roomId={roomId} />
         </div>
       )}
     </div>
@@ -543,6 +550,24 @@ function ActionPanel({ combatant, round, strict, enabled, isGM = false, onSave }
       )}
 
       {!enabled && <p className="text-[10px] text-zinc-600">Pelas regras, suas ações só podem ser usadas no seu turno.</p>}
+    </div>
+  );
+}
+
+/** 🎬 Nova cena (Mestre): técnicas "uma vez por cena" voltam a valer para todos. */
+function BotaoNovaCena({ roomId }) {
+  const [msg, setMsg] = useState('');
+  const clicar = async () => {
+    if (!window.confirm('Começar uma nova cena? Kuchiyose, Kawarimi e as outras técnicas "uma vez por cena" voltam a valer para todos.')) return;
+    const n = await limparMarcasDeCena(roomId);
+    setMsg(n ? `🎬 Nova cena: ${n} marca${n > 1 ? 's' : ''} de cena limpa${n > 1 ? 's' : ''}.` : '🎬 Nova cena: nada para limpar.');
+    setTimeout(() => setMsg(''), 4000);
+  };
+  return (
+    <div className="w-full text-center">
+      <button type="button" onClick={clicar} title="A cena mudou: libera de novo Kuchiyose, Kawarimi e técnicas de uma vez por cena"
+        className="w-full rounded border border-zinc-700 py-1.5 text-xs font-bold text-zinc-300 hover:bg-zinc-800">🎬 Nova cena</button>
+      {msg && <p className="mt-1 text-[10px] text-emerald-300">{msg}</p>}
     </div>
   );
 }

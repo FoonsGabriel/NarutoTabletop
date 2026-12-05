@@ -803,6 +803,10 @@ export default function Room() {
     }
   };
 
+  /** Invocação (Kuchiyose) ou clone: parceiro sem iniciativa própria, age no turno do dono (pág. 269). */
+  const ehParceiro = (token) => Boolean(token?.is_clone || token?.sprite?.clone
+    || engineRef.current?.characters?.[token?.character_id]?.attributes?.criatura);
+
   const isTokenInCombat = (token) =>
     combatants.some(
       (c) => c.token_id === token.id || (token.character_id && c.character_id === token.character_id)
@@ -813,6 +817,7 @@ export default function Room() {
    * registra no histórico e entra na fila de turnos ligado ao token.
    */
   const addTokenToCombat = async (token) => {
+    if (ehParceiro(token)) { alert('Invocações e clones não têm iniciativa: agem no turno de quem os criou (Comandar Parceiro, pág. 269).'); return; }
     const character = engineRef.current?.characters[token.character_id] ?? null;
     const name = character?.name || token.name || 'Token';
 
@@ -1142,7 +1147,7 @@ export default function Room() {
               </button>
             )}
 
-            {isGM && combatState.active && contextMenu.token.sprite?.mode !== 'prop' && !isTokenInCombat(contextMenu.token) && (
+            {isGM && combatState.active && contextMenu.token.sprite?.mode !== 'prop' && !isTokenInCombat(contextMenu.token) && !ehParceiro(contextMenu.token) && (
               <button
                 onClick={() => handleContextAction('combat')}
                 className="block w-full px-3 py-2 text-left text-sm text-amber-300 hover:bg-amber-950/40"

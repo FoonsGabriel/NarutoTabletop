@@ -71,6 +71,16 @@ export async function applyTurnStartEffects(characterId) {
     }
   }
 
+  // Bunshin (pág. 123): a técnica acaba quando não sobra nenhum clone ilusório no mapa.
+  if (modes.some((m) => /^Bunshin \(clones/i.test(m.name || ''))) {
+    const { count } = await supabase.from('map_tokens').select('id', { count: 'exact', head: true })
+      .eq('sprite->clone->>dono', characterId).eq('sprite->clone->>tipo', 'ilusorio');
+    if (!count) {
+      modes = modes.filter((m) => !/^Bunshin \(clones/i.test(m.name || ''));
+      regenLog.push(`${character.name}: Bunshin terminou (não sobrou nenhum clone).`);
+    }
+  }
+
   let hp = Number(character.hp_current || 0);
   let chakra = Number(character.chakra_current || 0);
   const remaining = [];
@@ -227,8 +237,20 @@ export async function passarTurno(roomId, turnoEsperado) {
     alert('Erro ao passar o turno: ' + error.message);
     return null;
   }
-  // Início do turno: modos ativos descontam dreno e duração.
-  return applyTurnStartEffects(proximo.character_id);
+  // Início do turno: modos ativos descontam dreno e duração (também das invocações dele).
+  return efeitosDoTurno(proximo.character_id);
+}
+
+/**
+ * Início do turno de alguém + das invocações dele (pág. 269: o parceiro age no turno
+ * do dono, então a duração dos modos do parceiro também conta nesse turno).
+ */
+export async function efeitosDoTurno(characterId) {
+  if (!characterId) return [];
+  const log = await applyTurnStartEffects(characterId);
+  const { data: parceiros } = await supabase.from('characters').select('id').eq('attributes->criatura->>invocador', characterId);
+  for (const p of parceiros || []) log.push(...await applyTurnStartEffects(p.id));
+  return log;
 }
 
 // ---------------------------------------------------------------------
@@ -270,4 +292,23 @@ export function divisorDoGrupo(actions, round, titularId, parceiroIds) {
     return usouPadrao(st) || !fora.includes(id);
   }).length;
   return Math.max(1, conta);
+}
+
+// ---------------------------------------------------------------------
+// Fim da cena: técnicas "uma vez por cena" (Kuchiyose, Kawarimi, Kinobori…) voltam a valer.
+// Acontece ao encerrar o combate ou quando o Mestre clica em "Nova cena".
+// ---------------------------------------------------------------------
+const ehMarcaDeCena = (m) => Boolean(m?.cena || m?.kawarimi || /\(cena\)|nesta cena/i.test(m?.name || ''));
+
+export async function limparMarcasDeCena(roomId) {
+  const { data: fichas } = await supabase.from('characters').select('id, active_modes').eq('room_id', roomId);
+  let total = 0;
+  for (const f of fichas || []) {
+    const modos = normalizeModes(f.active_modes);
+    const resto = modos.filter((m) => !ehMarcaDeCena(m));
+    if (resto.length === modos.length) continue;
+    total += modos.length - resto.length;
+    await supabase.from('characters').update({ active_modes: resto }).eq('id', f.id);
+  }
+  return total;
 }
