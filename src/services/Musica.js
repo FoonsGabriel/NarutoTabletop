@@ -199,6 +199,12 @@ export function aplicarMusica(musica) {
       sincronizarETocar();
     }
   }, { once: true });
+  // Música que acabou de começar (o Mestre apertou agora): toca já, sem esperar o arquivo
+  // carregar o começo — antes parecia atrasado. Quem entra depois espera para cair no ponto certo.
+  if (Date.now() - Number(atual.startedAt || 0) < 3000) {
+    el.volume = alvoVolume();
+    el.play().then(() => { bloqueado = false; startProgressLoop(); avisar(); }).catch(() => { /* tenta de novo no loadedmetadata */ });
+  }
 
   el.addEventListener('ended', () => {
     if (audio === el && !el.loop) {

@@ -113,8 +113,10 @@ export default function MusicPanel({ roomId }) {
     if (tocando === faixa.url) parar();
   };
 
-  const Linha = ({ faixa, removivel }) => (
-    <li className={`flex items-center gap-1 rounded border px-2 py-1 text-xs ${tocando === faixa.url ? 'border-orange-600 bg-orange-950/40' : 'border-zinc-800 bg-zinc-900'}`}>
+  // Função comum (não componente): antes era recriada como componente novo a cada atualização
+  // da barra de tempo (~4×/s), e o clique se perdia no meio — tinha que apertar 2–3 vezes.
+  const linha = ({ faixa, removivel, chave }) => (
+    <li key={chave} className={`flex items-center gap-1 rounded border px-2 py-1 text-xs ${tocando === faixa.url ? 'border-orange-600 bg-orange-950/40' : 'border-zinc-800 bg-zinc-900'}`}>
       <button type="button" onClick={() => (tocando === faixa.url ? parar() : tocar(faixa))}
         className={`w-7 shrink-0 rounded py-0.5 font-bold ${tocando === faixa.url ? 'bg-orange-600 text-white' : 'bg-zinc-800 text-zinc-200 hover:bg-red-700'}`}
         title={tocando === faixa.url ? 'Parar' : 'Tocar para todos'}>
@@ -181,14 +183,14 @@ export default function MusicPanel({ roomId }) {
         return (
           <details key={key} open={key === 'Combate'} className="rounded border border-zinc-800">
             <summary className="cursor-pointer px-2 py-1 text-[11px] font-bold text-zinc-300">{label} <span className="font-normal text-zinc-500">({faixas.length})</span></summary>
-            <ul className="max-h-56 space-y-1 overflow-y-auto p-1">{faixas.map((f) => <Linha key={f.id} faixa={{ ...f, nome: f.titulo }} />)}</ul>
+            <ul className="max-h-56 space-y-1 overflow-y-auto p-1">{faixas.map((f) => linha({ faixa: { ...f, nome: f.titulo }, chave: f.id }))}</ul>
           </details>
         );
       })}
 
       <p className="text-[10px] text-zinc-500">Enviadas por você</p>
       {enviadas.length === 0 && <p className="text-[11px] text-zinc-600">Nenhuma ainda. Envie um mp3 do seu aparelho.</p>}
-      <ul className="max-h-48 space-y-1 overflow-y-auto">{enviadas.map((f) => <Linha key={f.id} faixa={f} removivel />)}</ul>
+      <ul className="max-h-48 space-y-1 overflow-y-auto">{enviadas.map((f) => linha({ faixa: f, removivel: true, chave: f.id }))}</ul>
 
       <input ref={fileRef} type="file" accept="audio/*,.mp3,.ogg,.m4a,.wav" className="hidden" onChange={enviar} />
       <button type="button" disabled={busy} onClick={() => fileRef.current?.click()} className="w-full rounded border border-zinc-700 py-1.5 text-xs font-bold text-zinc-200 hover:border-red-600 disabled:opacity-50">
