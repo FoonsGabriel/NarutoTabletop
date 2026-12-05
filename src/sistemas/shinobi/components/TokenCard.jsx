@@ -21,7 +21,9 @@ export default function TokenCard({ tokenData, engineRef, isGM, playerId, player
   }, []);
 
   const engine = engineRef.current;
-  const character = engine?.characters?.[tokenData.character_id] || null;
+  // Clone (págs. 76 e 123): mostra o card do dono, igualzinho — não dá para saber quem é o clone.
+  const clone = tokenData.sprite?.clone || null;
+  const character = engine?.characters?.[tokenData.character_id || clone?.dono] || null;
   const image = tokenData.sprite?.url || character?.avatar_url || tokenData.image_url || null;
 
   if (!character) {
@@ -31,6 +33,8 @@ export default function TokenCard({ tokenData, engineRef, isGM, playerId, player
   }
 
   const isOwner = Boolean(playerId) && character.owner_id === playerId;
+  // Só o dono e o Mestre sabem que é clone; e as ações do card (condições, cura) não valem para clone.
+  const souClone = Boolean(clone);
   const canSee = (key) => isGM || isOwner || engine?.hudPermitido?.(key, character.id);
   const seeDetails = isGM || isOwner;
   const hp = Number(character.hp_current ?? character.hp_max ?? 0);
@@ -45,7 +49,7 @@ export default function TokenCard({ tokenData, engineRef, isGM, playerId, player
     <CardShell
       onClose={onClose}
       image={image}
-      title={character.name}
+      title={souClone && (isGM || isOwner) ? `${character.name} 👥 clone` : character.name}
       subtitle={[character.rank, character.clan].filter(Boolean).join(' · ')}
       resumo={(
         <div className="flex gap-2 text-[10px] font-bold">
@@ -74,7 +78,7 @@ export default function TokenCard({ tokenData, engineRef, isGM, playerId, player
         </div>
       )}
       {isGM && <HudDoPersonagem engine={engine} roomId={roomId} characterId={character.id} />}
-      <CondicoesPanel character={character} engineRef={engineRef} roomId={roomId} isGM={isGM} canAct={seeDetails || Boolean(playerId)} playerName={playerName} playerId={playerId} />
+      {!(souClone && (isGM || isOwner)) && <CondicoesPanel character={character} engineRef={engineRef} roomId={roomId} isGM={isGM} canAct={seeDetails || Boolean(playerId)} playerName={playerName} playerId={playerId} />}
       {hp <= 0 && <p className="mt-1 text-[11px] font-bold text-red-400">{hp === 0 ? 'Fora de combate' : hp <= -21 ? 'Morto' : hp <= -11 ? 'Morrendo' : 'Inconsciente'}</p>}
     </CardShell>
   );
