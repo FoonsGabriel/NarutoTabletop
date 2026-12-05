@@ -42,6 +42,7 @@ import { missingPrereqs } from '../data/PreRequisitos';
 import { trackedUpdate } from '../../../services/Undo';
 import { useLiberacoes } from '../../../services/RegrasMesa';
 import { LiberacoesFicha, idsDosClas } from '../../../components/Liberacoes';
+import EnviarFicha from '../../../components/EnviarFicha.jsx';
 import VersoesSkinEditor from './VersoesSkinEditor';
 import { figuraAtualUrl } from '../../../canvas/VersoesSkin';
 import { jutsuList, jutsuParams, kikaichuuStatus } from '../services/Jutsus';
@@ -371,6 +372,12 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
   useEffect(() => { loadCharacter(); }, [loadCharacter]);
   // Fechou a ficha nova sem criar: volta para a ficha em uso.
   useEffect(() => { if (!expanded && criandoNova) setCriandoNova(false); }, [expanded, criandoNova]);
+  // Aceitou uma ficha enviada pelo Mestre: recarrega (pode ser a primeira ficha do jogador).
+  useEffect(() => {
+    const recarregar = () => { carregarFichasMesa(); loadCharacter(); };
+    window.addEventListener('vtt:ficha-recebida', recarregar);
+    return () => window.removeEventListener('vtt:ficha-recebida', recarregar);
+  }, [loadCharacter, carregarFichasMesa]);
 
   // Quando o Mestre altera Vitalidade/Chakra ou concede EXP/recompensas, a ficha aberta acompanha.
   useEffect(() => {
@@ -1389,6 +1396,9 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
             className="mt-1.5 inline-block text-[11px] font-bold text-zinc-500 underline-offset-2 hover:text-red-300 hover:underline">
             ➕ Criar outra ficha para esta mesa
           </button>
+        )}
+        {isGM && !foraDaMesa && character?.id && (!character.owner_id || character.owner_id === playerId) && (
+          <EnviarFicha ficha={character} roomId={roomId} />
         )}
         <div className="mt-3 flex gap-1.5">
           <button onClick={() => setExpanded(true)} className="flex-1 rounded border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm font-bold text-zinc-200 transition hover:border-red-600 hover:text-white">⤢ {character ? 'Abrir ficha completa' : 'Criar personagem'}</button>

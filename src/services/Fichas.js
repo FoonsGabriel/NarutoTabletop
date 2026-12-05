@@ -45,7 +45,7 @@ export async function listarMinhasFichas(playerId, sistema) {
 
 /** Pedidos que eu fiz (para mostrar "aguardando o Mestre"). */
 export async function meusPedidos(playerId) {
-  const { data, error } = await supabase.from('pedidos_ficha').select('*').eq('player_id', playerId);
+  const { data, error } = await supabase.from('pedidos_ficha').select('*').eq('player_id', playerId).neq('modo', 'envio');
   if (error) throw error;
   return data || [];
 }
@@ -71,7 +71,7 @@ export async function cancelarPedido(pedidoId) {
 export async function pedidosPendentes(roomIds) {
   const ids = [].concat(roomIds).filter(Boolean);
   if (!ids.length) return [];
-  const { data, error } = await supabase.from('pedidos_ficha').select('*').in('room_id', ids).eq('status', 'pendente');
+  const { data, error } = await supabase.from('pedidos_ficha').select('*').in('room_id', ids).eq('status', 'pendente').neq('modo', 'envio');
   if (error) throw error;
   return data || [];
 }
@@ -123,4 +123,68 @@ export async function minhasMesas(playerId, sistema) {
   if (error) throw error;
   return (data || []).filter((m) => m?.rooms && (m.rooms.sistema || 'shinobi') === sistema)
     .map((m) => ({ ...m.rooms, role: m.role }));
+}
+
+// ---------------------------------------------------------------------
+// Mestre envia uma ficha para um jogador (pedidos_ficha com modo 'envio').
+//  - player_id = quem RECEBE. O jogador aceita → vira o dono, a ficha aparece
+//    em "Minhas fichas" e continua na mesa (é a original). O Mestre segue editando.
+//  - Recusar → a ficha continua com o Mestre.
+// ---------------------------------------------------------------------
+
+/** Jogadores da mesa (menos o Mestre), para escolher a quem enviar. */
+export async function jogadoresDaMesa(roomId) {
+  const { data: membros, error } = await supabase.from('room_members').select('player_id, role').eq('room_id', roomId);
+  if (error) throw error;
+  const ids = (membros || []).filter((m) => m.role !== 'gm').map((m) => m.player_id);
+  if (!ids.length) return [];
+  const { data: nomes, error: e2 } = await supabase.from('players').select('id, username').in('id', ids);
+  if (e2) throw e2;
+  return (nomes || []).map((p) => ({ id: p.id, nome: p.username })).sort((a, b) => a.nome.localeCompare(b.nome));
+}
+
+/** Envio ainda esperando resposta desta ficha (no máximo um por vez). */
+export async function envioPendente(characterId) {
+  const { data, error } = await supabase.from('pedidos_ficha').select('*')
+    .eq('character_id', characterId).eq('modo', 'envio').eq('status', 'pendente');
+  if (error) throw error;
+  return data?.[0] || null;
+}
+
+export async function enviarFicha({ ficha, roomId, jogador }) {
+  // Trocar de jogador: o envio anterior desta ficha é cancelado.
+  await supabase.from('pedidos_ficha').delete().eq('character_id', ficha.id).eq('modo', 'envio').eq('status', 'pendente');
+  const { error } = await supabase.from('pedidos_ficha').insert({
+    room_id: roomId, character_id: ficha.id, player_id: jogador.id, player_name: jogador.nome,
+    ficha_nome: ficha.name || null, modo: 'envio', status: 'pendente',
+  });
+  if (error) throw error;
+}
+
+/** Fichas que o Mestre mandou para mim e ainda não respondi. */
+export async function fichasRecebidas(playerId) {
+  const { data, error } = await supabase.from('pedidos_ficha').select('*')
+    .eq('player_id', playerId).eq('modo', 'envio').eq('status', 'pendente');
+  if (error) throw error;
+  return data || [];
+}
+
+export async function aceitarEnvio(pedido) {
+  const { data: ficha, error } = await supabase.from('characters').select('id, attributes').eq('id', pedido.character_id).maybeSingle();
+  if (error) throw error;
+  if (!ficha) {
+    await supabase.from('pedidos_ficha').delete().eq('id', pedido.id);
+    throw new Error('O Mestre apagou esta ficha.');
+  }
+  const attributes = { ...(ficha.attributes || {}), ficha_salva: true, sistema: ficha.attributes?.sistema || 'shinobi' };
+  const { error: e2 } = await supabase.from('characters')
+    .update({ owner_id: pedido.player_id, is_npc: false, attributes }).eq('id', ficha.id);
+  if (e2) throw e2;
+  const { error: e3 } = await supabase.from('pedidos_ficha').update({ status: 'aceito' }).eq('id', pedido.id);
+  if (e3) throw e3;
+}
+
+export async function recusarEnvio(pedido) {
+  const { error } = await supabase.from('pedidos_ficha').update({ status: 'negado' }).eq('id', pedido.id);
+  if (error) throw error;
 }

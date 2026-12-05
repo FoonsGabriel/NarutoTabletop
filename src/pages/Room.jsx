@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import BarraTopo from '../components/BarraTopo.jsx';
+import FichasRecebidas from '../components/FichasRecebidas.jsx';
 import BarraFerramentas from '../components/BarraFerramentas.jsx';
 import { useParams, useNavigate } from 'react-router-dom';
 import { supabase } from '../services/supabase/client';
@@ -846,6 +847,11 @@ export default function Room() {
           onSair={() => navigate(`/lobby/${sistemaDaMesa(roomData)}`)}
         />
       </div>
+
+      {/* Fichas que o Mestre enviou para este jogador (aceitar/recusar). */}
+      {!live && !isGM && (
+        <FichasRecebidas playerId={playerId} flutuante onAceita={() => window.dispatchEvent(new Event('vtt:ficha-recebida'))} />
+      )}
 
       {/* Mapa (os painéis ficam por cima dele) */}
       <div className="relative flex flex-1 overflow-hidden">
