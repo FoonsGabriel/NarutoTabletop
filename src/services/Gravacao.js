@@ -20,8 +20,20 @@ import {
   personagensDaLive, colunasLive,
 } from './Live';
 
-const TIPOS = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
-const VIDEO_BPS = 5_000_000; // ~5 Mbps: boa qualidade em 1080p, ~2,2 GB por hora
+// Formato: MP4 (H.264) primeiro — a placa de vídeo do PC faz o trabalho (leve até em PC fraco) e o
+// arquivo fica menor; sem suporte, WebM (VP9, depois VP8). O tamanho vem da qualidade escolhida.
+const TIPOS = [
+  'video/mp4;codecs=avc1,opus', 'video/mp4;codecs=avc1,mp4a.40.2',
+  'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm',
+];
+const tipoVideo = () => (podeGravar() ? TIPOS.find((t) => window.MediaRecorder.isTypeSupported(t)) || '' : '');
+const extensao = () => (tipoVideo().startsWith('video/mp4') ? 'mp4' : 'webm');
+// Qualidade (⚙️ Ajustes): bitrate do vídeo. Mapa de RPG mexe pouco, então comprime bem.
+export const QUALIDADES = {
+  leve: { rotulo: 'Leve', bps: 1_500_000, explica: '~0,7 GB por hora' },
+  normal: { rotulo: 'Normal', bps: 3_000_000, explica: '~1,4 GB por hora' },
+  alta: { rotulo: 'Alta', bps: 5_000_000, explica: '~2,3 GB por hora' },
+};
 const AUDIO_BPS = 128_000;
 const W = 1920;
 const H = 1080;
@@ -50,7 +62,10 @@ const mudar = (novo) => { estado = { ...estado, ...novo }; ouvintes.forEach((fn)
 //  - abertura: cartaz de abertura (~5 s) com Sessão Zero, nome da mesa e data.
 //  - vinheta: cartaz de encerramento (~4 s) ao parar.
 // ---------------------------------------------------------------------------------------------
-const AJUSTES_PADRAO = { nevoaJogador: true, abertura: true, vinheta: true };
+//  - cinema: enquanto grava, some o que é de jogo no mapa (nomes, barras, quadrados de caminho e
+//    de alcance, avisos) — pedido do Gabriel, 05/12.
+//  - qualidade: leve · normal · alta (tamanho do arquivo).
+const AJUSTES_PADRAO = { nevoaJogador: true, abertura: true, vinheta: true, cinema: true, qualidade: 'normal' };
 let ajustes = (() => {
   try { return { ...AJUSTES_PADRAO, ...JSON.parse(localStorage.getItem('ajustesGravacao') || '{}') }; } catch { return { ...AJUSTES_PADRAO }; }
 })();
@@ -73,14 +88,16 @@ export function onGravacao(fn) { ouvintes.add(fn); fn(estado); return () => ouvi
 const nomeArquivo = () => {
   const d = new Date();
   const dois = (n) => String(n).padStart(2, '0');
-  return `Sessao-${d.getFullYear()}-${dois(d.getMonth() + 1)}-${dois(d.getDate())}_${dois(d.getHours())}h${dois(d.getMinutes())}.webm`;
+  return `Sessao-${d.getFullYear()}-${dois(d.getMonth() + 1)}-${dois(d.getDate())}_${dois(d.getHours())}h${dois(d.getMinutes())}.${extensao()}`;
 };
 
 async function escolherArquivo() {
   if (!salvaDireto()) return null;
   return window.showSaveFilePicker({
     suggestedName: nomeArquivo(),
-    types: [{ description: 'Vídeo WebM', accept: { 'video/webm': ['.webm'] } }],
+    types: extensao() === 'mp4'
+      ? [{ description: 'Vídeo MP4', accept: { 'video/mp4': ['.mp4'] } }]
+      : [{ description: 'Vídeo WebM', accept: { 'video/webm': ['.webm'] } }],
   });
 }
 
@@ -172,8 +189,9 @@ export async function pararGravacao() {
 // ---------------------------------------------------------------------------------------------
 async function comecar({ arquivo, modo, video, audio, aviso = '', aoParar }) {
   const final = new MediaStream([video, ...(audio ? [audio] : [])]);
-  const mimeType = TIPOS.find((t) => window.MediaRecorder.isTypeSupported(t)) || '';
-  const rec = new window.MediaRecorder(final, { mimeType, videoBitsPerSecond: VIDEO_BPS, audioBitsPerSecond: AUDIO_BPS });
+  const mimeType = tipoVideo();
+  const bps = (QUALIDADES[ajustes.qualidade] || QUALIDADES.normal).bps;
+  const rec = new window.MediaRecorder(final, { mimeType, videoBitsPerSecond: bps, audioBitsPerSecond: AUDIO_BPS });
 
   const escrita = arquivo ? await arquivo.createWritable() : null;
   const pedacos = [];
@@ -193,7 +211,7 @@ async function comecar({ arquivo, modo, video, audio, aviso = '', aoParar }) {
         await fila;
         try { await escrita.close(); } catch (e) { erro = erro || `Falha ao fechar o arquivo: ${e.message}`; }
       } else if (pedacos.length) {
-        const url = URL.createObjectURL(new Blob(pedacos, { type: 'video/webm' }));
+        const url = URL.createObjectURL(new Blob(pedacos, { type: mimeType.split(';')[0] || 'video/webm' }));
         const a = document.createElement('a');
         a.href = url; a.download = nomeArquivo();
         document.body.appendChild(a); a.click(); a.remove();

@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import {
   onGravacao, podeGravar, podeGravarQualquerTela, gravarTelaLive,
   qualquerTelaPasso1, qualquerTelaPasso2, cancelarEscolha, pararGravacao,
-  onAjustesGravacao, mudarAjustesGravacao,
+  onAjustesGravacao, mudarAjustesGravacao, QUALIDADES, estadoGravacao,
 } from '../services/Gravacao';
 
 /** ⚙️ Ajustes da gravação: valem já (até no meio da gravação) e ficam guardados. */
@@ -22,6 +22,15 @@ function AjustesGravacao() {
       {opcao('nevoaJogador', 'Névoa como os jogadores veem', 'No vídeo, o que está na névoa fica escondido. Desmarque para mostrar o que você (Mestre) vê.')}
       {opcao('abertura', 'Abertura', 'Começa com 5 s de cartaz: Sessão Zero, nome da mesa e data.')}
       {opcao('vinheta', 'Vinheta no fim', 'Ao parar, 4 s de encerramento antes de salvar.')}
+      {opcao('cinema', '🎬 Modo cinema', 'Enquanto grava, somem do mapa os nomes, as barras e os quadrados de caminho e de alcance. Tudo continua funcionando.')}
+      <label className="mt-1 block rounded p-1.5">
+        <b className="block text-xs text-zinc-100">Qualidade do vídeo</b>
+        <span className="text-[11px] text-zinc-400">Menor = arquivo menor e mais leve para o PC.{estadoGravacao().estado === 'gravando' ? ' Vale na próxima gravação.' : ''}</span>
+        <select value={a.qualidade || 'normal'} onChange={(e) => mudarAjustesGravacao({ qualidade: e.target.value })}
+          className="mt-1 w-full rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs text-zinc-100">
+          {Object.entries(QUALIDADES).map(([k, q]) => <option key={k} value={k}>{q.rotulo} ({q.explica})</option>)}
+        </select>
+      </label>
     </div>
   );
 }

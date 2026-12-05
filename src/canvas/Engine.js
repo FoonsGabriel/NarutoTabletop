@@ -641,6 +641,20 @@ export class CanvasEngine {
     tocarEfeito(this, visual, tokenId);
   }
 
+  /**
+   * 🎬 Modo cinema (pedido do Gabriel, 05/12): enquanto grava, o mapa fica com cara de filme —
+   * somem nomes, barras, quadrados de caminho/alcance, zona de perigo e avisos. Tudo continua
+   * funcionando (só fica invisível); números de dano e efeitos continuam aparecendo.
+   */
+  setCinema(on) {
+    const liga = Boolean(on);
+    if (this.cinema === liga) return;
+    this.cinema = liga;
+    const camadas = [this.planner?.layer, this.planner?.labelLayer, this.targeting?.area, this.targeting?.arc, this.dangerZone?.layer];
+    camadas.forEach((c) => { if (c && !c.destroyed) c.alpha = liga ? 0 : 1; });
+    Object.values(this.tokens || {}).forEach((t) => t?.refreshHud?.());
+  }
+
   showFloatingText(tokenId, text, color = 0xff4444) {
     const token = this.tokens[tokenId];
     if (!token || !this.hudLayer) return;

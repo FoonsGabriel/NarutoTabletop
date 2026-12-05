@@ -483,7 +483,8 @@ export class Token {
       return;
     }
 
-    const show = (key) => this.engine.canSeeHud(key, this.data.character_id);
+    // 🎬 Modo cinema (gravando): nomes e barras somem; auras e efeitos continuam.
+    const show = (key) => !this.engine.cinema && this.engine.canSeeHud(key, this.data.character_id);
     const character = this.getCharacter();
 
     const hp = this.getHp();

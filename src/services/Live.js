@@ -104,8 +104,11 @@ export function svgRachaduras(etapa) {
 
 /** Personagens dos jogadores na mesa (não NPC, dono que não é o Mestre, sem invocações). */
 export function personagensDaLive(engine, gmId) {
-  return Object.values(engine?.characters || {})
-    .filter((c) => c && !c.is_npc && c.owner_id && c.owner_id !== gmId && !c.attributes?.criatura)
+  const todos = Object.values(engine?.characters || {}).filter((c) => c && !c.is_npc && !c.attributes?.criatura && !c.attributes?.npc);
+  let lista = todos.filter((c) => c.owner_id && c.owner_id !== gmId);
+  // Fichas ainda com o Mestre (ex.: fichas padrão antes de o jogador aceitar): mostra as que estão no mapa.
+  if (!lista.length) lista = todos;
+  return lista
     .map((c) => ({
       id: c.id, dono: c.owner_id, nome: c.name, retrato: c.avatar_url || `https://api.dicebear.com/7.x/adventurer/png?seed=${c.id}`,
       vida: Number(c.hp_current ?? 0), vidaMax: Math.max(1, Number(c.hp_max ?? 1)),

@@ -23,7 +23,7 @@ import { sistemaDaMesa } from '../sistemas/Sistemas';
 import DiceRollerAnimation from '../components/DiceRollerAnimation.jsx';
 import CamerasMesa from '../components/CamerasMesa.jsx';
 import TelaLive from '../components/TelaLive.jsx';
-import { definirNomeMesa } from '../services/Gravacao';
+import { definirNomeMesa, onGravacao, onAjustesGravacao } from '../services/Gravacao';
 import MedirConexao from '../components/MedirConexao.jsx';
 import { lerLayoutLive } from '../services/Live';
 import { initUndo } from '../services/Undo';
@@ -823,6 +823,17 @@ export default function Room() {
       contextMenu.token.name ||
       'Token'
     : '';
+
+  // 🎬 Modo cinema: enquanto grava (e o ajuste está ligado), o mapa esconde nomes, barras e quadrados.
+  useEffect(() => {
+    let gravando = false;
+    let cinema = true;
+    const aplicar = () => engineRef.current?.setCinema?.(gravando && cinema);
+    const tira1 = onGravacao((g) => { gravando = g.estado === 'gravando'; aplicar(); });
+    const tira2 = onAjustesGravacao((a) => { cinema = a.cinema !== false; aplicar(); });
+    const t = setInterval(aplicar, 2000); // a mesa pode ter sido (re)criada depois
+    return () => { tira1(); tira2(); clearInterval(t); engineRef.current?.setCinema?.(false); };
+  }, []);
 
   return (
     <div className="relative flex h-[100dvh] w-screen flex-col overflow-hidden bg-zinc-950 text-zinc-50">
