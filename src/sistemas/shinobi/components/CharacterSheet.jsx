@@ -422,7 +422,7 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
   const ganho = data.exp_ganho || {};
   const evolucao = ['atributos', 'pericias', 'poderes'].some((k) => Number(ganho[k] || 0) > 0);
   // Liberações do Mestre (Regras da mesa): pontos a mais, nível de poder acima do NC, clãs e poderes de outro clã.
-  const { liberados: liberadosRegras, extras, pedidos: pedidosLiberacao, regras: regrasLiberar, gmId: gmDaMesa } = useLiberacoes(foraDaMesa ? null : (character?.room_id || roomId), character?.id);
+  const { liberados: liberadosRegras, extras, pedidos: pedidosLiberacao, regras: regrasLiberar, gmId: gmDaMesa } = useLiberacoes(character?.room_id || (foraDaMesa ? null : roomId), character?.id); // ficha de uma mesa usa as liberações dela, mesmo aberta em Minhas fichas
   const bonus = extras.pontos;
   // Os pontos dados pelo Mestre contam como pontos da criação (precisam ser gastos como os outros).
   const ATTR_BASE = ATTRIBUTE_POINTS + bonus.atributos;
@@ -1213,7 +1213,7 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
               <span className="text-[10px] bg-amber-900/80 px-2 py-0.5 rounded font-black text-amber-100">REGRAS LIVRES</span>
             </div>
           )}
-          {character?.id && !foraDaMesa && (
+          {character?.id && (character.room_id || !foraDaMesa) && (
             <LiberacoesFicha roomId={character.room_id || roomId} gmId={gmDaMesa || roomInfo?.gm_id} isGM={isGM} character={character}
               regras={regrasLiberar} pedidos={pedidosLiberacao} liberaveis={liberaveisSistema} />
           )}
