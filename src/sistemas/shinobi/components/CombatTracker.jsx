@@ -121,9 +121,29 @@ export default function CombatTracker({ roomId, playerId, isGM = false, onRoll }
     setBusy(false);
   };
 
+  // Fim do combate: armas do Criar Arma que não são sólidas (sustentadas, pág. 95) somem,
+  // junto com o modo que as mantinha. Armas sólidas (Doton, Jiton…) ficam.
+  const desfazerArmasSustentadas = async (ids) => {
+    if (!ids.length) return;
+    const { data: fichas } = await supabase.from('characters').select('id, attributes, active_modes').in('id', [...new Set(ids)]);
+    for (const f of fichas || []) {
+      const eq = f.attributes?.equipment || {};
+      const criadas = (eq.weapons || []).filter((w) => w?.criada && !w.criada.solida);
+      if (!criadas.length) continue;
+      const modos = new Set(criadas.map((w) => w.criada.modoId));
+      const uids = new Set(criadas.map((w) => w.uid));
+      const attributes = { ...f.attributes, equipment: { ...eq,
+        weapons: (eq.weapons || []).filter((w) => !uids.has(w.uid)),
+        nasMaos: (eq.nasMaos || []).filter((u) => !uids.has(u)) } };
+      const active_modes = (Array.isArray(f.active_modes) ? f.active_modes : []).filter((m) => !modos.has(m.id));
+      await supabase.from('characters').update({ attributes, active_modes }).eq('id', f.id);
+    }
+  };
+
   const endCombat = async () => {
     if (!window.confirm('Encerrar o combate? A fila de turnos será apagada.')) return;
     setBusy(true);
+    await desfazerArmasSustentadas(combatants.map((c) => c.character_id).filter(Boolean));
     await supabase.from('room_combat').delete().eq('room_id', roomId);
     await updateRoomCombat({ combat_active: false, combat_round: 0, combat_turn: null });
     setCombatants([]);
