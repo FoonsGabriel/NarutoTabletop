@@ -3,13 +3,18 @@ import { createPortal } from 'react-dom';
 import {
   onGravacao, podeGravar, podeGravarQualquerTela, gravarTelaLive,
   qualquerTelaPasso1, qualquerTelaPasso2, cancelarEscolha, pararGravacao,
-  onAjustesGravacao, mudarAjustesGravacao, QUALIDADES, estadoGravacao,
+  onAjustesGravacao, mudarAjustesGravacao, QUALIDADES, DESTINOS, estadoGravacao,
 } from '../services/Gravacao';
+import { conectarYoutube, desconectarYoutube, onYoutube } from '../services/YouTube';
 
 /** ⚙️ Ajustes da gravação: valem já (até no meio da gravação) e ficam guardados. */
 function AjustesGravacao() {
   const [a, setA] = useState({});
+  const [yt, setYt] = useState({});
+  const [ytErro, setYtErro] = useState('');
   useEffect(() => onAjustesGravacao(setA), []);
+  useEffect(() => onYoutube(setYt), []);
+  const conectar = async () => { setYtErro(''); try { await conectarYoutube(); } catch (e) { setYtErro(e.message); } };
   const opcao = (chave, titulo, explica) => (
     <label className="flex cursor-pointer items-start gap-2 rounded p-1.5 hover:bg-zinc-800">
       <input type="checkbox" className="mt-0.5" checked={Boolean(a[chave])} onChange={(e) => mudarAjustesGravacao({ [chave]: e.target.checked })} />
@@ -23,6 +28,31 @@ function AjustesGravacao() {
       {opcao('abertura', 'Abertura', 'Começa com 5 s de cartaz: Sessão Zero, nome da mesa e data.')}
       {opcao('vinheta', 'Vinheta no fim', 'Ao parar, 4 s de encerramento antes de salvar.')}
       {opcao('cinema', '🎬 Modo cinema', 'Enquanto grava, somem do mapa os nomes, as barras e os quadrados de caminho e de alcance. Tudo continua funcionando.')}
+      <label className="mt-1 block rounded p-1.5">
+        <b className="block text-xs text-zinc-100">📺 Onde salvar o vídeo</b>
+        <select value={a.destino || 'pc'} onChange={(e) => mudarAjustesGravacao({ destino: e.target.value })}
+          className="mt-1 w-full rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs text-zinc-100">
+          {Object.entries(DESTINOS).map(([k, r]) => <option key={k} value={k}>{r}</option>)}
+        </select>
+      </label>
+      {(a.destino === 'youtube' || a.destino === 'ambos') && (
+        <div className="rounded bg-zinc-900 p-1.5 text-[11px] text-zinc-300">
+          {!yt.configurado && <p className="text-amber-300">O YouTube ainda não foi configurado no site (falta o ID do Google no .env.local).</p>}
+          {yt.configurado && (yt.conectado
+            ? <p>✅ YouTube conectado · <button type="button" onClick={desconectarYoutube} className="underline">desconectar</button></p>
+            : <button type="button" onClick={conectar} className="rounded bg-red-700 px-2 py-1 font-bold text-white hover:bg-red-600">Conectar YouTube</button>)}
+          {ytErro && <p className="mt-1 text-red-300">{ytErro}</p>}
+          <label className="mt-1 block">Quem vê o vídeo
+            <select value={a.privacidade || 'unlisted'} onChange={(e) => mudarAjustesGravacao({ privacidade: e.target.value })}
+              className="mt-0.5 w-full rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-xs text-zinc-100">
+              <option value="unlisted">Não listado (só quem tem o link)</option>
+              <option value="private">Privado (só você)</option>
+              <option value="public">Público</option>
+            </select>
+          </label>
+          <p className="mt-1 text-zinc-500">O vídeo vai subindo enquanto grava, na mesma qualidade. Ao parar, espere terminar o envio antes de fechar a aba.</p>
+        </div>
+      )}
       <label className="mt-1 block rounded p-1.5">
         <b className="block text-xs text-zinc-100">Qualidade do vídeo</b>
         <span className="text-[11px] text-zinc-400">Menor = arquivo menor e mais leve para o PC.{estadoGravacao().estado === 'gravando' ? ' Vale na próxima gravação.' : ''}</span>

@@ -1,0 +1,179 @@
+/**
+ * 📺 Enviar a gravação para o YouTube enquanto grava (pedido do Gabriel, 05/12).
+ *
+ * Como funciona:
+ *  1. O Mestre clica em "Conectar YouTube" (login do Google, permissão só de ENVIAR vídeos).
+ *  2. Ao começar a gravar, o site abre um "envio em partes" (upload resumível) no canal.
+ *  3. A cada ~8 MB gravados, manda o pedaço. O vídeo NÃO fica guardado no PC (a não ser que o
+ *     Mestre escolha "PC e YouTube"). A qualidade é a mesma do arquivo: mandar em partes não
+ *     muda nada no vídeo.
+ *  4. Ao parar, manda o último pedaço e o YouTube processa o vídeo (aparece no canal).
+ *
+ * Precisa de VITE_GOOGLE_CLIENT_ID no .env.local (ID público do "cliente OAuth" do Google Cloud,
+ * com a YouTube Data API ligada). Não é senha: pode ficar no site.
+ */
+
+const CLIENT_ID = import.meta.env?.VITE_GOOGLE_CLIENT_ID || '';
+const ESCOPO = 'https://www.googleapis.com/auth/youtube.upload';
+const PEDACO = 8 * 1024 * 1024; // múltiplo de 256 KB (exigência do Google)
+
+export const youtubeConfigurado = () => Boolean(CLIENT_ID);
+
+let token = '';
+let expiraEm = 0;
+let clienteToken = null;
+let pendente = null; // { resolve, reject }
+const ouvintes = new Set();
+const avisar = () => ouvintes.forEach((fn) => fn(estadoYoutube()));
+
+export const estadoYoutube = () => ({ configurado: youtubeConfigurado(), conectado: Boolean(token) && Date.now() < expiraEm });
+export function onYoutube(fn) { ouvintes.add(fn); fn(estadoYoutube()); return () => ouvintes.delete(fn); }
+
+function carregarGoogle() {
+  if (window.google?.accounts?.oauth2) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = 'https://accounts.google.com/gsi/client';
+    s.async = true;
+    s.onload = () => resolve();
+    s.onerror = () => reject(new Error('Não deu para carregar o login do Google.'));
+    document.head.appendChild(s);
+  });
+}
+
+/** Login do Google (abre a janelinha). `silencioso`: renova sem perguntar de novo, se der. */
+export async function conectarYoutube({ silencioso = false } = {}) {
+  if (!CLIENT_ID) throw new Error('Falta configurar o YouTube (VITE_GOOGLE_CLIENT_ID).');
+  await carregarGoogle();
+  if (!clienteToken) {
+    clienteToken = window.google.accounts.oauth2.initTokenClient({
+      client_id: CLIENT_ID,
+      scope: ESCOPO,
+      callback: (resp) => {
+        const p = pendente; pendente = null;
+        if (resp?.access_token) {
+          token = resp.access_token;
+          expiraEm = Date.now() + (Number(resp.expires_in || 3600) - 60) * 1000;
+          avisar();
+          p?.resolve(token);
+        } else p?.reject(new Error(resp?.error_description || resp?.error || 'Login do Google cancelado.'));
+      },
+      error_callback: (err) => { const p = pendente; pendente = null; p?.reject(new Error(err?.message || 'Login do Google cancelado.')); },
+    });
+  }
+  return new Promise((resolve, reject) => {
+    pendente = { resolve, reject };
+    clienteToken.requestAccessToken({ prompt: silencioso ? '' : 'consent' });
+  });
+}
+
+export function desconectarYoutube() {
+  if (token && window.google?.accounts?.oauth2) window.google.accounts.oauth2.revoke(token, () => {});
+  token = ''; expiraEm = 0; avisar();
+}
+
+async function tokenValido() {
+  if (token && Date.now() < expiraEm - 5 * 60 * 1000) return token;
+  return conectarYoutube({ silencioso: true }); // a gravação pode durar horas: o login vale ~1 h
+}
+
+const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Abre o envio no canal. Devolve { adicionar(blob), finalizar() → { id, url } , enviadoMB() }.
+ * `privacidade`: 'unlisted' (não listado) · 'private' · 'public'.
+ */
+export async function criarEnvioYoutube({ titulo, descricao = '', privacidade = 'unlisted', tipo = 'video/webm' }) {
+  const t = await tokenValido();
+  const resp = await fetch('https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${t}`,
+      'Content-Type': 'application/json; charset=UTF-8',
+      'X-Upload-Content-Type': tipo,
+    },
+    body: JSON.stringify({
+      snippet: { title: titulo.slice(0, 100), description: descricao, categoryId: '20' }, // 20 = Jogos
+      status: { privacyStatus: privacidade, selfDeclaredMadeForKids: false },
+    }),
+  });
+  const sessao = resp.headers.get('Location');
+  if (!resp.ok || !sessao) {
+    const txt = await resp.text().catch(() => '');
+    throw new Error(`O YouTube não abriu o envio (${resp.status}). ${/quota/i.test(txt) ? 'Limite diário do YouTube atingido.' : ''}`.trim());
+  }
+
+  const fila = [];       // pedaços gravados ainda não enviados
+  let naFila = 0;        // bytes na fila
+  let enviado = 0;       // bytes já aceitos pelo YouTube
+  let fechando = false;
+  let erroFinal = null;
+  let resultado = null;
+  let trabalhando = null;
+
+  const mandar = async (blob, ultimo) => {
+    const fim = enviado + blob.size - 1;
+    const total = ultimo ? String(enviado + blob.size) : '*';
+    for (let tentativa = 0; ; tentativa += 1) {
+      try {
+        const tk = await tokenValido();
+        const r = await fetch(sessao, {
+          method: 'PUT',
+          headers: { Authorization: `Bearer ${tk}`, 'Content-Range': blob.size ? `bytes ${enviado}-${fim}/${total}` : `bytes */${total}` },
+          body: blob,
+        });
+        if (r.status === 308 || r.ok) {
+          enviado += blob.size;
+          if (r.ok) resultado = await r.json().catch(() => ({}));
+          return;
+        }
+        if (r.status >= 400 && r.status < 500 && r.status !== 408 && r.status !== 429) {
+          throw Object.assign(new Error(`O YouTube recusou o pedaço (${r.status}).`), { fatal: true });
+        }
+      } catch (e) {
+        if (e.fatal || tentativa >= 8) throw e;
+      }
+      await esperar(Math.min(30_000, 1000 * 2 ** tentativa)); // internet caiu: tenta de novo
+    }
+  };
+
+  const tirar = (n) => {
+    const partes = [];
+    let falta = n;
+    while (falta > 0 && fila.length) {
+      const b = fila[0];
+      if (b.size <= falta) { partes.push(fila.shift()); falta -= b.size; } else { partes.push(b.slice(0, falta)); fila[0] = b.slice(falta); falta = 0; }
+    }
+    const blob = new Blob(partes, { type: tipo });
+    naFila -= blob.size;
+    return blob;
+  };
+
+  const trabalhar = async () => {
+    try {
+      while (naFila >= PEDACO) await mandar(tirar(PEDACO), false);
+      if (fechando) await mandar(tirar(naFila), true);
+    } catch (e) { erroFinal = e; }
+    trabalhando = null;
+  };
+  const acordar = () => { if (!trabalhando) trabalhando = trabalhar(); return trabalhando; };
+
+  return {
+    adicionar(blob) {
+      if (!blob?.size || erroFinal) return;
+      fila.push(blob); naFila += blob.size;
+      if (naFila >= PEDACO) acordar();
+    },
+    enviadoMB: () => Math.round(enviado / 1024 / 1024),
+    naFilaMB: () => Math.round(naFila / 1024 / 1024),
+    erro: () => erroFinal,
+    async finalizar() {
+      fechando = true;
+      while (trabalhando) await trabalhando; // espera o pedaço em andamento
+      if (!erroFinal) await acordar();
+      if (erroFinal) throw erroFinal;
+      const id = resultado?.id;
+      return { id, url: id ? `https://youtu.be/${id}` : '' };
+    },
+  };
+}
