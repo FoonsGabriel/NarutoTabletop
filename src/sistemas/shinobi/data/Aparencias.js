@@ -10,9 +10,9 @@
 
 const BASE = '/sprites';
 
-// Altura padrão no mapa (em blocos): criança (genin) 1.8 · adulto 2.6.
+// Altura padrão no mapa (em blocos): criança (genin) 1.8 · adulto 2.2 (as imagens são cortadas rente ao corpo: a altura do desenho = esta altura).
 export const ALTURA_CRIANCA = 1.8;
-export const ALTURA_ADULTO = 2.6;
+export const ALTURA_ADULTO = 2.2;
 
 export const APARENCIAS_PADRAO = {
   jogador: { url: `${BASE}/Genin-Padrao.png`, heightCells: ALTURA_CRIANCA },

@@ -80,7 +80,7 @@ export default function AppearanceEditor({ value, onChange, isProp = false }) {
           </label>
           {!isProp && (
             <div className="flex gap-1">
-              {[['Criança', ALTURA_CRIANCA], ['Adulto', ALTURA_ADULTO], ['Grandalhão', 3.2]].map(([label, h]) => (
+              {[['Criança', ALTURA_CRIANCA], ['Adulto', ALTURA_ADULTO], ['Grandalhão', 2.7]].map(([label, h]) => (
                 <button key={label} type="button" onClick={() => update({ heightCells: h })}
                   className={`flex-1 rounded border px-1 py-1 text-[10px] font-bold ${Math.abs(height - h) < 0.05 ? 'border-orange-500 bg-orange-950/50 text-orange-200' : 'border-zinc-700 text-zinc-400 hover:text-white'}`}>
                   {label} {h}
