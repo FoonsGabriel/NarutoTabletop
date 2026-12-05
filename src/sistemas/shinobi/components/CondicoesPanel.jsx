@@ -3,7 +3,7 @@ import { supabase } from '../../../services/supabase/client';
 import { trackedUpdate } from '../../../services/Undo';
 import { rollDice } from '../../../services/Rolls';
 import { uid } from '../../../services/Uid';
-import { normalizeModes } from '../services/Combat';
+import { normalizeModes, actionsForRound, freeSlots, useAction as registrarAcao, juntarAcoes } from '../services/Combat';
 import { CONDICOES, findCondicao, novaCondicao } from '../data/Condicoes';
 
 const ehSangramento = (m) => /^(sangrando|morrendo)/i.test(m.name || '');
@@ -11,10 +11,11 @@ const ehSangramento = (m) => /^(sangrando|morrendo)/i.test(m.name || '');
 /**
  * Condições prejudiciais no card do token (págs. 275–278).
  *  - Mestre: aplica e tira condições (com duração em turnos, ou até tirar).
- *  - Todos que veem o card: rolam a estabilização de quem sangra
- *    (Vigor dif 18 da própria vítima, ou Medicina dif 16 de quem ajuda).
+ *  - Estabilizar quem sangra (pág. 278): Vigor dif 18 é da própria vítima (o dono dela rola);
+ *    Medicina dif 16 é de quem ajuda — o jogador ajuda com o PRÓPRIO personagem, gastando a
+ *    ação Padrão dele no combate. O Mestre escolhe qualquer um.
  */
-export default function CondicoesPanel({ character, engineRef, roomId, isGM, canAct, playerName }) {
+export default function CondicoesPanel({ character, engineRef, roomId, isGM, canAct, playerName, playerId }) {
   const [escolha, setEscolha] = useState('');
   const [turnos, setTurnos] = useState('');
   const [ajudante, setAjudante] = useState('');
@@ -26,9 +27,11 @@ export default function CondicoesPanel({ character, engineRef, roomId, isGM, can
   const sangramentos = modes.filter(ehSangramento);
   const info = escolha ? findCondicao(escolha) : null;
 
-  // Quem pode ajudar com Medicina: fichas no mapa (maior Medicina primeiro).
+  // Quem pode ajudar com Medicina: o Mestre escolhe qualquer ficha; o jogador, só as dele.
+  const ehDaVitima = isGM || (playerId && character.owner_id === playerId);
   const medicos = Object.values(engineRef.current?.characters || {})
-    .filter((c) => c.id !== character.id)
+    .filter((c) => c.id !== character.id && !c.attributes?.criatura)
+    .filter((c) => isGM || (playerId && c.owner_id === playerId))
     .map((c) => ({ id: c.id, nome: c.name, medicina: Number(c.attributes?.skill_totals?.medicina || 0) }))
     .sort((a, b) => b.medicina - a.medicina);
 
@@ -66,6 +69,20 @@ export default function CondicoesPanel({ character, engineRef, roomId, isGM, can
       ? Number(character.attributes?.attributes?.vigor ?? character.attributes?.npc?.atributos?.vigor ?? 0)
       : Number(medico?.medicina || 0);
     const dif = tipo === 'vigor' ? 18 : 16;
+    // Medicina é ação Padrão de quem ajuda (pág. 278): no combate com regras do livro, só no turno dele.
+    if (tipo === 'medicina' && medico) {
+      const { data: sala } = await supabase.from('rooms').select('combat_active, combat_round, combat_turn, combat_strict').eq('id', roomId).single();
+      if (sala?.combat_active && sala.combat_strict !== false) {
+        const { data: linha } = await supabase.from('room_combat').select('id, actions').eq('room_id', roomId).eq('character_id', medico.id).maybeSingle();
+        if (linha) {
+          if (linha.id !== sala.combat_turn) { setAviso(`Primeiros socorros gastam a ação Padrão: só no turno de ${medico.nome}.`); return; }
+          const estado = actionsForRound(linha.actions, sala.combat_round);
+          const next = registrarAcao('padrao', estado, true);
+          if (!next || !freeSlots(estado).includes('padrao')) { setAviso(`${medico.nome} já usou a ação Padrão nesta rodada.`); return; }
+          await supabase.from('room_combat').update({ actions: juntarAcoes(linha.actions, sala.combat_round, null, next) }).eq('id', linha.id);
+        }
+      }
+    }
     const dados = rollDice(2, 8);
     const total = dados[0] + dados[1] + precisao;
     const soma = dados[0] + dados[1];
@@ -105,14 +122,14 @@ export default function CondicoesPanel({ character, engineRef, roomId, isGM, can
         </div>
       )}
 
-      {sangramentos.length > 0 && canAct && (
+      {sangramentos.length > 0 && canAct && (ehDaVitima || medicos.length > 0) && (
         <div className="space-y-1">
           <p className="font-bold text-red-300">🩸 Sangrando ×{sangramentos.length}: estabilizar</p>
           <div className="flex gap-1">
-            <button type="button" disabled={busy} onClick={() => estabilizar('vigor')} className="flex-1 rounded border border-red-800 px-1 py-1 font-bold text-red-200 hover:bg-red-950/50" title="Teste de Vigor da vítima, dificuldade 18 (reação no início do turno)">Vigor 18</button>
-            <button type="button" disabled={busy || !medicos.length} onClick={() => estabilizar('medicina')} className="flex-1 rounded border border-emerald-800 px-1 py-1 font-bold text-emerald-200 hover:bg-emerald-950/50" title="Teste de Medicina de quem ajuda, dificuldade 16 (ação Padrão)">Medicina 16</button>
+            {ehDaVitima && <button type="button" disabled={busy} onClick={() => estabilizar('vigor')} className="flex-1 rounded border border-red-800 px-1 py-1 font-bold text-red-200 hover:bg-red-950/50" title="Teste de Vigor da vítima, dificuldade 18 (reação no início do turno)">Vigor 18</button>}
+            {medicos.length > 0 && <button type="button" disabled={busy} onClick={() => estabilizar('medicina')} className="flex-1 rounded border border-emerald-800 px-1 py-1 font-bold text-emerald-200 hover:bg-emerald-950/50" title="Primeiros socorros: teste de Medicina de quem ajuda, dificuldade 16 (gasta a ação Padrão dele)">{isGM ? 'Medicina 16' : `🩹 ${medicos.find((m) => m.id === ajudante)?.nome || medicos[0].nome} ajuda (Medicina 16)`}</button>}
           </div>
-          {medicos.length > 0 && (
+          {medicos.length > 1 && (
             <select value={ajudante} onChange={(e) => setAjudante(e.target.value)} className="w-full rounded border border-zinc-700 bg-zinc-950 px-1 py-0.5 text-[11px]">
               {medicos.map((m) => <option key={m.id} value={m.id}>Quem ajuda: {m.nome} (Medicina {m.medicina})</option>)}
             </select>

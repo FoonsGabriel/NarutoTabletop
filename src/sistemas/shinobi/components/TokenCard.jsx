@@ -74,7 +74,7 @@ export default function TokenCard({ tokenData, engineRef, isGM, playerId, player
         </div>
       )}
       {isGM && <HudDoPersonagem engine={engine} roomId={roomId} characterId={character.id} />}
-      <CondicoesPanel character={character} engineRef={engineRef} roomId={roomId} isGM={isGM} canAct={seeDetails || Boolean(playerId)} playerName={playerName} />
+      <CondicoesPanel character={character} engineRef={engineRef} roomId={roomId} isGM={isGM} canAct={seeDetails || Boolean(playerId)} playerName={playerName} playerId={playerId} />
       {hp <= 0 && <p className="mt-1 text-[11px] font-bold text-red-400">{hp === 0 ? 'Fora de combate' : hp <= -21 ? 'Morto' : hp <= -11 ? 'Morrendo' : 'Inconsciente'}</p>}
     </CardShell>
   );
