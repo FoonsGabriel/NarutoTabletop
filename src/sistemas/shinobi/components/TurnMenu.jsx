@@ -48,7 +48,12 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
   const [busy, setBusy] = useState(false);
   const [minimized, setMinimized] = useState(false);
   const [controlando, setControlando] = useState(false); // (Mestre) assumiu o turno de um jogador
-  const [agindoId, setAgindoId] = useState(null);         // invocação (parceiro) agindo agora; null = o titular
+  const [agindoId, setAgindoId] = useState(null);
+  // (Mestre) ataques dos inimigos: rolagem escondida e/ou o Mestre aprova o dano antes de entrar.
+  const lerPref = (k, padrao) => { try { const v = localStorage.getItem(k); return v === null ? padrao : v === '1'; } catch { return padrao; } };
+  const [segredoMestre, setSegredoMestre] = useState(() => lerPref('vtt_gm_secreto', true));
+  const [aprovarMestre, setAprovarMestre] = useState(() => lerPref('vtt_gm_aprovar', true));
+  const mudarPref = (k, set) => (v) => { set(v); try { localStorage.setItem(k, v ? '1' : '0'); } catch { /* ignore */ } };         // invocação (parceiro) agindo agora; null = o titular
   const channelRef = useRef(null);
 
   // ---------- Quem age agora ----------
@@ -85,6 +90,10 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
 
   // Personagem de jogador: no turno dele, o Mestre só vê; age só se clicar em "Controlar personagem".
   const ehDeJogador = Boolean(actor && !actor.is_npc && actor.owner_id && actor.owner_id !== playerId);
+  // Inimigo/NPC na mão do Mestre (não um jogador que ele está controlando).
+  const doMestre = Boolean(isGM && actor && !ehDeJogador);
+  const secreto = doMestre && segredoMestre;
+  const aprovar = doMestre && aprovarMestre;
   // Invocação agindo: quem manda é o dono de quem invocou (pág. 269).
   const donoTitular = agindoId ? engineRef.current?.characters?.[currentCombatant?.character_id]?.owner_id : actor?.owner_id;
   const canAct = Boolean(actor && combatState.active && (actor.owner_id === playerId || donoTitular === playerId || (isGM && (!ehDeJogador || controlando))));
@@ -498,7 +507,7 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
     const playing = playAnim({ from: actorTokenId, to: [target.token.id], ...fxFor({ tipo: attack.modo.tipo, arma: attack.arma }), hit: [res.hit] });
     const label = `Ataque: ${attack.nome} → ${target.character.name}`;
     if (!res.kawarimi) {
-      const row = buildRollRow({ roomId, playerId, playerName, label, sides: 8, dice: res.attackDice, modifier: situation.modo.precisao });
+      const row = buildRollRow({ roomId, playerId, playerName, label, sides: 8, dice: res.attackDice, modifier: situation.modo.precisao, isSecret: secreto });
       onTriggerRoll?.({ label, formula: row.formula, sides: 8, rolls: res.attackDice, finalResult: row.total, playerName: row.player_name });
       await supabase.from('room_rolls').insert(row);
     }
@@ -528,10 +537,14 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
       setResult({ ...full, applied: true, reason: `${res.reason} Era um clone: desfez-se.` });
     } else if (!res.hit) {
       broadcastFx({ tokenId: target.token.id, text: res.kawarimi ? 'Kawarimi!' : res.falhaCritica ? 'Falha crítica!' : usedDefense === 'esquiva' ? 'Esquivou!' : usedDefense === 'bloqueio' ? 'Bloqueou!' : 'Antecipou!', color: 0xd4d4d8 });
-      await postChat(`${actor.name} atacou ${target.character.name} com ${attack.nome}: ${res.reason}`);
+      await postChat(`${actor.name} atacou ${target.character.name} com ${attack.nome}: ${secreto ? (res.kawarimi ? res.reason : 'errou.') : res.reason}`);
       setResult({ ...full, applied: true });
+    } else if (aprovar) {
+      // O Mestre vê o resultado e decide se o dano entra (pode ajustar ou anular).
+      setPending((list) => [...list, { ...full, doMestre: true, secreto }]);
+      setResult({ ...full, applied: false, aguardandoMestre: true });
     } else if (autoDamage || isGM) {
-      await postChat(`${actor.name} atacou ${target.character.name} com ${attack.nome}: ${res.reason} Grau ${res.grau}.`);
+      await postChat(`${actor.name} atacou ${target.character.name} com ${attack.nome}: ${secreto ? 'acertou' : `${res.reason} Grau ${res.grau}`}.`);
       const update = await applyResult(full);
       if (opcoes.misericordia && alvoIndefeso) await testeMisericordia(target.character);
       setResult({ ...full, applied: Boolean(update), hpAfter: update?.hpAfter });
@@ -605,9 +618,12 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
   const resolvePending = async (item, dano) => {
     setPending((list) => list.filter((p) => p.id !== item.id));
     if (dano === null) {
-      await postChat(`O Mestre anulou o dano de ${item.attackerName} em ${item.targetName}.`);
+      await postChat(item.doMestre
+        ? `${item.attackerName} atacou ${item.targetName} com ${item.weapon}: sem efeito.`
+        : `O Mestre anulou o dano de ${item.attackerName} em ${item.targetName}.`);
       return;
     }
+    if (item.doMestre) await postChat(`${item.attackerName} atacou ${item.targetName} com ${item.weapon}: ${item.secreto ? 'acertou' : `${item.reason} Grau ${item.grau}`}.`);
     await applyResult({ ...item, dano });
   };
 
@@ -673,6 +689,14 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
                   {ACTION_TYPES[slot].label}
                 </span>
               ))}
+              {doMestre && (
+                <>
+                  <button type="button" onClick={() => mudarPref('vtt_gm_secreto', setSegredoMestre)(!segredoMestre)} title="Rolagens dos inimigos: escondidas (os jogadores só veem acertou/errou e o dano) ou públicas"
+                    className={`ml-1 rounded border px-1.5 py-0.5 text-[9px] font-bold ${segredoMestre ? 'border-amber-700 text-amber-300' : 'border-zinc-700 text-zinc-400'}`}>{segredoMestre ? '🔒 Secreto' : '👁 Público'}</button>
+                  <button type="button" onClick={() => mudarPref('vtt_gm_aprovar', setAprovarMestre)(!aprovarMestre)} title="Dano dos inimigos: você aprova (pode ajustar ou anular) antes de entrar, ou entra direto"
+                    className={`ml-1 rounded border px-1.5 py-0.5 text-[9px] font-bold ${aprovarMestre ? 'border-amber-700 text-amber-300' : 'border-zinc-700 text-zinc-400'}`}>{aprovarMestre ? '✋ Eu aprovo' : '⚡ Direto'}</button>
+                </>
+              )}
               {isGM && (
                 <button type="button" onClick={toggleAutoDamage} title="Quando um jogador acerta: o dano entra sozinho ou você confirma antes"
                   className={`ml-1 rounded border px-1.5 py-0.5 text-[9px] font-bold ${autoDamage ? 'border-emerald-700 text-emerald-300' : 'border-amber-700 text-amber-300'}`}>
@@ -788,6 +812,8 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
                 currentCombatant={currentCombatant}
                 onActionsSaved={salvarAcoes}
                 divisorDano={divisorDano}
+                secreto={secreto}
+                segurarDano={aprovar ? (o) => setPending((list) => [...list, { ...o, doMestre: true, secreto }]) : null}
                 onTriggerRoll={onTriggerRoll}
                 applyResult={applyResult}
                 postChat={postChat}
@@ -878,7 +904,7 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
                   {!result.kawarimi && <p className="text-xs text-zinc-400">Dados [{result.attackDice.join(', ')}] → {result.attackTotal}</p>}
                   <p className="text-sm font-bold">{result.reason}</p>
                   {result.hit && <p className="mt-1 text-lg">Grau {result.grau}: <b className="text-red-300">{result.dano}</b> de dano</p>}
-                  {result.hit && !result.applied && <p className="text-xs text-amber-300">Aguardando o Mestre confirmar o dano.</p>}
+                  {result.hit && !result.applied && <p className="text-xs text-amber-300">{result.aguardandoMestre ? 'Confirme ou anule o dano no cartão laranja (canto de cima).' : 'Aguardando o Mestre confirmar o dano.'}</p>}
                   {result.hit && result.applied && result.hpAfter != null && <p className="text-xs text-zinc-400">{result.targetName} ficou com {result.hpAfter} de Vitalidade.</p>}
                 </div>
                 <button type="button" onClick={resetFlow} className="w-full rounded-lg bg-zinc-800 py-2 text-sm font-bold hover:bg-zinc-700">OK</button>

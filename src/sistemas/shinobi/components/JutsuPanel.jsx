@@ -40,7 +40,7 @@ const FICA_ATIVO = new Set(['energizar', 'criar_arma', 'afiar', 'arma_eletrica',
 export default function JutsuPanel({
   inicial = null, // { key }: jutsu escolhido no "Usar" da ficha → já abre nele
   roomId, playerId, playerName, actor, profile, engineRef, actorTokenId, actionState, strict, isGM, autoDamage,
-  currentCombatant, onActionsSaved, divisorDano = 1, onTriggerRoll, applyResult, postChat, broadcastFx, sendPending, isFlanked, askDefense, quemDefende, playAnim, onClose,
+  currentCombatant, onActionsSaved, divisorDano = 1, secreto = false, segurarDano = null, onTriggerRoll, applyResult, postChat, broadcastFx, sendPending, isFlanked, askDefense, quemDefende, playAnim, onClose,
 }) {
   const jutsus = useMemo(() => jutsuList(actor), [actor]);
   // Técnica de clã: o selo do clã aparece em cima de quem usou (todos veem).
@@ -626,7 +626,7 @@ export default function JutsuPanel({
     // 15–16 é sempre sucesso e 2–3 sempre falha (pág. 250).
     const resistiu = !semResistencia && (soma >= 15 || (soma > 3 && total >= dif));
     const label = `${alvo.name} resiste a ${jutsu.nome} (Inteligência)`;
-    const row = buildRollRow({ roomId, playerId, playerName, label, sides: 8, dice: dados, modifier: precisao });
+    const row = buildRollRow({ roomId, playerId, playerName, label, sides: 8, dice: dados, modifier: precisao, isSecret: secreto });
     onTriggerRoll?.({ label, formula: row.formula, sides: 8, rolls: dados, finalResult: row.total, playerName: row.player_name });
     await supabase.from('room_rolls').insert(row);
     carimbarCla(jutsu);
@@ -743,7 +743,7 @@ export default function JutsuPanel({
 
     const dice = rollDice(2, 8);
     const label = `${jutsu.nome} (Nv ${nivel})`;
-    const row = buildRollRow({ roomId, playerId, playerName, label, sides: 8, dice, modifier: modo.precisao });
+    const row = buildRollRow({ roomId, playerId, playerName, label, sides: 8, dice, modifier: modo.precisao, isSecret: secreto });
     onTriggerRoll?.({ label, formula: row.formula, sides: 8, rolls: dice, finalResult: row.total, playerName: row.player_name });
     await supabase.from('room_rolls').insert(row);
     carimbarCla(jutsu);
@@ -809,6 +809,10 @@ export default function JutsuPanel({
       }
       if (!o.hit) {
         broadcastFx({ tokenId: o.targetTokenId, text: o.falhaCritica ? 'Falha crítica!' : o.defense === 'esquiva' ? 'Esquivou!' : o.defense === 'bloqueio' ? 'Bloqueou!' : 'Antecipou!', color: 0xd4d4d8 });
+      } else if (segurarDano) {
+        segurarDano(o); // o Mestre aprova (ou anula) o dano no cartão laranja
+        o.applied = false;
+        o.extra = `${o.extra || ''} · Mestre decidindo o dano`;
       } else if (autoDamage || isGM) {
         const update = await applyResult(o);
         o.hpAfter = update?.hpAfter;
@@ -855,9 +859,11 @@ export default function JutsuPanel({
       explosao += ` Dano colateral em ${actor.name}: −${params.dano} (Vitalidade ${before} → ${after}).`;
     }
 
-    const resumo = outcomes.map((o) => `${o.targetName}: ${o.hit ? `${o.reason}${o.dano ? ` Grau ${o.grau} → ${o.dano}` : ''}${o.drenar ? ` · drena ${o.drenar} de chakra` : ''}${o.extra}` : o.reason}`).join(' | ');
+    const resumo = secreto
+      ? outcomes.map((o) => `${o.targetName}: ${o.hit ? 'acertou' : 'errou'}${o.clone ? ' (era um clone)' : ''}`).join(' | ')
+      : outcomes.map((o) => `${o.targetName}: ${o.hit ? `${o.reason}${o.dano ? ` Grau ${o.grau} → ${o.dano}` : ''}${o.drenar ? ` · drena ${o.drenar} de chakra` : ''}${o.extra}` : o.reason}`).join(' | ');
     const comboTxt = comboJutsu ? ` Combo com ${comboJutsu.nome}: soma o efeito dele (${comboJutsu.efeito.resumo || comboJutsu.efeito.nome}); resistências separadas.` : '';
-    await postChat(`🌀 ${actor.name} usou ${jutsu.nome}${comboJutsu ? ` + ${comboJutsu.efeito.nome}` : ''} (Nv ${nivel}, ${params.custo} chakra): [${dice.join(', ')}]+${modo.precisao}. ${resumo}${comboTxt}${!autoDamage && !isGM && outcomes.some((o) => o.hit) ? ' (aguardando o Mestre)' : ''}${explosao}`);
+    await postChat(`🌀 ${actor.name} usou ${jutsu.nome}${comboJutsu ? ` + ${comboJutsu.efeito.nome}` : ''} (Nv ${nivel}, ${params.custo} chakra)${secreto ? '' : `: [${dice.join(', ')}]+${modo.precisao}`}. ${resumo}${comboTxt}${!autoDamage && !isGM && outcomes.some((o) => o.hit) ? ' (aguardando o Mestre)' : ''}${explosao}`);
     setResult({ dice, total: dice[0] + dice[1] + modo.precisao, outcomes });
     setStep('result');
     setBusy(false);
