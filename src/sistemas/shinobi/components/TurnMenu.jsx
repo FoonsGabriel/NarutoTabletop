@@ -49,6 +49,7 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
   const [minimized, setMinimized] = useState(false);
   const [controlando, setControlando] = useState(false); // (Mestre) assumiu o turno de um jogador
   const [agindoId, setAgindoId] = useState(null);
+  const [livre, setLivre] = useState(false); // jutsu fora do combate (sem turno nem ações)
   // (Mestre) ataques dos inimigos: rolagem escondida e/ou o Mestre aprova o dano antes de entrar.
   const lerPref = (k, padrao) => { try { const v = localStorage.getItem(k); return v === null ? padrao : v === '1'; } catch { return padrao; } };
   const [segredoMestre, setSegredoMestre] = useState(() => lerPref('vtt_gm_secreto', true));
@@ -61,6 +62,7 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
     let active = true;
     setControlando(false);
     setAgindoId(null);
+    setLivre(false);
     setStep('menu');
     setResult(null);
     setTarget(null);
@@ -96,7 +98,7 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
   const aprovar = doMestre && aprovarMestre;
   // Invocação agindo: quem manda é o dono de quem invocou (pág. 269).
   const donoTitular = agindoId ? engineRef.current?.characters?.[currentCombatant?.character_id]?.owner_id : actor?.owner_id;
-  const canAct = Boolean(actor && combatState.active && (actor.owner_id === playerId || donoTitular === playerId || (isGM && (!ehDeJogador || controlando))));
+  const canAct = Boolean(actor && (combatState.active || livre) && (actor.owner_id === playerId || donoTitular === playerId || (isGM && (!ehDeJogador || controlando))));
   // Agindo como clone sólido (Kage Bunshin etc., pág. 77): mesma ficha, −3 em todos os testes.
   const agindoClone = Boolean(agindoId && cloneDoToken(engineRef.current?.tokens?.[agindoId]?.data));
   const profile = useMemo(() => (actor ? (agindoClone ? perfilDeClone(combatProfile(actor)) : combatProfile(actor)) : null), [actor, agindoClone]);
@@ -122,7 +124,7 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
   const actionState = perdaPorCondicao(acoesAgora, limites);
   /** Salva as ações de quem está agindo (titular ou invocação) sem apagar as dos outros. */
   const titularNome = agindoId ? engineRef.current?.characters?.[titularId]?.name : actor?.name;
-  const salvarAcoes = (_combatant, next) => onActionsSaved(currentCombatant, juntarAcoes(currentCombatant?.actions, combatState.round, agindoId, next));
+  const salvarAcoes = (_combatant, next) => !currentCombatant || livre ? Promise.resolve() : onActionsSaved(currentCombatant, juntarAcoes(currentCombatant?.actions, combatState.round, agindoId, next));
   const divisorDano = divisorDoGrupo(currentCombatant?.actions, combatState.round, titularId, parceiros.map((p) => p.id));
   const alternarPadrao = (id) => {
     const fora = semPadraoDe(currentCombatant?.actions, combatState.round);
@@ -142,7 +144,7 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
   };
   const free = freeSlots(actionState);
   // Regras do livro valem para todos, inclusive o Mestre controlando inimigos.
-  const strict = Boolean(combatState.strict);
+  const strict = !livre && Boolean(combatState.strict); // fora do combate: sem ações nem turno
   const canStandard = (!strict || slotsFor('padrao', actionState) !== null) && !(strict && limites.semAtaque);
 
   // Botão "Usar" dos Jutsus conhecidos (ficha compacta): na vez deste personagem, abre o jutsu aqui.
@@ -158,6 +160,26 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
     window.addEventListener('vtt:usar-jutsu', ouvir);
     return () => window.removeEventListener('vtt:usar-jutsu', ouvir);
   }, [actor, canAct]);
+
+  // Fora do combate: "Usar" na ficha abre o jutsu aqui mesmo (animação, invocação, chakra), sem turno.
+  useEffect(() => {
+    if (combatState.active) return undefined;
+    const ouvir = async (e) => {
+      const ficha = engineRef.current?.characters?.[e.detail?.characterId];
+      if (!ficha || !(isGM || ficha.owner_id === playerId)) return;
+      e.detail.aceito = true;
+      const { data } = await supabase.from('characters').select('*').eq('id', ficha.id).single();
+      if (!data) return;
+      setActor(data);
+      setLivre(true);
+      setMinimized(false);
+      setJutsuPedido({ key: e.detail.key, n: Date.now() });
+      setStep('jutsus');
+    };
+    window.addEventListener('vtt:usar-jutsu', ouvir);
+    return () => window.removeEventListener('vtt:usar-jutsu', ouvir);
+  }, [combatState.active, isGM, playerId, engineRef]);
+  const sairLivre = () => { engineRef.current?.cancelTargeting(); setLivre(false); setActor(null); setStep('menu'); };
 
   // ---------- Configuração: o dano entra sozinho ou o Mestre confirma ----------
   useEffect(() => {
@@ -311,13 +333,14 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
 
   // ---------- Fluxo do ataque ----------
   const actorTokenId = useMemo(() => {
-    if (!currentCombatant) return null;
     const tokens = Object.values(engineRef.current?.tokens || {});
+    if (livre && actor) return tokens.find((t) => t.data.character_id === actor.id && !t.data.is_clone)?.data.id || null;
+    if (!currentCombatant) return null;
     if (agindoId && engineRef.current?.tokens?.[agindoId]) return agindoId; // clone: o próprio token
     if (agindoId) return tokens.find((t) => t.data.character_id === agindoId)?.data.id || null;
     if (currentCombatant.token_id) return currentCombatant.token_id;
     return tokens.find((t) => t.data.character_id === currentCombatant.character_id)?.data.id || null;
-  }, [currentCombatant, engineRef, agindoId]);
+  }, [currentCombatant, engineRef, agindoId, livre, actor?.id]);
 
   /**
    * Flanquear (pág. 263): atacante e um aliado em lados opostos do alvo, os dois colados nele.
@@ -678,7 +701,7 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
           {/* Cabeçalho */}
           <div className="flex items-center justify-between gap-2 border-b border-zinc-800 px-3 py-2">
             <div className="min-w-0">
-              <p className="text-[10px] font-bold uppercase tracking-wider text-amber-400">{agindoId ? `Turno de ${titularNome || ''} · agindo` : 'Turno de'}</p>
+              <p className="text-[10px] font-bold uppercase tracking-wider text-amber-400">{livre ? 'Fora do combate · jutsu de' : agindoId ? `Turno de ${titularNome || ''} · agindo` : 'Turno de'}</p>
               <p className="titulo-shinobi truncate text-xl leading-tight text-zinc-50">{actor.name}</p>
               <BarrasPersonagem actor={actor} />
               <NasMaos actor={actor} />
@@ -708,6 +731,7 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
                   className="ml-1 rounded border border-sky-700 px-1.5 py-0.5 text-[9px] font-bold text-sky-300">Devolver ao jogador</button>
               )}
               <button type="button" onClick={() => setMinimized(!minimized)} className="ml-1 px-1 text-zinc-400 hover:text-white" title={minimized ? 'Abrir' : 'Minimizar'}>{minimized ? '▲' : '▼'}</button>
+              {livre && <button type="button" onClick={sairLivre} className="ml-1 px-1 text-zinc-400 hover:text-white" title="Fechar">✕</button>}
             </div>
           </div>
 
@@ -808,7 +832,7 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
                 actionState={actionState}
                 strict={strict}
                 isGM={isGM}
-                autoDamage={autoDamage}
+                autoDamage={livre && !isGM ? false : autoDamage}
                 currentCombatant={currentCombatant}
                 onActionsSaved={salvarAcoes}
                 divisorDano={divisorDano}
@@ -828,6 +852,7 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
                   // Recarrega a ficha (chakra gasto, modos ativos).
                   const { data } = await supabase.from('characters').select('*').eq('id', actor.id).single();
                   if (data) setActor(data);
+                  if (livre) { sairLivre(); return; }
                   setStep('menu');
                 }}
               />
