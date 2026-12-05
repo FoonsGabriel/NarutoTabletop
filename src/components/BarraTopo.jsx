@@ -77,7 +77,7 @@ export default function BarraTopo({
         )}
         {!isGM && jogadoresGravam && (
           <span className="hidden md:block">
-            <BotaoGravar engineRef={engineRef} gmId={roomData?.gm_id} obterLayout={obterLayoutLive} />
+            <BotaoGravar engineRef={engineRef} gmId={roomData?.gm_id} obterLayout={obterLayoutLive} ehJogador />
           </span>
         )}
         {!isGM && liveTodos && saiuDaLive && (

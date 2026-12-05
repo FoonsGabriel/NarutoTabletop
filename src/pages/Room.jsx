@@ -871,6 +871,55 @@ export default function Room() {
     return () => { tira1(); tira2(); clearInterval(t); engineRef.current?.setCinema?.(false); };
   }, []);
 
+  // 🎥 Câmera do Mestre: o Mestre avisa para onde está olhando; o jogador que grava
+  // (liberado pelo Mestre) segue essa câmera no vídeo, como numa transmissão.
+  const jogadoresGravam = Boolean(roomData?.hud_settings?.jogadores_gravam);
+  useEffect(() => {
+    if (!id || !roomData || !jogadoresGravam) return undefined;
+    const canal = supabase.channel(`camera_mestre_${id}`, { config: { broadcast: { self: false } } });
+    let timer = null;
+    let raf = null;
+    const tiras = [];
+    if (isGM) {
+      let ultimo = '';
+      canal.subscribe();
+      timer = setInterval(() => {
+        const e = engineRef.current;
+        const v = e?.viewport;
+        if (!v || !e.app?.screen?.width) return;
+        const s = v.scale.x;
+        const cam = { cx: (e.app.screen.width / 2 - v.x) / s, cy: (e.app.screen.height / 2 - v.y) / s, w: e.app.screen.width / s };
+        const chave = `${Math.round(cam.cx)},${Math.round(cam.cy)},${Math.round(cam.w)}`;
+        if (chave === ultimo) return;
+        ultimo = chave;
+        canal.send({ type: 'broadcast', event: 'cam', payload: cam });
+      }, 250);
+    } else {
+      let alvo = null;
+      let gravando = false;
+      let seguir = true;
+      tiras.push(onGravacao((g) => { gravando = g.estado === 'gravando'; }));
+      tiras.push(onAjustesGravacao((a) => { seguir = a.seguirMestre !== false; }));
+      canal.on('broadcast', { event: 'cam' }, ({ payload }) => { alvo = payload; }).subscribe();
+      const passo = () => {
+        const e = engineRef.current;
+        const v = e?.viewport;
+        if (gravando && seguir && alvo && v && e.app?.screen?.width) {
+          // Desliza suave até a câmera do Mestre (o vídeo não "pula").
+          const sAlvo = e.app.screen.width / alvo.w;
+          const s = v.scale.x + (sAlvo - v.scale.x) * 0.15;
+          const cx = (e.app.screen.width / 2 - v.x) / v.scale.x;
+          const cy = (e.app.screen.height / 2 - v.y) / v.scale.x;
+          v.scale.set(s);
+          e.centerOn(cx + (alvo.cx - cx) * 0.15, cy + (alvo.cy - cy) * 0.15);
+        }
+        raf = requestAnimationFrame(passo);
+      };
+      raf = requestAnimationFrame(passo);
+    }
+    return () => { clearInterval(timer); cancelAnimationFrame(raf); tiras.forEach((t) => t()); supabase.removeChannel(canal); };
+  }, [id, isGM, jogadoresGravam, Boolean(roomData)]); // eslint-disable-line react-hooks/exhaustive-deps
+
   return (
     <div className="relative flex h-[100dvh] w-screen flex-col overflow-hidden bg-zinc-950 text-zinc-50">
 

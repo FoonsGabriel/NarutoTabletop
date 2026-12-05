@@ -70,7 +70,7 @@ const mudar = (novo) => { estado = { ...estado, ...novo }; ouvintes.forEach((fn)
 //    de alcance, avisos) — pedido do Gabriel, 05/12.
 //  - qualidade: leve · normal · alta (tamanho do arquivo).
 //  - destino: pc · youtube · ambos; privacidade do vídeo no YouTube: unlisted · private · public.
-const AJUSTES_PADRAO = { nevoaJogador: true, abertura: true, vinheta: true, cinema: true, qualidade: 'normal', destino: 'pc', privacidade: 'unlisted' };
+const AJUSTES_PADRAO = { seguirMestre: true, nevoaJogador: true, abertura: true, vinheta: true, cinema: true, qualidade: 'normal', destino: 'pc', privacidade: 'unlisted' };
 let ajustes = (() => {
   try { return { ...AJUSTES_PADRAO, ...JSON.parse(localStorage.getItem('ajustesGravacao') || '{}') }; } catch { return { ...AJUSTES_PADRAO }; }
 })();
