@@ -1,4 +1,5 @@
 import * as PIXI from 'pixi.js';
+import { areaDoToken, distanciaAreas } from './Footprint';
 
 // Mesmos valores do Engine.js (evita import circular).
 const GROUND_Z = -1e9;
@@ -39,10 +40,13 @@ export class TargetPicker {
     return { col: Math.floor(token.container.x / this.g), row: Math.floor(token.container.y / this.g) };
   }
 
+  /** Área ocupada (bichos grandes ocupam vários blocos — ver Footprint.js). */
+  areaOf(token) {
+    return areaDoToken(token, this.g, this.engine.characters);
+  }
+
   distanceBlocks(a, b) {
-    const ca = this.cellOf(a);
-    const cb = this.cellOf(b);
-    return Math.max(Math.abs(ca.col - cb.col), Math.abs(ca.row - cb.row));
+    return distanciaAreas(this.areaOf(a), this.areaOf(b));
   }
 
   /**
@@ -71,29 +75,31 @@ export class TargetPicker {
   drawArea() {
     const { attacker, rangeBlocks } = this.active;
     const g = this.g;
-    const c = this.cellOf(attacker);
+    const a = this.areaOf(attacker);
     this.area.clear();
+    const w = a.c1 - a.c0 + 1 + rangeBlocks * 2;
+    const h = a.r1 - a.r0 + 1 + rangeBlocks * 2;
 
     // Alcance grande: só o contorno (desenhar centenas de blocos pesa).
     if (rangeBlocks > 12) {
-      this.area.rect((c.col - rangeBlocks) * g, (c.row - rangeBlocks) * g, (rangeBlocks * 2 + 1) * g, (rangeBlocks * 2 + 1) * g);
+      this.area.rect((a.c0 - rangeBlocks) * g, (a.r0 - rangeBlocks) * g, w * g, h * g);
       this.area.fill({ color: 0xef4444, alpha: 0.1 });
       this.area.stroke({ width: 3, color: 0xef4444, alpha: 0.7 });
     } else {
-      for (let dc = -rangeBlocks; dc <= rangeBlocks; dc += 1) {
-        for (let dr = -rangeBlocks; dr <= rangeBlocks; dr += 1) {
-          if (!dc && !dr) continue;
-          this.area.rect((c.col + dc) * g + 3, (c.row + dr) * g + 3, g - 6, g - 6);
+      for (let col = a.c0 - rangeBlocks; col <= a.c1 + rangeBlocks; col += 1) {
+        for (let row = a.r0 - rangeBlocks; row <= a.r1 + rangeBlocks; row += 1) {
+          if (col >= a.c0 && col <= a.c1 && row >= a.r0 && row <= a.r1) continue; // o próprio corpo
+          this.area.rect(col * g + 3, row * g + 3, g - 6, g - 6);
         }
       }
       this.area.fill({ color: 0xef4444, alpha: 0.24 });
     }
 
-    // Alvos válidos ganham um quadrado amarelo.
+    // Alvos válidos ganham um contorno amarelo (a área inteira, nos bichos grandes).
     Object.values(this.engine.tokens).forEach((token) => {
       if (!this.isValid(token)) return;
-      const tc = this.cellOf(token);
-      this.area.rect(tc.col * g + 2, tc.row * g + 2, g - 4, g - 4);
+      const t = this.areaOf(token);
+      this.area.rect(t.c0 * g + 2, t.r0 * g + 2, (t.c1 - t.c0 + 1) * g - 4, (t.r1 - t.r0 + 1) * g - 4);
     });
     this.area.stroke({ width: 3, color: 0xfacc15, alpha: 0.9 });
 

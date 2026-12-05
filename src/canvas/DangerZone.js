@@ -1,4 +1,5 @@
 import * as PIXI from 'pixi.js';
+import { areaDoToken, celulasDaArea } from './Footprint';
 import { cellKey, deslocamentoBlocos, reachableCells } from '../sistemas/shinobi/services/Movement';
 import { combatProfile } from '../sistemas/shinobi/services/Attack';
 
@@ -70,7 +71,9 @@ export class DangerZone {
     all.forEach((token) => {
       if (token.mode === 'prop' && token.sprite?.blocks === false) return;
       const character = characters[token.data.character_id];
-      occupied.set(cellKey(this.cellOf(token)), token.mode === 'prop' ? 'prop' : character?.is_npc ? 'npc' : 'pc');
+      const quem = token.mode === 'prop' ? 'prop' : character?.is_npc ? 'npc' : 'pc';
+      const celulas = token.mode === 'prop' ? [this.cellOf(token)] : celulasDaArea(areaDoToken(token, this.g, characters));
+      celulas.forEach((c) => occupied.set(cellKey(c), quem));
     });
 
     const melee = new Set();

@@ -1,4 +1,5 @@
 import * as PIXI from 'pixi.js';
+import { areaDoToken, celulasDaArea } from './Footprint';
 import { cellKey, findPath, pathCost, reachableCells, METROS_POR_BLOCO } from '../sistemas/shinobi/services/Movement';
 
 // Mesmos valores do Engine.js (evita import circular).
@@ -74,11 +75,13 @@ export class MovePlanner {
     };
     Object.values(this.engine.tokens).forEach((token) => {
       if (token === movingToken) return;
-      const cell = this.cellAt(token.container.x, token.container.y);
       const isProp = token.mode === 'prop';
       // Itens de cenário bloqueiam, a menos que o Mestre desligue (sprite.blocks = false).
       if (isProp && token.sprite.blocks === false) return;
-      occupied.set(cellKey(cell), { prop: isProp, side: isProp ? null : side(token) });
+      // Bichos grandes ocupam vários blocos (Footprint.js).
+      const info = { prop: isProp, side: isProp ? null : side(token) };
+      const celulas = isProp ? [this.cellAt(token.container.x, token.container.y)] : celulasDaArea(areaDoToken(token, this.g, this.engine.characters));
+      celulas.forEach((cell) => occupied.set(cellKey(cell), info));
     });
     return { occupied, mySide: side(movingToken) };
   }
