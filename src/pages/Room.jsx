@@ -296,8 +296,11 @@ export default function Room() {
     // Mestre move tudo; jogador só move tokens ligados à própria ficha.
     engine.canMoveToken = (tokenData) => {
       if (gmMode) return true;
-      const owner = engine.characters[tokenData.character_id]?.owner_id;
-      return Boolean(owner) && owner === playerId;
+      const ficha = engine.characters[tokenData.character_id];
+      if (ficha?.owner_id && ficha.owner_id === playerId) return true;
+      // Invocação: quem controla é o dono de quem invocou.
+      const invocador = engine.characters[ficha?.attributes?.criatura?.invocador];
+      return Boolean(invocador?.owner_id) && invocador.owner_id === playerId;
     };
 
     // Movimento em blocos (págs. 255 e 262): no combate, quem está no turno anda até o

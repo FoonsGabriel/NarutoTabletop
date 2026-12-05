@@ -85,7 +85,9 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
 
   // Personagem de jogador: no turno dele, o Mestre só vê; age só se clicar em "Controlar personagem".
   const ehDeJogador = Boolean(actor && !actor.is_npc && actor.owner_id && actor.owner_id !== playerId);
-  const canAct = Boolean(actor && combatState.active && (actor.owner_id === playerId || (isGM && (!ehDeJogador || controlando))));
+  // Invocação agindo: quem manda é o dono de quem invocou (pág. 269).
+  const donoTitular = agindoId ? engineRef.current?.characters?.[currentCombatant?.character_id]?.owner_id : actor?.owner_id;
+  const canAct = Boolean(actor && combatState.active && (actor.owner_id === playerId || donoTitular === playerId || (isGM && (!ehDeJogador || controlando))));
   const profile = useMemo(() => (actor ? combatProfile(actor) : null), [actor]);
   // Condições prejudiciais do personagem do turno (págs. 275–278).
   const condicoes = useMemo(() => condicoesDe(actor), [actor]);

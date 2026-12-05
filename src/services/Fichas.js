@@ -180,6 +180,8 @@ export async function aceitarEnvio(pedido) {
   const { error: e2 } = await supabase.from('characters')
     .update({ owner_id: pedido.player_id, is_npc: false, attributes }).eq('id', ficha.id);
   if (e2) throw e2;
+  // As invocações (Kuchiyose) desta ficha vão junto para o jogador.
+  await supabase.from('characters').update({ owner_id: pedido.player_id }).eq('attributes->criatura->>invocador', ficha.id);
   const { error: e3 } = await supabase.from('pedidos_ficha').update({ status: 'aceito' }).eq('id', pedido.id);
   if (e3) throw e3;
 }
