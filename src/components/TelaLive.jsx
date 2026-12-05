@@ -79,7 +79,7 @@ export default function TelaLive({
 
       {/* Personagens */}
       <div style={{ ...caixa(layout.personagens), display: 'grid', gridTemplateColumns: `repeat(${colunas}, minmax(0, 1fr))`, gap: '0.5rem' }}>
-        {personagens.map((p) => <CartaoPersonagem key={p.id} p={p} stream={videoDe(p.dono)} falando={participantes[p.dono]?.speaking}
+        {personagens.map((p) => <CartaoPersonagem key={p.id} p={p} stream={p.doMestre ? null : videoDe(p.dono)} falando={!p.doMestre && participantes[p.dono]?.speaking}
           espelhar={p.dono === voiceCall.playerId} />)}
         {!personagens.length && <p className="self-center text-center text-sm text-zinc-500">Nenhum personagem de jogador nesta mesa.</p>}
       </div>
@@ -222,7 +222,10 @@ function CartaoPersonagem({ p, stream, falando, espelhar }) {
     <div className={`relative min-h-0 overflow-hidden rounded-lg border-2 bg-zinc-900 ${falando ? 'border-emerald-400' : 'border-zinc-800'}`}>
       {stream
         ? <Video stream={stream} espelhar={espelhar} />
-        : <img src={p.retrato} alt="" className="absolute inset-0 h-full w-full object-cover opacity-25 blur-sm" />}
+        : p.figura
+          // Sem câmera: a figura do personagem inteira (skin), em vez do retrato borrado.
+          ? <img src={p.figura} alt="" className="absolute inset-x-0 top-1 bottom-16 mx-auto h-[calc(100%-4.5rem)] w-full object-contain" />
+          : <img src={p.retrato} alt="" className="absolute inset-0 h-full w-full object-cover opacity-25 blur-sm" />}
       {/* Retrato + nome + Vida/Chakra embaixo, como na live de exemplo */}
       <div className="absolute inset-x-0 bottom-0 flex items-end gap-2 bg-gradient-to-t from-black/90 via-black/50 to-transparent p-2 pt-8">
         <RetratoMachucado id={p.id} retrato={p.retrato} vida={p.vida} vidaMax={p.vidaMax} />

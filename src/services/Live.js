@@ -1,3 +1,4 @@
+import { figuraAtualUrl } from '../canvas/VersoesSkin.js';
 /**
  * Peças da tela de gravação (Modo live) usadas em dois lugares: na tela (TelaLive.jsx) e no vídeo
  * montado pela gravação (Gravacao.js), para os dois ficarem iguais.
@@ -103,6 +104,46 @@ export function svgRachaduras(etapa) {
 }
 
 /** Personagens dos jogadores na mesa (não NPC, dono que não é o Mestre, sem invocações). */
+// ---------------------------------------------------------------------------------------------
+// Rosto do personagem para o retrato redondo (pedido do Gabriel, 05/12): recorta a cabeça da
+// imagem de corpo inteiro (skin). Acha a cabeça pelos pixels visíveis no alto da figura.
+// Fica guardado por URL; quando fica pronto, avisa a tela ('vtt:character').
+// ---------------------------------------------------------------------------------------------
+const rostos = new Map(); // url → dataURL | 'carregando' | 'erro'
+export function rostoDaFigura(url) {
+  if (!url || typeof document === 'undefined') return null;
+  const r = rostos.get(url);
+  if (r) return r.startsWith('data:') ? r : null;
+  rostos.set(url, 'carregando');
+  const img = new Image();
+  img.crossOrigin = 'anonymous';
+  img.onload = () => {
+    try {
+      const w = img.naturalWidth; const h = img.naturalHeight;
+      const tmp = document.createElement('canvas'); tmp.width = w; tmp.height = h;
+      const tc = tmp.getContext('2d', { willReadFrequently: true }); tc.drawImage(img, 0, 0);
+      const px = tc.getImageData(0, 0, w, h).data;
+      const opaco = (x, y) => px[(y * w + x) * 4 + 3] > 40;
+      let topo = 0; // primeira linha com desenho
+      for (; topo < h; topo += 1) { let tem = false; for (let x = 0; x < w; x += 2) if (opaco(x, topo)) { tem = true; break; } if (tem) break; }
+      const fundo = Math.min(h, topo + Math.round(h * 0.13)); // ~altura da cabeça numa figura de corpo inteiro
+      let x0 = w; let x1 = 0;
+      for (let y = topo; y < fundo; y += 2) for (let x = 0; x < w; x += 2) if (opaco(x, y)) { if (x < x0) x0 = x; if (x > x1) x1 = x; }
+      const cx = x1 > x0 ? (x0 + x1) / 2 : w / 2;
+      const lado = Math.max(Math.round(h * 0.17), Math.min(w, Math.round((x1 - x0) * 1.15)));
+      const sx = Math.max(0, Math.min(w - lado, Math.round(cx - lado / 2)));
+      const sy = Math.max(0, topo - Math.round(lado * 0.04));
+      const out = document.createElement('canvas'); out.width = 160; out.height = 160;
+      out.getContext('2d').drawImage(img, sx, sy, lado, lado, 0, 0, 160, 160);
+      rostos.set(url, out.toDataURL('image/png'));
+      window.dispatchEvent(new Event('vtt:character'));
+    } catch { rostos.set(url, 'erro'); }
+  };
+  img.onerror = () => rostos.set(url, 'erro');
+  img.src = url;
+  return null;
+}
+
 export function personagensDaLive(engine, gmId) {
   const todos = Object.values(engine?.characters || {}).filter((c) => c && !c.is_npc && !c.attributes?.criatura && !c.attributes?.npc);
   let lista = todos.filter((c) => c.owner_id && c.owner_id !== gmId);
@@ -110,7 +151,11 @@ export function personagensDaLive(engine, gmId) {
   if (!lista.length) lista = todos;
   return lista
     .map((c) => ({
-      id: c.id, dono: c.owner_id, nome: c.name, retrato: c.avatar_url || `https://api.dicebear.com/7.x/adventurer/png?seed=${c.id}`,
+      id: c.id, dono: c.owner_id, nome: c.name,
+      // Ficha do Mestre não usa a câmera do Mestre (senão todo cartão mostra o rosto dele).
+      doMestre: c.owner_id === gmId,
+      figura: figuraAtualUrl(c) || '',
+      retrato: rostoDaFigura(figuraAtualUrl(c)) || c.avatar_url || `https://api.dicebear.com/7.x/adventurer/png?seed=${c.id}`,
       vida: Number(c.hp_current ?? 0), vidaMax: Math.max(1, Number(c.hp_max ?? 1)),
       chakra: Number(c.chakra_current ?? 0), chakraMax: Math.max(1, Number(c.chakra_max ?? 1)),
     }))

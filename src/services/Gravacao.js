@@ -468,10 +468,16 @@ function criarMontagem({ engineRef, gmId, gmNome = 'Mestre', obterLayout }) {
       const x = bp.x + (i % cols) * (cw + gap);
       const y = bp.y + Math.floor(i / cols) * (ch + gap);
       const b = { x, y, w: cw, h: ch };
-      const f = quadro(b, falando[p.dono]?.speaking ? '#34d399' : '#27272a');
-      const v = videoDe(camDe(p.dono));
+      const f = quadro(b, !p.doMestre && falando[p.dono]?.speaking ? '#34d399' : '#27272a');
+      const v = p.doMestre ? null : videoDe(camDe(p.dono));
+      const fig = !v && p.figura ? imagem(p.figura) : null;
       if (v) cobrir(v, x, y, cw, ch);
-      else {
+      else if (fig && fig.naturalHeight) {
+        // Sem câmera: a figura inteira do personagem, cabendo no cartão (acima da faixa do nome).
+        const ah = ch - 100; const esc = Math.min(ah / fig.naturalHeight, (cw - 20) / fig.naturalWidth);
+        const fw = fig.naturalWidth * esc; const fhh = fig.naturalHeight * esc;
+        c.drawImage(fig, x + (cw - fw) / 2, y + 8 + (ah - fhh) / 2, fw, fhh);
+      } else {
         const img = imagem(p.retrato);
         if (img) { c.globalAlpha = 0.25; c.filter = 'blur(6px)'; cobrir(img, x, y, cw, ch); c.filter = 'none'; c.globalAlpha = 1; }
       }
