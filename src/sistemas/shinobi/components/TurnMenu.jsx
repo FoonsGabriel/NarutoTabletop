@@ -4,7 +4,7 @@ import { supabase } from '../../../services/supabase/client';
 import { buildRollRow, rollDice } from '../../../services/Rolls';
 import { ACTION_TYPES, actionsForRound, freeSlots, perdaPorCondicao, slotsFor, passarTurno, useAction as registerAction, acoesDoParceiro, juntarAcoes, semPadraoDe, divisorDoGrupo } from '../services/Combat';
 import { condicoesDe, limitesDoTurno, novaCondicao, podeKawarimi } from '../data/Condicoes';
-import { applySituation, combatProfile, damageUpdate, forecast, resolveAttack, vitalityState } from '../services/Attack';
+import { applySituation, combatProfile, damageUpdate, forecast, resolveAttack, vitalityState, cloneDoToken, fichaDoToken, perfilDeClone } from '../services/Attack';
 import { deslocamentoBlocos, movementBudget } from '../services/Movement';
 import { jutsuList } from '../services/Jutsus';
 import JutsuPanel from './JutsuPanel.jsx';
@@ -88,7 +88,9 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
   // Invocação agindo: quem manda é o dono de quem invocou (pág. 269).
   const donoTitular = agindoId ? engineRef.current?.characters?.[currentCombatant?.character_id]?.owner_id : actor?.owner_id;
   const canAct = Boolean(actor && combatState.active && (actor.owner_id === playerId || donoTitular === playerId || (isGM && (!ehDeJogador || controlando))));
-  const profile = useMemo(() => (actor ? combatProfile(actor) : null), [actor]);
+  // Agindo como clone sólido (Kage Bunshin etc., pág. 77): mesma ficha, −3 em todos os testes.
+  const agindoClone = Boolean(agindoId && cloneDoToken(engineRef.current?.tokens?.[agindoId]?.data));
+  const profile = useMemo(() => (actor ? (agindoClone ? perfilDeClone(combatProfile(actor)) : combatProfile(actor)) : null), [actor, agindoClone]);
   // Condições prejudiciais do personagem do turno (págs. 275–278).
   const condicoes = useMemo(() => condicoesDe(actor), [actor]);
   const limites = useMemo(() => limitesDoTurno(condicoes), [condicoes]);
@@ -97,16 +99,22 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
   const parceiros = (() => {
     const engine = engineRef.current;
     if (!engine || !titularId || !combatState.active) return [];
-    return Object.values(engine.tokens || {})
-      .map((t) => ({ tokenId: t.data.id, ficha: engine.characters?.[t.data.character_id] }))
-      .filter((p) => p.ficha?.attributes?.criatura?.invocador === titularId);
+    const invocacoes = Object.values(engine.tokens || {})
+      .map((t) => ({ id: t.data.character_id, tokenId: t.data.id, ficha: engine.characters?.[t.data.character_id] }))
+      .filter((p) => p.ficha?.attributes?.criatura?.invocador === titularId)
+      .map((p) => ({ ...p, nome: p.ficha.name }));
+    // Clones sólidos (aptidão Clone): agem no turno do dono, como parceiros.
+    const clones = Object.values(engine.tokens || {})
+      .filter((t) => cloneDoToken(t.data)?.tipo === 'solido' && cloneDoToken(t.data).dono === titularId)
+      .map((t, i) => ({ id: t.data.id, tokenId: t.data.id, ficha: engine.characters?.[titularId], nome: `Clone ${i + 1}`, clone: true }));
+    return [...invocacoes, ...clones];
   })();
   const acoesAgora = agindoId ? acoesDoParceiro(currentCombatant?.actions, combatState.round, agindoId) : actionsForRound(currentCombatant?.actions, combatState.round);
   const actionState = perdaPorCondicao(acoesAgora, limites);
   /** Salva as ações de quem está agindo (titular ou invocação) sem apagar as dos outros. */
   const titularNome = agindoId ? engineRef.current?.characters?.[titularId]?.name : actor?.name;
   const salvarAcoes = (_combatant, next) => onActionsSaved(currentCombatant, juntarAcoes(currentCombatant?.actions, combatState.round, agindoId, next));
-  const divisorDano = divisorDoGrupo(currentCombatant?.actions, combatState.round, titularId, parceiros.map((p) => p.ficha.id));
+  const divisorDano = divisorDoGrupo(currentCombatant?.actions, combatState.round, titularId, parceiros.map((p) => p.id));
   const alternarPadrao = (id) => {
     const fora = semPadraoDe(currentCombatant?.actions, combatState.round);
     const novo = fora.includes(id) ? fora.filter((x) => x !== id) : [...fora, id];
@@ -115,7 +123,8 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
   };
   const trocarAgindo = async (id) => {
     if (busy || id === (agindoId || titularId)) return;
-    const { data } = await supabase.from('characters').select('*').eq('id', id).single();
+    const ehClone = Boolean(cloneDoToken(engineRef.current?.tokens?.[id]?.data));
+    const { data } = await supabase.from('characters').select('*').eq('id', ehClone ? titularId : id).single();
     if (!data) return;
     engineRef.current?.cancelTargeting();
     setStep('menu'); setResult(null); setTarget(null); setAttack(null); setOpcoes({});
@@ -295,6 +304,7 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
   const actorTokenId = useMemo(() => {
     if (!currentCombatant) return null;
     const tokens = Object.values(engineRef.current?.tokens || {});
+    if (agindoId && engineRef.current?.tokens?.[agindoId]) return agindoId; // clone: o próprio token
     if (agindoId) return tokens.find((t) => t.data.character_id === agindoId)?.data.id || null;
     if (currentCombatant.token_id) return currentCombatant.token_id;
     return tokens.find((t) => t.data.character_id === currentCombatant.character_id)?.data.id || null;
@@ -352,9 +362,9 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
     engineRef.current?.startTargeting({
       attackerTokenId: actorTokenId,
       rangeBlocks: option.modo.alcanceBlocos || 1,
-      isValid: (tokenData) => Boolean(tokenData.character_id) && tokenData.id !== actorTokenId,
+      isValid: (tokenData) => Boolean(fichaDoToken(tokenData)) && tokenData.id !== actorTokenId,
       onPick: async (tokenData) => {
-        const { data } = await supabase.from('characters').select('*').eq('id', tokenData.character_id).single();
+        const { data } = await supabase.from('characters').select('*').eq('id', fichaDoToken(tokenData)).single();
         if (!data) { setStep('attacks'); return; }
         setTarget({ token: tokenData, character: data, flanked: isFlanked(tokenData.id) });
         setDefense('esquiva');
@@ -376,7 +386,8 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
     const defensivaApt = aptIds.includes('combate_defensivo');
     // Cobertura parcial do alvo (pág. 273): +3 na defesa = −3 no ataque.
     const bonusAtaque = (opcoes.defensiva && cc ? (defensivaApt ? -2 : -3) : 0) + (opcoes.investida && cc ? 1 : 0) + (opcoes.cobertura ? -3 : 0);
-    return applySituation(profile, attack.modo, combatProfile(target.character), {
+    const perfilAlvo = cloneDoToken(target.token)?.tipo === 'solido' ? perfilDeClone(combatProfile(target.character)) : combatProfile(target.character);
+    return applySituation(profile, attack.modo, perfilAlvo, {
       flanked: target.flanked,
       bonusAtaque,
       desprevenido: Boolean(opcoes.furtivo),
@@ -444,6 +455,17 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
     }
     await salvarAcoes(currentCombatant, nextActions);
     await aplicarPosturas();
+    // Clone ilusório (Bunshin, pág. 123): é só imagem — some ao ser tocado, sem teste.
+    const cloneAlvo = cloneDoToken(target.token);
+    if (cloneAlvo?.tipo === 'ilusorio') {
+      await playAnim({ from: actorTokenId, to: [target.token.id], ...fxFor({ tipo: attack.modo.tipo, arma: attack.arma }), hit: [true] });
+      await postChat(`${actor.name} atacou ${target.character.name}… era um clone ilusório! Sumiu na fumaça.`);
+      await desinvocar([target.token.id]);
+      setResult({ hit: true, dano: 0, grau: 0, reason: 'Era um clone ilusório (Bunshin): sumiu ao ser tocado.', attackerName: actor.name, targetName: `${target.character.name} (clone)`, weapon: attack.nome, applied: true, attackDice: [0, 0] });
+      setStep('result');
+      setBusy(false);
+      return;
+    }
     // Kyoudo Kyouka: o chakra concentrado é liberado no golpe, acertando ou não (pág. 80).
     if (attack.modo.consomeModo) {
       const { data: eu } = await supabase.from('characters').select('active_modes').eq('id', actor.id).single();
@@ -459,7 +481,7 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
       chosen: defense,
       options: [
         ...DEFENSES.map((d) => ({ key: d.key, label: d.label, possivel: d.key !== 'bloqueio' || (targetProfile.defenses.bloqueio.possivel && !attack.modo.semBloqueio), hit: forecasts[d.key].hit })),
-        { key: 'kawarimi', label: 'Kawarimi', possivel: podeKawarimi(target.character).ok && !opcoes.misericordia, hit: 0 },
+        { key: 'kawarimi', label: 'Kawarimi', possivel: !cloneAlvo && podeKawarimi(target.character).ok && !opcoes.misericordia, hit: 0 },
       ],
     });
 
@@ -499,7 +521,12 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
       danoBase: attack.modo.danoBase,
     };
 
-    if (!res.hit) {
+    if (cloneAlvo && res.hit && res.dano > 0) {
+      // Clone sólido (pág. 77): 1 de Vitalidade — qualquer dano desfaz.
+      await postChat(`${actor.name} acertou ${target.character.name} com ${attack.nome}… era um clone! Desfez-se em fumaça.`);
+      await desinvocar([target.token.id]);
+      setResult({ ...full, applied: true, reason: `${res.reason} Era um clone: desfez-se.` });
+    } else if (!res.hit) {
       broadcastFx({ tokenId: target.token.id, text: res.kawarimi ? 'Kawarimi!' : res.falhaCritica ? 'Falha crítica!' : usedDefense === 'esquiva' ? 'Esquivou!' : usedDefense === 'bloqueio' ? 'Bloqueou!' : 'Antecipou!', color: 0xd4d4d8 });
       await postChat(`${actor.name} atacou ${target.character.name} com ${attack.nome}: ${res.reason}`);
       setResult({ ...full, applied: true });
@@ -664,13 +691,13 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
             <div className="border-b border-zinc-800 px-3 py-1.5 text-[11px]">
               <div className="flex flex-wrap items-center gap-1">
                 <span className="font-bold text-zinc-400">Agir como:</span>
-                {[{ id: titularId, nome: titularNome || 'Invocador' }, ...parceiros.map((p) => ({ id: p.ficha.id, nome: p.ficha.name }))].map((m) => {
+                {[{ id: titularId, nome: titularNome || 'Invocador' }, ...parceiros.map((p) => ({ id: p.id, nome: p.nome, clone: p.clone }))].map((m) => {
                   const ativo = (agindoId || titularId) === m.id;
                   const fora = semPadraoDe(currentCombatant?.actions, combatState.round).includes(m.id);
                   return (
                     <span key={m.id} className={`flex items-center overflow-hidden rounded border ${ativo ? 'border-amber-500 bg-amber-900/40' : 'border-zinc-700'}`}>
                       <button type="button" disabled={busy || step !== 'menu' && !ativo} onClick={() => trocarAgindo(m.id)}
-                        className={`px-2 py-0.5 font-bold ${ativo ? 'text-amber-100' : 'text-zinc-300 hover:bg-zinc-800'}`}>{m.id === titularId ? '🥷' : '🐾'} {m.nome}</button>
+                        className={`px-2 py-0.5 font-bold ${ativo ? 'text-amber-100' : 'text-zinc-300 hover:bg-zinc-800'}`}>{m.id === titularId ? '🥷' : m.clone ? '👥' : '🐾'} {m.nome}</button>
                       <button type="button" onClick={() => alternarPadrao(m.id)}
                         title={fora ? 'Anunciou que NÃO vai usar a ação Padrão nesta rodada (não divide o dano). Clique para mudar.' : 'Vai usar a ação Padrão nesta rodada (conta na divisão do dano). Clique para anunciar que não vai.'}
                         className={`border-l border-zinc-700 px-1.5 py-0.5 ${fora ? 'opacity-30 grayscale' : ''}`}>⚔️</button>
@@ -709,7 +736,7 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
                 <BigButton icon="⚔️" label="Atacar" sub={limites.semAtaque && strict ? `${limites.motivo}: não ataca` : canStandard ? 'Ação Padrão' : 'Sem ação Padrão'} disabled={!canStandard} onClick={() => setStep('attacks')} />
                 <BigButton icon="👣" label="Mover" sub={strict ? `Até ${moveLeft} blocos` : `${deslocBlocks} bl. por Movimento`}
                   onClick={() => alert(`Arraste ${actor.name} no mapa, ou toque nele e marque o caminho bloco a bloco.\n\nDeslocamento: ${deslocBlocks} blocos por ação de Movimento${strict ? ` · restam ${moveLeft} nesta rodada.` : '.'}`)} />
-                <BigButton icon="🌀" label="Jutsus" sub={`${jutsuCount} na ficha · Chakra ${actor.chakra_current ?? 0}`} disabled={!jutsuCount} onClick={() => setStep('jutsus')} />
+                <BigButton icon="🌀" label="Jutsus" sub={agindoClone ? 'Clones não usam técnicas' : `${jutsuCount} na ficha · Chakra ${actor.chakra_current ?? 0}`} disabled={!jutsuCount || agindoClone} onClick={() => setStep('jutsus')} />
                 <BigButton icon="🥷" label="Manobras" sub="Fintar, Agarrar, Defesa total…" onClick={() => setStep('manobras')} />
                 {/* Celular (design do Canva): botão grande aqui. No PC ele fica na ordem de turnos, embaixo. */}
                 {currentCombatant && !isGM && (
@@ -739,6 +766,7 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
                 onActionsSaved={salvarAcoes}
                 postChat={postChat}
                 broadcastFx={broadcastFx}
+                semJutsus={agindoClone}
                 onBack={resetFlow}
               />
             )}

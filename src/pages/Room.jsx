@@ -296,7 +296,7 @@ export default function Room() {
     // Mestre move tudo; jogador só move tokens ligados à própria ficha.
     engine.canMoveToken = (tokenData) => {
       if (gmMode) return true;
-      const ficha = engine.characters[tokenData.character_id];
+      const ficha = engine.characters[tokenData.character_id || tokenData.sprite?.clone?.dono];
       if (ficha?.owner_id && ficha.owner_id === playerId) return true;
       // Invocação: quem controla é o dono de quem invocou.
       const invocador = engine.characters[ficha?.attributes?.criatura?.invocador];
@@ -314,7 +314,9 @@ export default function Room() {
         || (tokenData.character_id ? list.find((c) => c.character_id === tokenData.character_id && !c.token_id) : null);
       if (!combatant) {
         // Invocação do Kuchiyose (parceiro, pág. 269): age no turno de quem invocou, sem iniciativa própria.
-        const invocador = engine.characters[tokenData.character_id]?.attributes?.criatura?.invocador;
+        // Clone (págs. 76 e 123): também age no turno do dono, com ações próprias.
+        const clone = tokenData.sprite?.clone;
+        const invocador = clone?.dono || engine.characters[tokenData.character_id]?.attributes?.criatura?.invocador;
         const turnoDele = invocador && list.find((c) => c.character_id === invocador);
         if (!turnoDele) return null; // fora do combate: movimento livre
         if (turnoDele.id !== cs.turn) {
@@ -322,12 +324,13 @@ export default function Room() {
           return null;
         }
         // No turno do invocador: a invocação tem as próprias ações de Movimento (pág. 269).
-        const ficha = engine.characters[tokenData.character_id];
+        const ficha = engine.characters[clone ? clone.dono : tokenData.character_id];
+        const chaveAcoes = clone ? tokenData.id : ficha?.id;
         const desloc = deslocamentoBlocos(ficha);
         const enforceP = Boolean(cs.strict);
         const lim = limitesDoTurno(condicoesDe(ficha));
         if (enforceP && desloc <= 0) return { canMove: false, reason: 'Impedido: não pode sair do lugar (condição).' };
-        const est = perdaPorCondicao(acoesDoParceiro(turnoDele.actions, cs.round, ficha.id), lim);
+        const est = perdaPorCondicao(acoesDoParceiro(turnoDele.actions, cs.round, chaveAcoes), lim);
         const orc = movementBudget(est, desloc);
         if (enforceP && orc.total <= 0) return { canMove: false, reason: 'A invocação já usou o Movimento nesta rodada.' };
         return {
@@ -342,7 +345,7 @@ export default function Room() {
             const next = spendMovement(est, blocks, desloc, enforceP);
             if (!next) return;
             const atual = moveCtxRef.current.combatants.find((c) => c.id === turnoDele.id) || turnoDele;
-            const juntas = juntarAcoes(atual.actions, cs.round, ficha.id, next);
+            const juntas = juntarAcoes(atual.actions, cs.round, chaveAcoes, next);
             setCombatants((rows) => rows.map((c) => (c.id === turnoDele.id ? { ...c, actions: juntas } : c)));
             const { error } = await supabase.from('room_combat').update({ actions: juntas }).eq('id', turnoDele.id);
             if (error) console.error('Erro ao registrar o movimento da invocação:', error);

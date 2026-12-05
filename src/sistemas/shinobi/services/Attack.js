@@ -513,3 +513,31 @@ export function extraHits({ modo, defense, defenseTotal, vezes }) {
   }
   return rolls;
 }
+
+
+// ---------------------------------------------------------------------
+// Clones (págs. 76–77 e 123)
+//   ilusorio: Bunshin no Jutsu — só imagem; some quando é tocado (qualquer ataque).
+//   solido:   aptidão Clone (Kage, Mizu, Iwa…) — 1 de Vitalidade, capanga, −3 em todos os testes;
+//             some com qualquer dano. Ataca com o mesmo dano base do usuário (regra de Parceiro).
+// O token do clone tem character_id vazio e sprite.clone = { dono, tipo }.
+// ---------------------------------------------------------------------
+export const cloneDoToken = (tokenData) => tokenData?.sprite?.clone || null;
+/** Ficha que responde pelo token (o dono, se for clone). */
+export const fichaDoToken = (tokenData) => tokenData?.character_id || tokenData?.sprite?.clone?.dono || null;
+
+/** Clone sólido: −3 em todos os testes (defesas e ataques). */
+export function perfilDeClone(profile) {
+  if (!profile) return profile;
+  const d = profile.defenses || {};
+  return {
+    ...profile,
+    defenses: {
+      ...d,
+      esquiva: d.esquiva ? { ...d.esquiva, dificuldade: Number(d.esquiva.dificuldade || 0) - 3 } : d.esquiva,
+      bloqueio: d.bloqueio ? { ...d.bloqueio, precisao: Number(d.bloqueio.precisao || 0) - 3 } : d.bloqueio,
+      antecipar: d.antecipar ? { ...d.antecipar, precisao: Number(d.antecipar.precisao || 0) - 3 } : d.antecipar,
+    },
+    attacks: (profile.attacks || []).map((a) => ({ ...a, modo: { ...a.modo, precisao: Number(a.modo.precisao || 0) - 3 } })),
+  };
+}

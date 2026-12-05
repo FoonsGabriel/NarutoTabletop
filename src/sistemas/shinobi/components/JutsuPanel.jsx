@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '../../../services/supabase/client';
 import { buildRollRow, rollDice } from '../../../services/Rolls';
 import { ACTION_TYPES, slotsFor, useAction as registerAction } from '../services/Combat';
-import { applySituation, combatProfile, extraHits, forecast, resolveAttack } from '../services/Attack';
+import { applySituation, combatProfile, extraHits, forecast, resolveAttack, cloneDoToken, fichaDoToken, perfilDeClone } from '../services/Attack';
 import { jutsuDefenses, jutsuList, jutsuMode, jutsuParams } from '../services/Jutsus';
 import { ELEMENTOS, acoesDoEfeito, confrontoElemental, elementoNoTexto } from '../data/Efeitos';
 import { fxFor } from '../../../canvas/AttackFx';
@@ -157,15 +157,15 @@ export default function JutsuPanel({
     const qtd = Math.max(1, Math.min(10, Number(clonesQtd) || 1));
     const spots = pontosPerto(me.container.x, me.container.y, qtd);
     const tokens = spots.slice(0, qtd).map((p) => ({
-      room_id: roomId || actor.room_id, character_id: null, name: `${actor.name} (clone)`, image_url: me.data.image_url || null,
+      room_id: roomId || actor.room_id, character_id: null, name: actor.name, image_url: me.data.image_url || null,
       x: p.x, y: p.y, width: 1, height: 1, rotation: 0, layer: 'token', is_hidden: false, is_clone: true,
-      sprite: me.data.sprite || null,
+      sprite: { ...(me.data.sprite || {}), clone: { dono: actor.id, tipo: 'solido' } },
     }));
     broadcastFx({ tokenId: actorTokenId, visual: { tipo: 'fumaca', pontos: tokens.map((t) => ({ x: t.x, y: t.y })) } });
     await new Promise((r) => setTimeout(r, 200));
     const { error } = await supabase.from('map_tokens').insert(tokens);
     if (error) { alert('Os clones não apareceram no mapa: ' + error.message); return ''; }
-    return `${qtd} clone${qtd > 1 ? 's' : ''} no mapa (para sumir: o Mestre apaga o token)`;
+    return `${qtd} clone${qtd > 1 ? 's' : ''} no mapa (1 de Vitalidade cada: somem com qualquer dano; agem no seu turno em "Agir como")`;
   };
 
   /** Jutsu com alvo (prisões, cura, tremor, nuvem): escolhe o token e usa. */
@@ -665,7 +665,7 @@ export default function JutsuPanel({
   const maxTargets = jutsu?.efeito.ataque === 'cadeia' ? 1 + params.alvosExtras : 99;
 
   const loadTarget = async (tokenData) => {
-    const { data } = await supabase.from('characters').select('*').eq('id', tokenData.character_id).single();
+    const { data } = await supabase.from('characters').select('*').eq('id', fichaDoToken(tokenData)).single();
     return data ? { token: tokenData, character: data, flanked: isFlanked(tokenData.id), defense: 'esquiva' } : null;
   };
 
@@ -679,7 +679,7 @@ export default function JutsuPanel({
       rangeBlocks: modo.alcanceBlocos,
       multi,
       selected: pickedIds,
-      isValid: (tokenData) => Boolean(tokenData.character_id) && tokenData.id !== actorTokenId,
+      isValid: (tokenData) => Boolean(fichaDoToken(tokenData)) && tokenData.id !== actorTokenId,
       onToggle: (ids) => setPickedIds(ids.slice(0, maxTargets)),
       onPick: async (tokenData) => {
         const t = await loadTarget(tokenData);
@@ -704,7 +704,7 @@ export default function JutsuPanel({
   const situations = useMemo(() => {
     if (!modo || !targets.length) return [];
     return targets.map((t) => {
-      const targetProfile = combatProfile(t.character);
+      const targetProfile = cloneDoToken(t.token)?.tipo === 'solido' ? perfilDeClone(combatProfile(t.character)) : combatProfile(t.character);
       const sit = applySituation(profile, modo, targetProfile, { flanked: t.flanked });
       const def = jutsuDefenses(jutsu, sit.target, t.character);
       const defense = def.target.defenses.bloqueio.possivel || t.defense !== 'bloqueio' ? t.defense : 'esquiva';
@@ -728,7 +728,8 @@ export default function JutsuPanel({
 
     // Cada alvo escolhe a própria defesa (ou a escolha da previsão, se eu controlo o alvo).
     setStep('waiting');
-    const chosen = await Promise.all(situations.map((s) => askDefense({
+    // Clone ilusório não se defende: é só imagem e some ao ser tocado (pág. 123).
+    const chosen = await Promise.all(situations.map((s) => (cloneDoToken(s.token)?.tipo === 'ilusorio' ? Promise.resolve('esquiva') : askDefense({
       targetCharacter: s.character,
       attackerName: actor.name,
       attackName: jutsu.nome,
@@ -738,7 +739,7 @@ export default function JutsuPanel({
         const f = possivel ? forecast({ modo: s.modo, maxGrau: profile.maxGrau, target: s.targetProfile, defense: d.key }) : null;
         return { key: d.key, label: d.label, possivel, hit: f ? f.hit : 1 };
       }),
-    })));
+    }))));
 
     const dice = rollDice(2, 8);
     const label = `${jutsu.nome} (Nv ${nivel})`;
@@ -784,7 +785,7 @@ export default function JutsuPanel({
       if (ELEMENTOS[jutsu.poderId]?.veneno && res.hit && dano > 0) {
         extra += ` · se usou veneno: resistência Dif ${8 + Number(actor.attributes?.skill_totals?.veneficio || 0)}`;
       }
-      outcomes.push({ ...full, extra, defense: s.defense });
+      outcomes.push({ ...full, extra, defense: s.defense, clone: cloneDoToken(s.token) });
       if (!res.hit && jutsu.efeito.ataque === 'cadeia') break; // Ricochete para no primeiro que se defende
     }
 
@@ -797,6 +798,15 @@ export default function JutsuPanel({
     });
 
     for (const o of outcomes) {
+      // Clones (págs. 77 e 123): o ilusório some ao ser tocado; o sólido some com qualquer dano.
+      if (o.clone && (o.clone.tipo === 'ilusorio' || (o.hit && o.dano > 0))) {
+        o.hit = true;
+        o.applied = true;
+        o.extra = `${o.extra || ''} · era um clone: sumiu na fumaça`;
+        broadcastFx({ tokenId: o.targetTokenId, visual: { tipo: 'fumaca' } });
+        await supabase.from('map_tokens').delete().eq('id', o.targetTokenId);
+        continue;
+      }
       if (!o.hit) {
         broadcastFx({ tokenId: o.targetTokenId, text: o.falhaCritica ? 'Falha crítica!' : o.defense === 'esquiva' ? 'Esquivou!' : o.defense === 'bloqueio' ? 'Bloqueou!' : 'Antecipou!', color: 0xd4d4d8 });
       } else if (autoDamage || isGM) {
@@ -813,7 +823,7 @@ export default function JutsuPanel({
       const turnos = jutsu.efeito.duracaoAplica === 'shibari'
         ? Math.min(6, 1 + nivel) // Kage Shibari: 1 + nível de turnos, máx. 6 (pág. 169)
         : Number(jutsu.efeito.duracaoAplica) || null;
-      for (const o of outcomes.filter((x) => x.hit)) {
+      for (const o of outcomes.filter((x) => x.hit && !x.clone)) {
         const { data: alvo } = await supabase.from('characters').select('active_modes, name').eq('id', o.targetCharacterId).single();
         const atuais = Array.isArray(alvo?.active_modes) ? alvo.active_modes : [];
         await trackedUpdate(o.targetCharacterId, { active_modes: [...atuais, { ...novaCondicao(jutsu.efeito.aplica, turnos, uid), name: `${findCondicao(jutsu.efeito.aplica).nome} (${jutsu.nome})` }] }, `${o.targetName}: ${jutsu.nome}`);

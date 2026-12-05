@@ -81,7 +81,7 @@ function resistido(precA, precB) {
   return { a: [0, 0], b: [0, 0], ta: 0, tb: 0, venceu: false };
 }
 
-export default function ManobrasPanel({ actor, profile, engineRef, actionState, strict, currentCombatant, onActionsSaved, postChat, onBack, broadcastFx }) {
+export default function ManobrasPanel({ actor, profile, engineRef, actionState, strict, currentCombatant, onActionsSaved, postChat, onBack, broadcastFx, semJutsus = false }) {
   // Token de quem age (para as animações dos jutsus básicos).
   const meuTokenId = () => Object.values(engineRef.current?.tokens || {}).find((t) => t.data.character_id === actor.id && !t.data.is_clone)?.data.id || null;
   const animar = (visual) => { const id = meuTokenId(); if (id) broadcastFx?.({ tokenId: id, visual }); };
@@ -93,8 +93,9 @@ export default function ManobrasPanel({ actor, profile, engineRef, actionState, 
     animar({ tipo: 'fumaca', pontos: spots });
     await new Promise((r) => setTimeout(r, 200));
     await supabase.from('map_tokens').insert(spots.map((p) => ({
-      room_id: me.data.room_id, character_id: null, name: `${actor.name} (clone)`, image_url: me.data.image_url || null,
-      x: p.x, y: p.y, width: 1, height: 1, rotation: 0, layer: 'token', is_hidden: false, is_clone: true, sprite: me.data.sprite || null,
+      room_id: me.data.room_id, character_id: null, name: actor.name, image_url: me.data.image_url || null,
+      x: p.x, y: p.y, width: 1, height: 1, rotation: 0, layer: 'token', is_hidden: false, is_clone: true,
+      sprite: { ...(me.data.sprite || {}), clone: { dono: actor.id, tipo: 'ilusorio' } },
     })));
   };
   const [escolha, setEscolha] = useState(null);
@@ -204,7 +205,7 @@ export default function ManobrasPanel({ actor, profile, engineRef, actionState, 
       } else if (m.id === 'bunshin') {
         await marcar('Bunshin (clones ilusórios)');
         await clonesIlusorios(2);
-        texto = `${actor.name} criou 2 clones ilusórios (−1 CK). Somem ao serem tocados: o Mestre apaga o token.`;
+        texto = `${actor.name} criou 2 clones ilusórios (−1 CK). Só imagens: somem quando alguém ataca ou encosta neles.`;
       } else if (m.id === 'bunshin_finta') {
         const precA = pericia(actor, 'prestidigitacao');
         const precB = pericia(alvo.character, 'prontidao');
@@ -321,6 +322,8 @@ export default function ManobrasPanel({ actor, profile, engineRef, actionState, 
         })}
       </div>
 
+      {/* Jutsus básicos são de genin (pág. 123): invocações e criaturas não usam; clones não usam técnicas (pág. 77). */}
+      {!(semJutsus || actor?.attributes?.criatura || actor?.attributes?.npc?.type === 'criatura') && <>
       <p className="pt-1 text-[10px] font-bold uppercase tracking-wider text-zinc-500">🍥 Jutsus básicos (todo genin sabe)</p>
       <div className="grid grid-cols-2 gap-1.5">
         {JUTSUS_BASICOS.map((m) => {
@@ -334,6 +337,7 @@ export default function ManobrasPanel({ actor, profile, engineRef, actionState, 
           );
         })}
       </div>
+      </>}
       <p className="text-[10px] text-zinc-500">Kawarimi aparece como defesa quando você é atacado (1× por cena).</p>
 
       {escolha && (

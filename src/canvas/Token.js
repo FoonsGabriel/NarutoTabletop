@@ -416,8 +416,10 @@ export class Token {
   // ---------------------------------------------------------------
 
   getCharacter() {
-    if (!this.data.character_id) return null;
-    return this.engine.characters[this.data.character_id] ?? null;
+    // Clone (pág. 76): não dá para saber visualmente quem é o clone — mostra a ficha do dono.
+    const id = this.data.character_id || this.data.sprite?.clone?.dono;
+    if (!id) return null;
+    return this.engine.characters[id] ?? null;
   }
 
   getDisplayName() {
@@ -484,7 +486,7 @@ export class Token {
     }
 
     // 🎬 Modo cinema (gravando): nomes e barras somem; auras e efeitos continuam.
-    const show = (key) => !this.engine.cinema && this.engine.canSeeHud(key, this.data.character_id);
+    const show = (key) => !this.engine.cinema && this.engine.canSeeHud(key, this.data.character_id || this.data.sprite?.clone?.dono);
     const character = this.getCharacter();
 
     const hp = this.getHp();
