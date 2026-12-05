@@ -136,8 +136,12 @@ export function resolveWeapon(item) {
 const half = (value) => Math.ceil(Number(value || 0) / 2);
 
 /** A aptidão Usar Arma foi comprada para esta arma? (o complemento é o nome da arma) */
+/** Demônio do Vento (clã Fuuma, Hijutsus pág. 7): vale para qualquer Fuuma Shuriken. */
+const demonioDoVento = (arma, aptitudes) => normalize(arma?.nome).includes('fuuma shuriken') && aptitudes.some((apt) => apt.nome === 'Demônio do Vento');
+
 export function isProficient(arma, aptitudes = []) {
   if (!arma || arma.categoria !== 'marcial' || arma.custom) return true;
+  if (demonioDoVento(arma, aptitudes)) return true; // ganha Usar Arma (Fuuma Shuriken)
   const alvo = normalize(arma.nome);
   return aptitudes.some((apt) => apt.nome === 'Usar Arma' && apt.complemento
     && (alvo.includes(normalize(apt.complemento)) || normalize(apt.complemento).includes(alvo.split(' (')[0])));
@@ -152,6 +156,7 @@ const hasApt = (aptitudes, nome) => aptitudes.some((apt) => apt.nome === nome);
  */
 export function isSpecialist(arma, aptitudes = []) {
   if (!arma) return false;
+  if (demonioDoVento(arma, aptitudes)) return true; // ganha Especialista (Armas de Arremesso)
   const grupo = normalize(GRUPOS_DE_ARMA[arma.grupo] || arma.grupo || '');
   const raiz = grupo.replace(/s$/, '');
   return aptitudes.some((apt) => apt.nome === 'Especialista' && apt.complemento
@@ -222,9 +227,16 @@ export function attackModes(arma, opts) {
     if (!corpo) avisos.push('−3 se houver inimigo no seu alcance corpo a corpo');
 
     const atributo = corpo ? 'forca' : 'destreza';
-    const danoBase = arma.danoFixo != null
+    let danoBase = arma.danoFixo != null
       ? arma.danoFixo
       : Math.max(0, half(attributes[atributo]) + danoArma);
+    // Demônio do Vento: o dano base da Fuuma Shuriken PODE ser igual à Destreza (usa o maior).
+    let formulaDemonio = '';
+    if (demonioDoVento(arma, aptitudes) && Number(attributes.destreza || 0) > danoBase) {
+      danoBase = Number(attributes.destreza || 0);
+      formulaDemonio = `Demônio do Vento: dano = Destreza (${danoBase})`;
+      avisos.push(formulaDemonio);
+    }
 
     // Corpo a corpo: alcance do tamanho (Médio = 1 m, pág. 272); armas longas dobram.
     let alcanceM = corpo ? alcanceCC * (arma.grupo === 'longa' ? 2 : 1) : Number(arma.alcance || 0);
@@ -236,9 +248,9 @@ export function attackModes(arma, opts) {
       precisao: Number(combat[tipo] || 0) - (proficiente ? 0 : 3) + bonus,
       danoBase,
       danoFixo: arma.danoFixo != null,
-      formula: arma.danoFixo != null
+      formula: formulaDemonio || (arma.danoFixo != null
         ? `dano ${arma.danoFixo} (explosivo)`
-        : `${corpo ? 'FOR' : 'DES'} ÷ 2 (${half(attributes[atributo])}) + arma ${danoArma}`,
+        : `${corpo ? 'FOR' : 'DES'} ÷ 2 (${half(attributes[atributo])}) + arma ${danoArma}`),
       alcanceM,
       alcanceBlocos: Math.max(1, Math.floor(alcanceM / METROS_POR_BLOCO)),
       area: arma.area || null,
