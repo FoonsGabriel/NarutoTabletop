@@ -35,7 +35,7 @@ import { ARMAS, ARMADURAS, GRUPOS_DE_ARMA, METROS_POR_BLOCO, findArmor, resolveW
 import { figureFor } from '../data/Aparencias';
 import { baseDeCombate } from '../services/Attack';
 import { ELEMENTOS, PODERES_VERSATEIS, efeitosDoPoder, findEfeito, nomeVersatil, usaEfeitos, validarEfeitos, validarVersatilidade } from '../data/Efeitos';
-import { APTIDOES_CLAS, TECNICAS_PODERES } from '../data/Clas';
+import { APTIDOES_CLAS, PODERES_CLAS, PODERES_HIJUTSU, TECNICAS_PODERES } from '../data/Clas';
 import { spawnPoints } from '../../../canvas/Spawn';
 import ArteArma from './ArteArma.jsx';
 import { uid } from '../../../services/Uid';
@@ -69,6 +69,44 @@ const ATTRIBUTES = [
   { key: 'espirito', label: 'Espírito', short: 'ESP' },
 ];
 
+// Para que serve cada Habilidade de Combate, em palavras simples.
+const COMBATE_SERVE = {
+  cc: 'Acertar golpes corpo a corpo (soco, espada…).',
+  cd: 'Acertar à distância (kunai, shuriken, jutsus de projétil).',
+  esq: 'Desviar: deixa mais difícil te acertarem.',
+  lm: 'Ler Movimento: prever o golpe e antecipar.',
+};
+// Para que serve cada atributo, em palavras simples.
+const ATRIBUTO_SERVE = {
+  forca: 'Força física: bater corpo a corpo (acerto e dano) e façanhas de força.',
+  destreza: 'Mira e mãos habilidosas: atacar à distância (arremessos, armas de disparo).',
+  agilidade: 'Reflexos: desviar de ataques (Esquiva) e agir primeiro (Iniciativa).',
+  percepcao: 'Atenção: Ler Movimento (prever e antecipar o ataque do inimigo) e notar coisas ao redor.',
+  inteligencia: 'Conhecimento e raciocínio: perícias de estudo (Medicina, Cultura, Mecanismos…).',
+  vigor: 'Resistência do corpo: mais Vitalidade (vida) e aguentar venenos e cansaço.',
+  espirito: 'Força do chakra: mais Chakra para jutsus, e jutsus mais fortes e com mais alcance.',
+};
+// O que cada perícia faz, em palavras simples (Livro Básico, págs. 37–46).
+const PERICIA_FAZ = {
+  acrobacia: 'Equilíbrio, cambalhotas, cair sem se machucar e passar por um inimigo.',
+  arte: 'Criar arte (pintura, escultura, escrita…), avaliar o valor de itens e ganhar dinheiro com isso.',
+  atletismo: 'Correr, escalar, nadar e saltar.',
+  ciencias_naturais: 'Saber sobre animais, corpo humano, plantas e ervas, terrenos e clima.',
+  concentracao: 'Manter o foco quando algo atrapalha (como levar dano no meio de um jutsu).',
+  cultura: 'Conhecimento do mundo e do mundo ninja: história, vilas, líderes, clãs e jutsus famosos.',
+  disfarces: 'Mudar a sua aparência ou a de outra pessoa com maquiagem e truques.',
+  escapar: 'Se soltar de cordas, redes, algemas e de quem te agarrou.',
+  furtividade: 'Se esconder, andar sem barulho e seguir alguém sem ser notado.',
+  lidar_animais: 'Conduzir, acalmar e treinar animais.',
+  mecanismos: 'Montar, desarmar ou sabotar armadilhas, fechaduras e mecanismos.',
+  medicina: 'Primeiros socorros (parar sangramento) e, com a aptidão Ninja Médico, tratar ferimentos, doenças e venenos.',
+  ocultismo: 'Saber segredos e informações difíceis: técnicas proibidas ou de clãs, lendas e segredos de famílias.',
+  prestidigitacao: 'Mãos rápidas: pegar ou plantar coisas sem a pessoa perceber, e fintar com o Bunshin.',
+  procurar: 'Procurar de propósito: achar pistas, objetos e coisas escondidas.',
+  prontidao: 'Perceber sem procurar: notar quem se aproxima escondido. Também entra na Iniciativa.',
+  rastrear: 'Seguir rastros e guiar o grupo na natureza, evitando perigos.',
+  veneficio: 'Conhecer, preparar e usar venenos (precisa da aptidão Químico).',
+};
 const SKILLS = [
   { key: 'acrobacia', label: 'Acrobacia', attr: 'agilidade' },
   { key: 'arte', label: 'Arte', attr: 'inteligencia' },
@@ -241,6 +279,9 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
   const [character, setCharacter] = useState(null);
   const [draft, setDraft] = useState(null);
   const [activeTab, setActiveTab] = useState(abaPedida?.aba || 'identidade');
+  const [verClas, setVerClas] = useState(false);
+  // 🙂 Modo simples: mostra só o essencial; o resto fica em "▸ mais detalhes". O site lembra a escolha.
+  const [simplesSalvo, setSimplesSalvo] = useState(() => { try { const v = localStorage.getItem('vtt_ficha_simples'); return v === null ? null : v === '1'; } catch { return null; } });
   // Painel da direita: a aba Jutsus abre a ficha em Poderes; a aba Ficha volta para o começo.
   // Ajuda nas abas: começa ligada; quem já conhece pode desligar (vale só neste aparelho).
   const [ajuda, setAjuda] = useState(() => {
@@ -271,6 +312,8 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
   const [catalogRows, setCatalogRows] = useState([]); // poderes/aptidões criados pelo Mestre
 
   const isGM = Boolean(roomInfo && playerId && roomInfo.gm_id === playerId);
+  const simples = simplesSalvo ?? !isGM; // padrão: jogador no simples, Mestre no completo
+  const mudarSimples = () => { const v = !simples; setSimplesSalvo(v); try { localStorage.setItem('vtt_ficha_simples', v ? '1' : '0'); } catch { /* ignore */ } };
   // Jogador na mesa pode gastar (tirar) Vida e Chakra, mas não aumentar: isso é com o Mestre.
   const podeSubirRecursos = isGM || !roomInfo;
   // O Mestre pode abrir a ficha de qualquer jogador da mesa (para conferir, liberar regras, ajustar).
@@ -1158,6 +1201,7 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
             <button onClick={() => setComIA(true)} className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs font-bold text-zinc-200 hover:border-red-600 hover:text-white" title="Peça ajuda à IA em qualquer parte da ficha; você vê o antes e o depois">✨ IA</button>
             <button onClick={baixarPdf} disabled={gerandoPdf} className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs font-bold text-zinc-200 hover:border-red-600 hover:text-white disabled:opacity-50" title="Baixar a ficha oficial do Shinobi no Sho preenchida (PDF para imprimir ou mandar para o Mestre)">{gerandoPdf ? '…' : '📄 PDF'}</button>
             {<button onClick={() => setVerVersoes(true)} className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs font-bold text-zinc-200 hover:border-red-600 hover:text-white" title="Voltar para uma versão salva antes">🕘 Versões</button>}
+            <button onClick={mudarSimples} className={`rounded border px-2 py-1 text-xs font-bold ${simples ? 'border-emerald-700 bg-emerald-950/50 text-emerald-200' : 'border-zinc-700 bg-zinc-900 text-zinc-300 hover:text-white'}`} title={simples ? 'Modo simples: só o essencial. Clique para ver a ficha completa.' : 'Ficha completa. Clique para o modo simples (só o essencial).'}>{simples ? '🙂 Simples' : '🧠 Completa'}</button>
             <button onClick={alternarAjuda} className={`rounded border px-2 py-1 text-xs font-bold ${ajuda ? 'border-sky-600 bg-sky-950/60 text-sky-200' : 'border-zinc-700 bg-zinc-900 text-zinc-400 hover:text-white'}`} title="Mostrar ou esconder a explicação de cada aba">❓ Ajuda</button>
             <button onClick={() => (foraDaMesa ? onFechar?.() : setExpanded(false))} className="rounded border border-zinc-700 bg-zinc-900 px-3 py-1 text-xs font-bold text-zinc-300 hover:border-red-600 hover:text-white" title={foraDaMesa ? 'Voltar para Minhas fichas' : 'Voltar para o modo compacto (Esc)'}>✕ Fechar</button>
           </div>
@@ -1217,18 +1261,21 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
 
         {activeTab === 'identidade' && <section className="space-y-3">
           {!character && <div className="rounded border border-amber-800/70 bg-amber-950/30 p-3 text-xs text-amber-100">{criandoNova ? 'Ficha nova para esta mesa. Preencha e clique em "Criar personagem": ela vira a sua ficha em uso (dá para trocar em "Ficha em uso").' : 'Você ainda não tem um personagem nesta mesa. Preencha a ficha e salve para criar seu Genin.'}</div>}
+          {verClas && <CatalogoFicha titulo="Clãs e Hijutsus" itens={itensDeClas().map((c) => ({ ...c, jaTem: c.nome === draft.clan }))}
+                ajuda="Seu personagem tem 1 clã ou hijutsu (ou nenhum). É ele que libera os poderes e aptidões restritos. Toque num para ver o que ele dá."
+                onEscolher={(nome) => updateDraft('clan', nome)} onFechar={() => setVerClas(false)} />}
           <Field label="Nome do personagem"><input value={draft.name || ''} onChange={(e) => updateDraft('name', e.target.value)} className={inputClass} placeholder="Nome do shinobi" /></Field>
           <div className="grid grid-cols-2 gap-2">
-            <Field label="Clã ou Hijutsu">
+            <Field label={<span className="flex items-center justify-between gap-2">Clã ou Hijutsu <button type="button" onClick={(e) => { e.preventDefault(); setVerClas(true); }} className="rounded border border-amber-800 px-1.5 text-[10px] font-bold normal-case text-amber-300 hover:bg-amber-950/40">📖 Ver todos</button></span>}>
               <ListOrOther value={draft.clan || ''} onChange={(v) => updateDraft('clan', v)} emptyLabel="Nenhum"
                 groups={CLAS_E_HIJUTSUS.map((g) => ({ label: g.grupo, options: g.itens.map((c) => ({ value: c, label: c })) }))}
                 known={TODOS_CLAS} placeholder="Nome do clã ou Hijutsu" />
             </Field>
-            <Field label="Segundo Clã / Hijutsu (se o Mestre liberou)">
+            {(!simples || isGM || data.segundo_cla) && <Field label="Segundo Clã / Hijutsu (se o Mestre liberou)">
               <input value={data.segundo_cla || ''} onChange={(e) => updateData('segundo_cla', e.target.value)} className={inputClass} placeholder="Ex.: Jiton (Satetsu), Hyuuga..." />
-            </Field>
+            </Field>}
           </div>
-          <div className="rounded border border-amber-800/80 bg-amber-950/20 p-2.5 text-xs">
+          {(!simples || isGM || data.regras_livres_mestre) && <div className="rounded border border-amber-800/80 bg-amber-950/20 p-2.5 text-xs">
             <label className="flex items-start gap-2 cursor-pointer font-bold text-amber-200">
               <input
                 type="checkbox"
@@ -1244,7 +1291,7 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
                 </p>
               </div>
             </label>
-          </div>
+          </div>}
           <div className="grid grid-cols-2 gap-2">
             <Field label="Vila">
               <ListOrOther value={draft.village || ''} onChange={(v) => updateDraft('village', v)} emptyLabel="Escolha a vila"
@@ -1269,6 +1316,7 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
             </Field>
           </div>
           {/* Campos da ficha oficial (vão para o PDF). */}
+          <MaisDetalhes simples={simples} rotulo="Idade, gênero, altura e outros (opcional)">
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
             {[['idade', 'Idade', 'Ex.: 12 anos'], ['genero', 'Gênero', 'Ex.: Masculino'], ['vila_origem', 'Vila de origem', 'Se for outra'],
               ['tendencia', 'Tendência', 'Ex.: Neutro'], ['altura_peso', 'Altura & peso', 'Ex.: 1,50 m · 42 kg']].map(([k, rotulo, dica]) => (
@@ -1277,6 +1325,7 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
               </Field>
             ))}
           </div>
+          </MaisDetalhes>
           <Field label="Conceito"><textarea value={data.concept || ''} onChange={(e) => updateData('concept', e.target.value)} className={`${inputClass} min-h-16 resize-y`} placeholder="Quem é seu personagem? Qual seu estilo?" /></Field>
           <Field label="História"><textarea value={data.history || ''} onChange={(e) => updateData('history', e.target.value)} className={`${inputClass} min-h-24 resize-y`} placeholder="Família, objetivos, passado..." /></Field>
           <div className="rounded border border-zinc-800 bg-zinc-900/70 p-3 text-xs text-zinc-400">Todo personagem começa no <b className="text-zinc-200">NC 4 · Genin</b>. Cada nível a mais dá <b className="text-zinc-200">+6 em Atributos, +4 em Perícias e +2 em Poderes</b> (pág. 31). {isGM ? 'Use o + do Nível de Campanha para subir o personagem e depois salve a ficha.' : 'Quando o Mestre subir seu nível, os pontos novos aparecem aqui na ficha.'}</div>
@@ -1284,9 +1333,9 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
 
         {activeTab === 'atributos' && <section className="space-y-3">
           <PointsBar label="Pontos de Atributos" spent={attributeSpent} total={ATTR_TOTAL} />
-          <p className="text-xs text-zinc-500">{evolucao ? `Você tem ${ATTR_TOTAL} pontos no total (pode guardar os novos para depois).` : `Distribua os ${ATTR_TOTAL} pontos.`} Nenhum atributo passa do NC {ncAtual}{minAtributo > 0 ? ` e todos precisam ser pelo menos ${minAtributo}` : ''}.</p>
+          <p className="text-xs text-zinc-500">{`Você tem ${ATTR_TOTAL} pontos para distribuir (pode deixar sobrando e gastar depois).`} Nenhum atributo passa do NC {ncAtual}{minAtributo > 0 ? ` e todos precisam ser pelo menos ${minAtributo}` : ''}.</p>
           {ATTRIBUTES.map((attr) => <div key={attr.key} className="flex items-center justify-between rounded border border-zinc-800 bg-zinc-900 p-2">
-            <div><p className="text-sm font-semibold">{attr.label}</p><p className="text-[10px] text-zinc-500">{attr.short}</p></div>
+            <div className="min-w-0 pr-2"><p className="text-sm font-semibold">{attr.label} <span className="text-[10px] font-normal text-zinc-500">{attr.short}</span></p><p className="text-[11px] text-zinc-400">{ATRIBUTO_SERVE[attr.key]}</p>{SKILLS.some((sk) => sk.attr === attr.key) && <p className="text-[10px] text-zinc-600">Perícias: {SKILLS.filter((sk) => sk.attr === attr.key).map((sk) => sk.label).join(', ')}</p>}</div>
             <div className="flex items-center gap-2"><button onClick={() => updateNested('attributes', attr.key, Math.max(0, Number(attributes[attr.key] || 0) - 1))} className={stepButton}>−</button><span className="w-6 text-center font-black tabular-nums">{attributes[attr.key] || 0}</span><button disabled={attributeSpent >= ATTR_TOTAL || Number(attributes[attr.key] || 0) >= ncAtual} onClick={() => updateNested('attributes', attr.key, Math.min(ncAtual, Number(attributes[attr.key] || 0) + 1))} className={stepButton}>+</button></div>
           </div>)}
           <div className="rounded border border-zinc-800 bg-zinc-900 p-3"><PointsBar label="Pontos Sociais" spent={socialSpent} total={SOCIAL_TOTAL} /><p className="mt-1 text-[11px] text-zinc-500">Os testes sociais (Blefar, Intimidação, Barganha…) ficam na aba Perícias.</p>{['carisma', 'manipulacao'].map((key) => <div key={key} className="mt-2 flex items-center justify-between text-sm"><span>{key === 'carisma' ? 'Carisma' : 'Manipulação'}</span><div className="flex items-center gap-2"><button onClick={() => updateNested('social', key, Math.max(0, Number(social[key] || 0) - 1))} className={stepButton}>−</button><b>{social[key] || 0}</b><button disabled={socialSpent >= SOCIAL_TOTAL || Number(social[key] || 0) >= limiteMetade} onClick={() => updateNested('social', key, Math.min(limiteMetade, Number(social[key] || 0) + 1))} className={stepButton}>+</button></div></div>)}</div>
@@ -1294,19 +1343,19 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
 
         {activeTab === 'pericias' && <section className="space-y-3">
           <PointsBar label="Pontos de Perícias" spent={skillSpent} total={SKILL_TOTAL} />
-          <p className="text-xs text-zinc-500">Nível inicial = metade do atributo dependente, arredondada para cima. Cada ponto gasto aumenta a perícia em 1; limite de 2 pontos gastos por perícia no NC 4.</p>
+          <p className="text-xs text-zinc-400">Perícias são o que o personagem sabe fazer fora da luta (e às vezes dentro dela). Cada uma já começa com um valor (metade do atributo dela); cada ponto que você gasta soma +1. No máximo metade do NC de pontos em cada perícia. Pontos que sobrarem ficam guardados.</p>
           {SKILLS.map((skill) => {
             const locked = skill.unavailableAtNc4 && Number(draft.level || NC_DEFAULT) === 4;
             const spent = Number(skillSpending[skill.key] || 0);
             return <div key={skill.key} className={`rounded border p-2 ${locked ? 'border-zinc-900 bg-zinc-950 opacity-50' : 'border-zinc-800 bg-zinc-900'}`}>
-              <div className="flex items-center justify-between gap-2"><div><p className="text-sm font-semibold">{skill.label} {skill.trained && <span className="text-[9px] text-amber-400">TREINADA</span>}</p><p className="text-[10px] text-zinc-500">½ {ATTRIBUTES.find((a) => a.key === skill.attr)?.short} ({halfRoundedUp(attributes[skill.attr])}){locked ? ' · indisponível no NC 4' : ''}</p></div><div className="flex items-center gap-2"><span className="w-6 text-center text-sm font-black text-red-300">{locked || (skill.trained && spent < 1) ? '—' : derivedSkills[skill.key]}</span><button disabled={locked || spent <= 0} onClick={() => updateNested('skill_spending', skill.key, Math.max(0, spent - 1))} className={stepButton}>−</button><span className="w-4 text-center text-xs">{spent}</span><button disabled={locked || spent >= limiteMetade || skillSpent >= SKILL_TOTAL} onClick={() => updateNested('skill_spending', skill.key, Math.min(limiteMetade, spent + 1))} className={stepButton}>+</button></div></div>
+              <div className="flex items-center justify-between gap-2"><div><p className="text-sm font-semibold">{skill.label} {skill.trained && <span className="text-[9px] text-amber-400">TREINADA</span>}</p><p className="text-[11px] text-zinc-300">{PERICIA_FAZ[skill.key]}</p><p className="text-[10px] text-zinc-500">Começa em ½ {ATTRIBUTES.find((a) => a.key === skill.attr)?.short} ({halfRoundedUp(attributes[skill.attr])}){skill.trained ? ' · treinada: só dá para usar com pelo menos 1 ponto' : ''}{locked ? ' · indisponível no NC 4' : ''}</p></div><div className="flex items-center gap-2"><span className="w-6 text-center text-sm font-black text-red-300">{locked || (skill.trained && spent < 1) ? '—' : derivedSkills[skill.key]}</span><button disabled={locked || spent <= 0} onClick={() => updateNested('skill_spending', skill.key, Math.max(0, spent - 1))} className={stepButton}>−</button><span className="w-4 text-center text-xs">{spent}</span><button disabled={locked || spent >= limiteMetade || skillSpent >= SKILL_TOTAL} onClick={() => updateNested('skill_spending', skill.key, Math.min(limiteMetade, spent + 1))} className={stepButton}>+</button></div></div>
             </div>;
           })}
           <TestesSociais social={social} attributes={attributes} pericias={derivedSkills} onRoll={rollTest} />
         </section>}
 
         {activeTab === 'combate' && <section className="space-y-3">
-          <div className="rounded border border-zinc-800 bg-zinc-900 p-3"><h3 className="mb-1 text-sm font-bold text-red-300">Habilidades de Combate</h3><p className="mb-3 text-[11px] text-zinc-500">Total = atributo + valor base. Cada base começa em 3; até 2 pontos podem ser redistribuídos entre elas.</p><div className="grid grid-cols-2 gap-2">{COMBAT.map((item) => <div key={item.key} className="rounded bg-zinc-950 p-2"><p className="text-[10px] text-zinc-400">{item.label}</p><p className="text-xl font-black">{Number(attributes[item.attr] || 0) + Number(combatBase[item.key] ?? 3)}</p><p className="text-[10px] text-zinc-500">Base {combatBase[item.key] ?? 3} + {item.short} {attributes[item.attr] || 0}</p><div className="mt-2 flex gap-2"><button onClick={() => updateNested('combat_base', item.key, Math.max(1, Number(combatBase[item.key] ?? 3) - 1))} className={stepButton}>−</button><button onClick={() => updateNested('combat_base', item.key, Number(combatBase[item.key] ?? 3) + 1)} className={stepButton}>+</button></div></div>)}</div><p className="mt-2 text-[10px] text-zinc-500">Pontos redistribuídos: {combatMoved}/2</p></div>
+          <div className="rounded border border-zinc-800 bg-zinc-900 p-3"><h3 className="mb-1 text-sm font-bold text-red-300">Habilidades de Combate</h3><p className="mb-3 text-[11px] text-zinc-400">Quanto maior, melhor você luta. Cada uma = atributo + base. A base começa em 3, e você pode passar até 2 pontos de uma base para outra.</p><div className="grid grid-cols-2 gap-2">{COMBAT.map((item) => <div key={item.key} className="rounded bg-zinc-950 p-2"><p className="text-[10px] text-zinc-400">{item.label}</p><p className="text-[10px] text-zinc-500">{COMBATE_SERVE[item.key]}</p><p className="text-xl font-black">{Number(attributes[item.attr] || 0) + Number(combatBase[item.key] ?? 3)}</p><p className="text-[10px] text-zinc-500">Base {combatBase[item.key] ?? 3} + {item.short} {attributes[item.attr] || 0}</p><div className="mt-2 flex gap-2"><button onClick={() => updateNested('combat_base', item.key, Math.max(1, Number(combatBase[item.key] ?? 3) - 1))} className={stepButton}>−</button><button onClick={() => updateNested('combat_base', item.key, Number(combatBase[item.key] ?? 3) + 1)} className={stepButton}>+</button></div></div>)}</div><p className="mt-2 text-[10px] text-zinc-500">Pontos redistribuídos: {combatMoved}/2</p></div>
           <button onClick={rollInitiative} className="w-full rounded border border-red-900 bg-red-950/50 px-3 py-3 text-sm font-bold text-red-200 hover:bg-red-900/60">🎲 Rolar Iniciativa (1d8 + Agilidade + Prontidão)</button>
         </section>}
         {activeTab === 'poderes' && <section className="space-y-3">
@@ -1317,8 +1366,10 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
             </div>
           )}
           {character?.id && (character.room_id || !foraDaMesa) && (
+            <MaisDetalhes simples={simples && !isGM} rotulo="Pedir algo ao Mestre (liberações e exceções)">
             <LiberacoesFicha roomId={character.room_id || roomId} gmId={gmDaMesa || roomInfo?.gm_id} isGM={isGM} character={character}
               regras={regrasLiberar} pedidos={pedidosLiberacao} liberaveis={liberaveisSistema} />
+            </MaisDetalhes>
           )}
           {prereqWarnings.length > 0 && (
             <div className="rounded border border-sky-800/70 bg-sky-950/30 p-2 text-xs text-sky-100">
@@ -1756,6 +1807,30 @@ function PowerPicker({ list, context, legacyText, isGM, onCreate, onChange, onCl
  * Efeitos do Ninpou/elementos (págs. 91–113): 1 efeito por nível do poder, em ordem.
  * Escolher de novo um efeito já escolhido = evoluir esse efeito.
  */
+
+/** 📖 Clãs e Hijutsus: o que cada um é e o que libera (poderes e aptidões restritas). */
+function itensDeClas() {
+  const temCla = (alvo, nome) => [].concat(alvo || []).some((c) => String(c).toLowerCase() === String(nome).toLowerCase());
+  return CLAS_E_HIJUTSUS.flatMap((g) => g.itens.map((nome) => {
+    const poderes = [...PODERES_CLAS, ...PODERES_HIJUTSU].filter((p) => temCla(p.requisitos?.cla, nome));
+    const aptidoes = APTIDOES_CLAS.filter((a) => temCla(a.cla, nome));
+    const hijutsu = /hijutsu/i.test(g.grupo);
+    const pagina = poderes[0]?.pagina || aptidoes[0]?.pagina;
+    return {
+      id: nome, nome, grupo: g.grupo,
+      oQueE: hijutsu
+        ? 'Hijutsu: uma técnica secreta que não depende de família. Ocupa o mesmo lugar de um clã na ficha.'
+        : 'Clã: a família ninja do personagem. Libera poderes e aptidões que só o clã tem.',
+      oQueFaz: poderes.length ? poderes.map((p) => p.resumo).filter(Boolean)[0] || '' : 'Libera as aptidões do clã.',
+      extra: [
+        poderes.length ? `Poderes que libera: ${poderes.map((p) => p.nome).join(', ')}.` : '',
+        aptidoes.length ? `Aptidões que libera: ${aptidoes.map((a) => a.nome).join(', ')}.` : '',
+        'Escolher o clã não gasta pontos: os poderes e aptidões dele você compra depois, com os pontos normais.',
+      ].filter(Boolean).join(' '),
+      precisa: [], pagina, jaTem: false,
+    };
+  }));
+}
 
 // ---------------------------------------------------------------------
 // 📖 Catálogo de Efeitos (jutsus de Ninpou, elementos e Versatilidade), em linguagem simples.
@@ -2368,6 +2443,15 @@ function ListOrOther({ value, onChange, groups, known, emptyLabel = null, placeh
     </select>
     {other && <input autoFocus value={value} onChange={(e) => onChange(e.target.value)} className={inputClass} placeholder={placeholder} />}
   </div>;
+}
+
+/** No modo simples, esconde o conteúdo atrás de "▸ mais detalhes"; no completo, mostra direto. */
+function MaisDetalhes({ simples, rotulo = 'mais detalhes', children }) {
+  if (!simples) return children;
+  return <details className="rounded border border-zinc-800 bg-zinc-900/40 px-2 py-1">
+    <summary className="cursor-pointer select-none text-[11px] font-bold text-zinc-400 hover:text-zinc-200">{rotulo}</summary>
+    <div className="mt-2">{children}</div>
+  </details>;
 }
 
 function Field({ label, children }) {
