@@ -142,6 +142,28 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
     setAgindoId(id === titularId ? null : id);
     setActor(data);
   };
+  /**
+   * 🔀 Troca secreta com um clone: o original pula para o lugar de um clone sorteado e o clone
+   * vai para o lugar dele. Os dois são iguais e "pulam" sem andar, então quem olha o mapa não percebe.
+   */
+  const [trocou, setTrocou] = useState('');
+  const trocarComClone = async () => {
+    const engine = engineRef.current;
+    if (!engine || !titularId || busy) return;
+    const original = Object.values(engine.tokens).find((t) => t.data.character_id === titularId && !t.data.is_clone);
+    const clones = Object.values(engine.tokens).filter((t) => cloneDoToken(t.data)?.dono === titularId);
+    if (!original || !clones.length) return;
+    const clone = clones[Math.floor(Math.random() * clones.length)];
+    const a = { x: original.data.x, y: original.data.y };
+    const b = { x: clone.data.x, y: clone.data.y };
+    const [r1, r2] = await Promise.all([
+      supabase.from('map_tokens').update({ x: b.x, y: b.y, move_path: [] }).eq('id', original.data.id),
+      supabase.from('map_tokens').update({ x: a.x, y: a.y, move_path: [] }).eq('id', clone.data.id),
+    ]);
+    if (r1.error || r2.error) { alert('Não deu para trocar: ' + (r1.error || r2.error).message); return; }
+    setTrocou('Trocou! Agora o original está onde era um clone (só você sabe).');
+    setTimeout(() => setTrocou(''), 4000);
+  };
   const free = freeSlots(actionState);
   // Regras do livro valem para todos, inclusive o Mestre controlando inimigos.
   const strict = !livre && Boolean(combatState.strict); // fora do combate: sem ações nem turno
@@ -357,10 +379,12 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
     const t = cell(targetToken);
     if (Math.max(Math.abs(a.c - t.c), Math.abs(a.r - t.r)) !== 1) return false;
     const opposite = { c: 2 * t.c - a.c, r: 2 * t.r - a.r };
-    const sideOf = (token) => Boolean(engine.characters[token.data.character_id]?.is_npc);
+    // Clone (Kage Bunshin) é do lado do dono e também flanqueia (o livro usa clones para isso).
+    const fichaId = (token) => token.data.character_id || token.data.sprite?.clone?.dono;
+    const sideOf = (token) => Boolean(engine.characters[fichaId(token)]?.is_npc);
     const mySide = sideOf(attackerToken);
     return Object.values(engine.tokens).some((token) => {
-      if (token === attackerToken || token === targetToken || token.mode === 'prop' || !token.data.character_id) return false;
+      if (token === attackerToken || token === targetToken || token.mode === 'prop' || !fichaId(token)) return false;
       const c = cell(token);
       return c.c === opposite.c && c.r === opposite.r && sideOf(token) === mySide;
     });
@@ -753,6 +777,14 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
                   );
                 })}
               </div>
+              {parceiros.some((p) => p.clone) && (
+                <div className="mt-1 flex flex-wrap items-center gap-2">
+                  <button type="button" disabled={busy} onClick={trocarComClone}
+                    title="Troca o original de lugar com um clone sorteado, sem ninguém ver. Não gasta ação."
+                    className="rounded border border-purple-700 bg-purple-950/40 px-2 py-0.5 font-bold text-purple-200 hover:bg-purple-900/60 disabled:opacity-40">🔀 Trocar de lugar com um clone (segredo)</button>
+                  {trocou && <span className="text-purple-300">{trocou}</span>}
+                </div>
+              )}
               <p className="mt-0.5 text-zinc-500">
                 Invocação age no seu turno, com ações próprias (pág. 269). ⚔️ = vai usar a ação Padrão nesta rodada (no Hijutsu: vai causar dano). {divisorDano > 1 ? `Dano de cada ataque ÷ ${divisorDano}.` : 'Só um com ⚔️: dano inteiro.'}
               </p>

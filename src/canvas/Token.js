@@ -898,9 +898,11 @@ export class Token {
     // Pulo grande (troca de mapa: o Mestre levou o grupo para o mapa novo) não "anda" pelo preto.
     // (a câmera vai junto quando o mapa novo termina de abrir: Engine.focarMapa)
     const longe = Math.hypot(x - this.container.x, y - this.container.y) > this.gridSize * 12;
+    // Caminho vazio ([]) = pulo direto, sem andar (troca secreta com o clone: ninguém vê os bonecos cruzando).
+    const pulo = Array.isArray(newData.move_path) && newData.move_path.length === 0;
 
     // Personagens "andam" até o destino; itens de cenário, tokens antigos, "mover direto" e pulos grandes pulam direto.
-    if (this.mode === 'disc' || this.mode === 'prop' || this.engine.hudSettings?.mover_direto || longe) {
+    if (this.mode === 'disc' || this.mode === 'prop' || this.engine.hudSettings?.mover_direto || longe || pulo) {
       this.target = null;
       this.pathQueue = [];
       this.container.position.set(x, y);

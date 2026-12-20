@@ -432,6 +432,9 @@ export class CanvasEngine {
   isTurnToken(token) {
     const { characterId, tokenId } = this.turnTarget;
     if (tokenId && token.data.id === tokenId) return true;
+    // Os clones do dono da vez acendem junto: senão o destaque entregava quem é o original.
+    const dono = characterId || this.tokens[tokenId]?.data?.character_id || this.tokenRows[tokenId]?.character_id;
+    if (dono && token.data.sprite?.clone?.dono === dono) return true;
     return Boolean(characterId && token.data.character_id === characterId);
   }
 

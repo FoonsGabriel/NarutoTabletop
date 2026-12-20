@@ -137,7 +137,8 @@ export class AurasToken {
   kujakuAceso() {
     if (!this.ativas.kujaku) return false;
     if (this.ativas.foice) return true;
-    const cid = this.token.data.character_id;
+    // Clone usa o combate do dono (senão só o original acendia e entregava quem é quem).
+    const cid = this.token.data.character_id || this.token.data.sprite?.clone?.dono;
     return Boolean(cid && this.token.engine?.emCombate?.has(cid));
   }
 
