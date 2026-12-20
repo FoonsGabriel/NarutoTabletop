@@ -105,7 +105,7 @@ export default function InitiativeBar({ combatants, combatState, engineRef, room
             {registro.map((linha) => <p key={linha}>{linha}</p>)}
           </div>
         )}
-        <div className="flex max-w-full items-center gap-2 rounded-xl border-2 border-zinc-700 bg-zinc-950/90 px-2 py-1.5 shadow-xl backdrop-blur md:px-3">
+        <div className="flex max-w-full items-center gap-2 rounded-xl border-2 border-zinc-700 bg-zinc-950/90 px-2 py-1.5 shadow-xl md:px-3">
           <div className="hidden shrink-0 flex-col leading-tight md:flex">
             <span className="titulo-shinobi text-sm text-zinc-100">Ordem de turnos</span>
             <span className="text-[10px] font-bold uppercase tracking-wider text-red-400">Rodada {combatState.round || 1}</span>

@@ -38,7 +38,7 @@ export default function CamerasMesa({ isGM }) {
         </div>
       )}
       <button type="button" onClick={alternar}
-        className={`rounded border px-2 py-1 text-[11px] font-bold backdrop-blur ${aberto ? 'border-zinc-700 bg-zinc-900/80 text-zinc-300' : 'border-sky-600 bg-sky-950/80 text-sky-100'}`}>
+        className={`rounded border px-2 py-1 text-[11px] font-bold ${aberto ? 'border-zinc-700 bg-zinc-900/80 text-zinc-300' : 'border-sky-600 bg-sky-950/80 text-sky-100'}`}>
         📹 {aberto ? 'Esconder câmeras' : `Câmeras (${total})`}
       </button>
     </div>

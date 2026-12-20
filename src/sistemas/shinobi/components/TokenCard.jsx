@@ -114,7 +114,7 @@ function BotaoOculto({ token, engine }) {
 function CardShell({ image, title, subtitle, resumo, onClose, children }) {
   const [aberto, setAberto] = useState(() => typeof window === 'undefined' || window.innerWidth >= 768);
   return (
-    <div className="pointer-events-auto absolute right-16 top-[7.75rem] z-30 w-[min(13rem,calc(100vw-5rem))] md:top-2 rounded-lg border border-zinc-700 bg-zinc-950/95 p-2 text-zinc-100 shadow-2xl backdrop-blur md:right-20 md:w-64">
+    <div className="pointer-events-auto absolute right-16 top-[7.75rem] z-30 w-[min(13rem,calc(100vw-5rem))] md:top-2 rounded-lg border border-zinc-700 bg-zinc-950/95 p-2 text-zinc-100 shadow-2xl md:right-20 md:w-64">
       <div className="flex items-start gap-2">
         <div className={`flex shrink-0 items-end justify-center overflow-hidden rounded border border-zinc-700 bg-zinc-900 ${aberto ? 'h-14 w-12' : 'h-8 w-7'}`}>
           {image ? <img src={image} alt="" className="max-h-full max-w-full object-contain" /> : <span className={aberto ? 'pb-3 text-xl' : 'text-sm'}>👤</span>}

@@ -1048,12 +1048,12 @@ export default function Room() {
             avisosMesa={`${dangerZone ? '☠️' : ''}${lowPower ? '⚡' : ''}`}
             extra={<MusicToggle />}
             painelMesa={(
-              <div className="flex flex-col items-start gap-1 rounded-lg border border-zinc-700 bg-zinc-950/90 p-1.5 shadow-xl backdrop-blur">
+              <div className="flex flex-col items-start gap-1 rounded-lg border border-zinc-700 bg-zinc-950/90 p-1.5 shadow-xl">
                 <button
                   type="button"
                   onClick={() => { const next = !dangerZone; setDangerZone(next); engineRef.current?.setDangerZone(next); }}
                   title="Mostra onde os inimigos conseguem atacar no próximo turno (andar + atacar). Vermelho: corpo a corpo. Laranja: à distância."
-                  className={`rounded border px-2 py-1 text-[11px] font-bold backdrop-blur ${dangerZone ? 'border-red-600 bg-red-950/70 text-red-200' : 'border-zinc-700 bg-zinc-900/70 text-zinc-400 hover:text-white'}`}
+                  className={`rounded border px-2 py-1 text-[11px] font-bold ${dangerZone ? 'border-red-600 bg-red-950/70 text-red-200' : 'border-zinc-700 bg-zinc-900/70 text-zinc-400 hover:text-white'}`}
                 >
                   ☠️<span className="hidden sm:inline"> Zona de perigo:</span><span className="sm:hidden"> Perigo</span> {dangerZone ? 'ligada' : 'desligada'}
                 </button>
@@ -1077,7 +1077,7 @@ export default function Room() {
                     await supabase.from('rooms').update({ hud_settings: { ...(data?.hud_settings || {}), mover_direto: next } }).eq('id', id);
                   }}
                     title="Ligado: ao soltar o boneco ele aparece direto no destino (para todos), sem andar bloco a bloco"
-                    className={`rounded border px-2 py-1 text-[11px] font-bold backdrop-blur ${moverDireto ? 'border-emerald-600 bg-emerald-950/70 text-emerald-200' : 'border-zinc-700 bg-zinc-900/70 text-zinc-400 hover:text-white'}`}>
+                    className={`rounded border px-2 py-1 text-[11px] font-bold ${moverDireto ? 'border-emerald-600 bg-emerald-950/70 text-emerald-200' : 'border-zinc-700 bg-zinc-900/70 text-zinc-400 hover:text-white'}`}>
                     ⏩<span className="hidden sm:inline"> Mover direto:</span><span className="sm:hidden"> Direto</span> {moverDireto ? 'ligado' : 'desligado'}
                   </button>
                 )}
@@ -1175,7 +1175,7 @@ export default function Room() {
 
       {/* Janela de edição */}
       {editingToken && (
-        <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
+        <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/60">
 
           <div className="max-h-[92vh] w-80 overflow-y-auto rounded-lg border border-zinc-700 bg-zinc-900 p-6 shadow-2xl">
 
@@ -1322,12 +1322,12 @@ function SoundToggle() {
         type="button"
         onClick={() => setAberto(!aberto)}
         title="Sons de golpes e jutsus (só neste aparelho)"
-        className={`rounded border px-2 py-1 text-[11px] font-bold backdrop-blur ${muted ? 'border-zinc-700 bg-zinc-900/70 text-zinc-500' : 'border-sky-700 bg-sky-950/60 text-sky-200'}`}
+        className={`rounded border px-2 py-1 text-[11px] font-bold ${muted ? 'border-zinc-700 bg-zinc-900/70 text-zinc-500' : 'border-sky-700 bg-sky-950/60 text-sky-200'}`}
       >
         {muted ? '🔇' : '🔊'}<span className="hidden sm:inline"> Som:</span> {muted ? 'mudo' : `${Math.round(volume * 100)}%`}
       </button>
       {aberto && (
-        <div className="flex items-center gap-2 rounded border border-zinc-700 bg-zinc-900/90 px-2 py-1 backdrop-blur">
+        <div className="flex items-center gap-2 rounded border border-zinc-700 bg-zinc-900/90 px-2 py-1">
           <button type="button" onClick={() => setMuted(!muted)} className="text-sm" title={muted ? 'Ligar os efeitos' : 'Silenciar os efeitos'}>{muted ? '🔇' : '🔊'}</button>
           <input type="range" min="0" max="1" step="0.05" value={volume} onChange={(e) => setSfxVolume(e.target.value)} className="w-24 accent-sky-500" aria-label="Volume dos efeitos" />
         </div>
@@ -1351,7 +1351,7 @@ function MusicToggle() {
   return (
     <div className="flex flex-col items-start gap-1">
       {aberto && (
-        <div className="flex flex-col gap-1.5 rounded border border-zinc-700 bg-zinc-900/95 p-2 backdrop-blur shadow-lg text-xs">
+        <div className="flex flex-col gap-1.5 rounded border border-zinc-700 bg-zinc-900/95 p-2 shadow-lg text-xs">
           <div className="flex items-center justify-between gap-2 text-[10px] text-zinc-400">
             <span className="truncate max-w-[9rem] font-bold text-orange-200">{estado.nome}</span>
             <span>{fmt(estado.currentTime)} / {fmt(estado.duration)}</span>
@@ -1367,7 +1367,7 @@ function MusicToggle() {
         type="button"
         onClick={() => (estado.bloqueado ? liberarMusica() : setAberto(!aberto))}
         title="Música da mesa (volume só neste aparelho)"
-        className={`max-w-[11rem] truncate rounded border px-2 py-1 text-[11px] font-bold backdrop-blur ${estado.bloqueado ? 'animate-pulse border-orange-500 bg-orange-950/80 text-orange-100' : estado.mudo ? 'border-zinc-700 bg-zinc-900/70 text-zinc-500' : 'border-orange-700 bg-orange-950/60 text-orange-200'}`}
+        className={`max-w-[11rem] truncate rounded border px-2 py-1 text-[11px] font-bold ${estado.bloqueado ? 'animate-pulse border-orange-500 bg-orange-950/80 text-orange-100' : estado.mudo ? 'border-zinc-700 bg-zinc-900/70 text-zinc-500' : 'border-orange-700 bg-orange-950/60 text-orange-200'}`}
       >
         {estado.bloqueado ? '🎵 Toque para ouvir' : `🎵 ${estado.mudo ? 'mudo' : `${Math.round(estado.volume * 100)}%`} · ${estado.nome}`}
       </button>

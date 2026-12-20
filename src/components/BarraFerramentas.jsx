@@ -56,7 +56,7 @@ export default function BarraFerramentas({ engineRef, isGM, onAbrirNoMenu, paine
   return (
     <div className="pointer-events-none absolute left-2 top-28 z-10 flex items-start gap-2 md:left-[calc(var(--vtt-left,0px)+0.5rem)] md:top-1/2 md:-translate-y-1/2">
       <div className="pointer-events-auto flex flex-col items-start gap-1">
-        <div className="flex flex-col gap-1 rounded-lg border border-zinc-700 bg-zinc-950/90 p-1 shadow-xl backdrop-blur">
+        <div className="flex flex-col gap-1 rounded-lg border border-zinc-700 bg-zinc-950/90 p-1 shadow-xl">
           {itens.map((item) => (
             <button
               key={item.id}

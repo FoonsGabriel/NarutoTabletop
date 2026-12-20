@@ -377,7 +377,7 @@ export default function Sidebar({
 
       {/* ================= Abas da direita (M3) ================= */}
       {/* Cada aba tem nome; com uma janela aberta, as abas também aparecem no alto dela. */}
-      <div className="absolute right-2 top-2 z-20 flex flex-col gap-1 rounded-lg border border-zinc-700 bg-zinc-950/90 p-1 shadow-xl backdrop-blur">
+      <div className="absolute right-2 top-2 z-20 flex flex-col gap-1 rounded-lg border border-zinc-700 bg-zinc-950/90 p-1 shadow-xl">
         {ABAS_DIREITA.map((item) => (
           <button
             key={item.id}

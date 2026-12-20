@@ -102,7 +102,7 @@ export default function VoiceChat({ roomId, playerId, playerName, isGM }) {
           onClick={handleConnect}
           disabled={busy}
           title="Entrar na chamada de voz da mesa (estilo Discord)"
-          className="flex items-center gap-1.5 rounded-lg border border-emerald-600 bg-zinc-950/90 px-3 py-1.5 text-xs font-bold text-emerald-300 shadow-xl backdrop-blur transition hover:bg-emerald-950/80 hover:text-white hover:border-emerald-500 disabled:opacity-50"
+          className="flex items-center gap-1.5 rounded-lg border border-emerald-600 bg-zinc-950/90 px-3 py-1.5 text-xs font-bold text-emerald-300 shadow-xl transition hover:bg-emerald-950/80 hover:text-white hover:border-emerald-500 disabled:opacity-50"
         >
           <span className="text-sm">🎙️</span>
           <span>{busy ? 'Conectando…' : 'Entrar na Voz'}</span>
@@ -118,7 +118,7 @@ export default function VoiceChat({ roomId, playerId, playerName, isGM }) {
   return (
     <div className="absolute top-2 left-2 z-20 flex flex-col items-start gap-1">
       {/* Barra principal compacta / expandida */}
-      <div className="flex flex-col rounded-xl border border-zinc-800 bg-zinc-950/95 p-2 shadow-2xl backdrop-blur min-w-[15rem] max-w-[20rem]">
+      <div className="flex flex-col rounded-xl border border-zinc-800 bg-zinc-950/95 p-2 shadow-2xl min-w-[15rem] max-w-[20rem]">
         {/* Cabeçalho da chamada */}
         <div className="flex items-center justify-between border-b border-zinc-800 pb-1.5 mb-1.5">
           <div className="flex items-center gap-1.5">

@@ -84,7 +84,7 @@ export default function DiceRollerAnimation({ rollData, onFinish }) {
         type="button"
         onClick={dismiss}
         title="Clique para fechar"
-        className="pointer-events-auto w-full max-w-md rounded-2xl border border-red-800/80 bg-zinc-950/95 px-5 py-4 text-left shadow-[0_10px_40px_rgba(0,0,0,0.6)] backdrop-blur"
+        className="pointer-events-auto w-full max-w-md rounded-2xl border border-red-800/80 bg-zinc-950/95 px-5 py-4 text-left shadow-[0_10px_40px_rgba(0,0,0,0.6)]"
         style={{ animation: `${leaving ? 'dice-card-out 0.25s ease-in forwards' : 'dice-card-in 0.25s ease-out'}` }}
       >
         <div className="mb-3 flex items-baseline justify-between gap-3">

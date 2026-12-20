@@ -697,7 +697,7 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
     <>
       {gmPending}
       <div className="pointer-events-none absolute inset-x-0 bottom-2 z-20 flex justify-center px-2 md:bottom-[calc(var(--vtt-baixo,0px)+0.5rem)] md:pl-[calc(var(--vtt-left,0px)+5rem)] md:pr-[calc(var(--vtt-right,0px)+0.5rem)]">
-        <div ref={cartaoRef} className="pointer-events-auto w-full max-w-xl rounded-xl border-2 border-zinc-700 bg-zinc-950/95 text-zinc-100 shadow-[0_10px_40px_rgba(0,0,0,0.7),inset_0_2px_0_rgba(236,106,15,0.5)] backdrop-blur">
+        <div ref={cartaoRef} className="pointer-events-auto w-full max-w-xl rounded-xl border-2 border-zinc-700 bg-zinc-950/95 text-zinc-100 shadow-[0_10px_40px_rgba(0,0,0,0.7),inset_0_2px_0_rgba(236,106,15,0.5)]">
           {/* Cabeçalho */}
           <div className="flex items-center justify-between gap-2 border-b border-zinc-800 px-3 py-2">
             <div className="min-w-0">
