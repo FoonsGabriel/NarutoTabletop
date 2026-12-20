@@ -773,18 +773,24 @@ class VoiceCallManager {
     sender.replaceTrack(track).catch((e) => console.warn('Erro ao trocar o vídeo:', e));
     const nivel = Number(this.participants.get(peerId)?.querHD || 0);
     const q = QUALIDADES[nivel] || QUALIDADES[0];
-    if (track && peer.kbps !== q.kbps) {
+    // A câmera captura na MAIOR qualidade que alguém pediu (ex.: 720p para quem grava), mas cada
+    // pessoa recebe só o tamanho que ela vê. Reduz ANTES de codificar: antes cada pessoa custava
+    // uma codificação de 720p a 30 quadros e o PC de quem tinha câmera travava a tela.
+    const larguraCaptura = track?.getSettings?.().width || (QUALIDADES[this.nivelAtual || 0] || QUALIDADES[0]).width;
+    const escala = Math.max(1, larguraCaptura / q.width);
+    const chave = `${q.kbps}x${escala.toFixed(2)}`;
+    if (track && peer.kbps !== chave) {
       try {
         const params = sender.getParameters();
         // Antes da conexão terminar o navegador ainda não tem as "encodings": tenta de novo ao conectar.
         if (!params.encodings?.length) return;
         params.encodings[0].maxBitrate = q.kbps * 1000; // miniatura ~150 kbps; live até ~2,5 Mbps
         params.encodings[0].maxFramerate = q.fps;
-        params.encodings[0].scaleResolutionDownBy = 1;
+        params.encodings[0].scaleResolutionDownBy = escala;
         // Na live, internet fraca diminui os quadros por segundo, não a nitidez da imagem.
         params.degradationPreference = nivel >= 1 ? 'maintain-resolution' : 'balanced';
         sender.setParameters(params)
-          .then(() => { peer.kbps = q.kbps; })
+          .then(() => { peer.kbps = chave; })
           .catch((e) => console.warn('Qualidade da câmera não aplicada:', e));
       } catch { /* navegador sem setParameters */ }
     }
@@ -803,7 +809,9 @@ class VoiceCallManager {
     const nivel = this.nivelCaptura();
     if (!track || this.nivelAtual === nivel) return;
     this.nivelAtual = nivel;
-    track.applyConstraints(formatoCamera(nivel)).catch(() => {});
+    // Mudou o tamanho capturado: refaz a redução de cada pessoa.
+    track.applyConstraints(formatoCamera(nivel)).catch(() => {})
+      .finally(() => this.peers.forEach((p, id) => { p.kbps = null; this.atualizarVideoPara(id); }));
   }
 
   /** Modo live: 2 = Mestre gravando (alta), 1 = vendo a live (média), 0 = miniatura. */

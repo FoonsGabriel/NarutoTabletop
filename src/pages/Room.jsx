@@ -25,6 +25,7 @@ import CamerasMesa from '../components/CamerasMesa.jsx';
 import TelaLive from '../components/TelaLive.jsx';
 import { definirNomeMesa, onGravacao, onAjustesGravacao } from '../services/Gravacao';
 import { definirMesaYoutube } from '../services/YouTube';
+import Diagnostico, { diagnosticoLigado } from '../components/Diagnostico';
 import MedirConexao from '../components/MedirConexao.jsx';
 import { lerLayoutLive } from '../services/Live';
 import { initUndo } from '../services/Undo';
@@ -1086,6 +1087,7 @@ export default function Room() {
           />
           <VoiceChat roomId={id} playerId={playerId} playerName={playerName} isGM={isGM} />
           <CamerasMesa isGM={isGM} />
+          {diagnosticoLigado() && <Diagnostico />}
 
           <Sidebar
             roomId={id}
