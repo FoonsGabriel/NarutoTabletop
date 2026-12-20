@@ -37,4 +37,15 @@ export const GALERIA_NPCS = [
   { arquivo: 'Npc-Ninja-Da-Fuuma-Shuriken.png', nome: 'Ninja da Fuuma Shuriken', form: { type: 'inimigo', style: 'taijutsu' }, altura: 1.9 },
   { arquivo: 'Npc-Mascarado-De-Gas.png', nome: 'Mascarado de Gás', form: { type: 'inimigo', style: 'genjutsu' }, altura: 2.3 },
   { arquivo: 'Npc-Kunoichi-Ruiva.png', nome: 'Kunoichi Ruiva', form: { type: 'inimigo', style: 'ninjutsu' }, altura: 1.9 },
+  // Alunos da Academia (figurantes para a sala de aula; gerados no Gemini, 20/12). Crianças: altura 1.8.
+  { arquivo: 'Npc-Aluno-Do-Rabo-De-Cavalo.png', nome: 'Aluno do Rabo de Cavalo', form: { type: 'capanga', style: 'taijutsu' }, altura: 1.8 },
+  { arquivo: 'Npc-Aluna-Das-Trancas.png', nome: 'Aluna das Tranças', form: { type: 'capanga', style: 'taijutsu' }, altura: 1.8 },
+  { arquivo: 'Npc-Aluno-Loiro-Do-Casaco.png', nome: 'Aluno Loiro do Casaco', form: { type: 'capanga', style: 'taijutsu' }, altura: 1.8 },
+  { arquivo: 'Npc-Aluna-Dos-Coques.png', nome: 'Aluna dos Coques', form: { type: 'capanga', style: 'taijutsu' }, altura: 1.8 },
+  { arquivo: 'Npc-Aluno-Do-Curativo.png', nome: 'Aluno do Curativo', form: { type: 'capanga', style: 'taijutsu' }, altura: 1.8 },
+  { arquivo: 'Npc-Aluno-Do-Capuz-Verde.png', nome: 'Aluno do Capuz Verde', form: { type: 'capanga', style: 'taijutsu' }, altura: 1.8 },
+  { arquivo: 'Npc-Aluna-Loira-Das-Chiquinhas.png', nome: 'Aluna Loira das Chiquinhas', form: { type: 'capanga', style: 'taijutsu' }, altura: 1.8 },
+  { arquivo: 'Npc-Aluna-De-Cabelo-Vinho.png', nome: 'Aluna de Cabelo Vinho', form: { type: 'capanga', style: 'taijutsu' }, altura: 1.8 },
+  { arquivo: 'Npc-Aluno-Da-Jaqueta-Azul.png', nome: 'Aluno da Jaqueta Azul', form: { type: 'capanga', style: 'taijutsu' }, altura: 1.8 },
+  { arquivo: 'Npc-Aluna-Do-Colete.png', nome: 'Aluna do Colete', form: { type: 'capanga', style: 'taijutsu' }, altura: 1.8 },
 ];
