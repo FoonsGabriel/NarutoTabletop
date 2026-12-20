@@ -40,7 +40,8 @@ import { spawnPoints } from '../../../canvas/Spawn';
 import ArteArma from './ArteArma.jsx';
 import { uid } from '../../../services/Uid';
 import { CLAS_E_HIJUTSUS, GRADUACOES, TODOS_CLAS, VILAS } from '../data/Ficha';
-import { missingPrereqs } from '../data/PreRequisitos';
+import { missingPrereqs, requisitosDe } from '../data/PreRequisitos';
+import CatalogoFicha from './CatalogoFicha.jsx';
 import { trackedUpdate } from '../../../services/Undo';
 import { useLiberacoes } from '../../../services/RegrasMesa';
 import { LiberacoesFicha, idsDosClas } from '../../../components/Liberacoes';
@@ -546,7 +547,7 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
   const liberados = useMemo(() => new Set([...liberadosRegras, ...idsDosClas(liberaveisSistema, extras.clas)]), [liberadosRegras, extras.clas, liberaveisSistema]);
   const aptitudeIssues = validateAptitudes(freeAptList, extraAptList, aptitudesCatalog, allClans, { regrasLivres: regrasLivresMestre, liberados });
   const freeAptitudes = freeAptList.filter((item) => item.id);
-  const extraAptitudes = extraAptList;
+  const extraAptitudes = extraAptList.filter((item) => item.id); // vaga vazia não custa nada
   // Poderes: lista estruturada [{ id, level, name }] escolhida por combo box.
   const powerList = Array.isArray(data.powers_list) ? data.powers_list : [];
   const legacyPowers = String(data.powers || '').trim(); // texto livre da versão antiga
@@ -612,6 +613,11 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
     return [skill.key, skill.trained && trained < 1 ? null : halfRoundedUp(attributes[skill.attr]) + trained];
   })), [attributes, skillSpending]);
 
+  // Contexto dos pré-requisitos (aviso e catálogo "Ver todas"); o Mestre pode liberar exceções.
+  const ctxRequisitos = {
+    attributes, skills: derivedSkills, combat: combatTotals, aptitudes: chosenAptitudeNames, powers: powerList, clan: draft?.clan,
+    regrasLivres: regrasLivresMestre, liberados,
+  };
   // Pré-requisitos das aptidões escolhidas (aviso; o Mestre pode liberar exceções).
   const prereqWarnings = [...freeAptList, ...extraAptList]
     .filter((item) => item.id)
@@ -651,36 +657,41 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
   const validation = useMemo(() => {
     const issues = [];
     if (!draft?.name?.trim()) issues.push('Informe o nome do personagem.');
-    const howMany = (spent, total) => (spent < total ? `faltam ${total - spent}` : `tire ${spent - total}`);
-    // Criação: gastar exatamente. Evolução: gastar pelo menos os da criação e no máximo o total.
-    const conta = (spent, base, total, nome) => {
-      if (!evolucao) { if (spent !== base) issues.push(`Distribua exatamente ${base} pontos de ${nome} (${howMany(spent, base)}).`); return; }
+    // Pontos podem SOBRAR (ficam guardados para gastar depois — pedido do Mestre: começar sem
+    // jutsus e ir pegando). Só gastar A MAIS do que tem é que trava.
+    const conta = (spent, _base, total, nome) => {
       if (spent > total) issues.push(`Você usou ${spent - total} ponto(s) de ${nome} a mais (tem ${total}).`);
-      else if (spent < base) issues.push(`Distribua pelo menos os ${base} pontos de ${nome} da criação (faltam ${base - spent}).`);
     };
     conta(attributeSpent, ATTR_BASE, ATTR_TOTAL, 'atributos');
     if (ATTRIBUTES.some(({ key }) => Number(attributes[key]) < 0 || Number(attributes[key]) > Number(draft?.level || NC_DEFAULT))) issues.push('Cada atributo deve ficar entre 0 e o NC da campanha.');
     conta(skillSpent, SKILL_BASE, SKILL_TOTAL, 'perícia');
     if (SKILLS.some(({ key }) => Number(skillSpending[key]) < 0 || Number(skillSpending[key]) > Math.floor(Number(draft?.level || NC_DEFAULT) / 2))) issues.push('Cada perícia respeita o limite de metade do NC, arredondado para baixo.');
-    if (!evolucao && socialSpent !== SOCIAL_TOTAL) issues.push(`Distribua exatamente ${SOCIAL_TOTAL} pontos sociais (${howMany(socialSpent, SOCIAL_TOTAL)}).`);
-    if (evolucao && socialSpent > SOCIAL_TOTAL) issues.push(`Você usou pontos sociais a mais: ${socialSpent - SOCIAL_TOTAL} (tem ${SOCIAL_TOTAL}).`);
-    if (minAtributo > 0) {
-      const abaixo = ATTRIBUTES.filter(({ key }) => Number(attributes[key] || 0) < minAtributo).map((a) => a.label);
-      if (abaixo.length) issues.push(`No NC ${ncAtual} todo atributo precisa ser pelo menos ${minAtributo}. Gaste primeiro em: ${abaixo.join(', ')}.`);
-    }
+    if (socialSpent > SOCIAL_TOTAL) issues.push(`Você usou pontos sociais a mais: ${socialSpent - SOCIAL_TOTAL} (tem ${SOCIAL_TOTAL}).`);
     if (Object.values(social).some((value) => Number(value) < 0 || Number(value) > Math.floor(Number(draft?.level || NC_DEFAULT) / 2))) issues.push('Carisma e Manipulação respeitam o limite de metade do NC.')
     if (combatMoved > 2) issues.push('Você só pode redistribuir até 2 pontos entre as bases de combate.');
-    if (freeAptitudes.length !== 3) issues.push('Escolha as 3 aptidões gratuitas.');
-    if (extraAptList.some((item) => !item.id)) issues.push('Há uma aptidão adicional sem escolha.');
+    if (freeAptitudes.length > 3) issues.push('São no máximo 3 aptidões gratuitas.');
     issues.push(...aptitudeIssues);
-    if (!evolucao && powerSpent !== POWER_BASE) issues.push(`Distribua os ${POWER_BASE} pontos de Poder: cada nível de poder custa 1 ponto e cada aptidão adicional custa 2 (usados: ${powerSpent}).`);
-    if (evolucao && powerSpent > POWER_TOTAL) issues.push(`Você usou ${powerSpent - POWER_TOTAL} ponto(s) de Poder a mais (tem ${POWER_TOTAL}).`);
-    if (evolucao && powerSpent < POWER_BASE) issues.push(`Distribua pelo menos os ${POWER_BASE} pontos de Poder da criação (faltam ${POWER_BASE - powerSpent}).`);
+    if (powerSpent > POWER_TOTAL) issues.push(`Você usou ${powerSpent - POWER_TOTAL} ponto(s) de Poder a mais (tem ${POWER_TOTAL}). Cada nível de poder custa 1 e cada aptidão adicional custa 2.`);
     issues.push(...powerIssues);
     issues.push(...problemasTensai(data, powerList));
     if (Number(attributes.vigor || 0) > Number(draft?.level || NC_DEFAULT)) issues.push('Vigor ultrapassa o limite do NC.');
     return issues;
   }, [draft, attributes, attributeSpent, skillSpent, skillSpending, socialSpent, combatMoved, freeAptitudes, extraAptList, aptitudeIssues, powerSpent, powerIssues, evolucao, ATTR_BASE, SKILL_BASE, POWER_BASE, ATTR_TOTAL, SKILL_TOTAL, POWER_TOTAL, SOCIAL_TOTAL, minAtributo, ncAtual]);
+
+  // 💰 Pontos guardados (não travam nada: dá pra gastar quando quiser).
+  const guardados = [
+    [Math.max(0, ATTR_TOTAL - attributeSpent), 'de atributo', 'atributos'],
+    [Math.max(0, SKILL_TOTAL - skillSpent), 'de perícia', 'pericias'],
+    [Math.max(0, SOCIAL_TOTAL - socialSpent), 'sociais', 'atributos'],
+    [Math.max(0, POWER_TOTAL - powerSpent), 'de Poder', 'poderes'],
+    [Math.max(0, 3 - freeAptitudes.length), freeAptitudes.length === 2 ? 'aptidão gratuita' : 'aptidões gratuitas', 'poderes'],
+  ].filter(([n]) => n > 0).map(([n, nome, aba]) => ({ n, nome, aba }));
+  // Avisos que não travam: atributo mínimo do NC (pág. 31).
+  const avisosFicha = (() => {
+    if (!(minAtributo > 0)) return [];
+    const abaixo = ATTRIBUTES.filter(({ key }) => Number(attributes[key] || 0) < minAtributo).map((a) => a.label);
+    return abaixo.length ? [`No NC ${ncAtual} o livro pede todo atributo pelo menos ${minAtributo}: ${abaixo.join(', ')}.`] : [];
+  })();
 
   // Em qual aba cada pendência se resolve (selo ✓ / número em cada aba e o botão "Próximo passo").
   const tabOfIssue = (issue) => {
@@ -1315,7 +1326,7 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
               <ul className="list-disc space-y-0.5 pl-4">{prereqWarnings.map((w) => <li key={w.nome}><b>{w.nome}</b> pede {w.falta.join(' e ')}</li>)}</ul>
             </div>
           )}
-          <div className="rounded border border-zinc-800 bg-zinc-900 p-3"><h3 className="mb-2 text-sm font-bold text-red-300">Aptidões e Poderes</h3><p className="mb-2 text-[11px] text-zinc-500">Escolha 3 aptidões gratuitas. Aptidões adicionais custam 2 pontos de Poder; cada nível de Poder custa 1 ponto.</p><AptitudePicker title="Aptidões gratuitas" fixedSlots list={freeAptList} onlyFree catalog={aptitudesCatalog} isGM={isGM} onCreate={createCatalogEntry} onChange={(next) => updateData('aptidoes_gratuitas_list', next)} /><PowerPicker list={powerList} context={powerContext} legacyText={legacyPowers} isGM={isGM} onCreate={createCatalogEntry} onChange={(next) => updateData('powers_list', next)} onClearLegacy={() => updateData('powers', '')} />{aptIdsDe(data).includes('talento_natural') && <TalentoNaturalPicker valor={data.talento_natural} powerList={powerList} onChange={(v) => updateData('talento_natural', v)} />}<AptitudePicker title="Aptidões adicionais (2 pontos cada)" list={extraAptList} catalog={aptitudesCatalog} isGM={isGM} onCreate={createCatalogEntry} onChange={(next) => updateData('aptidoes_extra_list', next)} /><p className={`mt-2 text-xs font-bold ${powerSpent === POWER_TOTAL ? 'text-emerald-400' : 'text-amber-300'}`}>Pontos de Poder utilizados: {powerSpent}/{POWER_TOTAL}</p></div>
+          <div className="rounded border border-zinc-800 bg-zinc-900 p-3"><h3 className="mb-2 text-sm font-bold text-red-300">Aptidões e Poderes</h3><p className="mb-2 text-[11px] text-zinc-500">Escolha 3 aptidões gratuitas. Aptidões adicionais custam 2 pontos de Poder; cada nível de Poder custa 1 ponto.</p><AptitudePicker title="Aptidões gratuitas" fixedSlots list={freeAptList} onlyFree catalog={aptitudesCatalog} isGM={isGM} ctxRequisitos={ctxRequisitos} onCreate={createCatalogEntry} onChange={(next) => updateData('aptidoes_gratuitas_list', next)} /><PowerPicker list={powerList} context={powerContext} legacyText={legacyPowers} isGM={isGM} onCreate={createCatalogEntry} onChange={(next) => updateData('powers_list', next)} onClearLegacy={() => updateData('powers', '')} />{aptIdsDe(data).includes('talento_natural') && <TalentoNaturalPicker valor={data.talento_natural} powerList={powerList} onChange={(v) => updateData('talento_natural', v)} />}<AptitudePicker title="Aptidões adicionais (2 pontos cada)" list={extraAptList} catalog={aptitudesCatalog} isGM={isGM} ctxRequisitos={ctxRequisitos} onCreate={createCatalogEntry} onChange={(next) => updateData('aptidoes_extra_list', next)} /><p className={`mt-2 text-xs font-bold ${powerSpent === POWER_TOTAL ? 'text-emerald-400' : 'text-amber-300'}`}>Pontos de Poder utilizados: {powerSpent}/{POWER_TOTAL}</p></div>
           {character?.id && !foraDaMesa && (
             <InvocacoesPanel
               invocador={character}
@@ -1406,7 +1417,7 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
         </section>}
       </div>
 
-      <div className="border-t border-zinc-800 bg-zinc-950 p-3"><div className="mb-2 flex items-center justify-between text-[10px] text-zinc-500"><span>{character ? 'Personagem salvo' : 'Novo personagem'}</span><span>{validation.length ? `${validation.length} pendência(s)` : 'Pronto para salvar'}</span></div>{(() => {
+      <div className="border-t border-zinc-800 bg-zinc-950 p-3"><div className="mb-2 flex items-center justify-between text-[10px] text-zinc-500"><span>{character ? 'Personagem salvo' : 'Novo personagem'}</span><span>{validation.length ? `${validation.length} pendência(s)` : 'Pronto para salvar'}</span></div>{guardados.length > 0 && <div className="mb-2 flex flex-wrap items-center gap-1 text-[10px]"><span className="font-bold text-emerald-300" title="Pontos que sobraram ficam guardados: dá pra salvar assim e gastar quando quiser.">💰 Guardados:</span>{guardados.map((g) => <button key={g.nome} type="button" onClick={() => setActiveTab(g.aba)} className="rounded-full border border-emerald-800 bg-emerald-950/40 px-2 py-0.5 text-emerald-200 hover:bg-emerald-900/50">{g.n} {g.nome}</button>)}</div>}{avisosFicha.map((a) => <p key={a} className="mb-1 text-[10px] text-amber-300">⚠️ {a}</p>)}{(() => {
         const order = tabs.map(([key]) => key);
         const next = order.find((key) => issuesByTab[key]?.length && key !== activeTab) || (!issuesByTab[activeTab]?.length ? order.find((key) => issuesByTab[key]?.length) : null);
         return next ? <button type="button" onClick={() => setActiveTab(next)} className="mb-2 w-full rounded border border-amber-600 bg-amber-950/40 px-4 py-2 text-sm font-bold text-amber-200 hover:bg-amber-900/50">Próximo passo: {tabs.find(([key]) => key === next)[1]} →</button> : null;
@@ -1612,8 +1623,16 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
 
 const CUSTOM_GROUP_LABEL = '★ Criados pelo Mestre';
 
+const O_QUE_E_PODER = {
+  geral: 'Ninpou: ninjutsu sem elemento, com o seu estilo. Cada nível libera um Efeito novo.',
+  elemento: 'Elemento básico (afinidade elemental). Cada nível libera um Efeito do elemento.',
+  tecnica: 'Poder de técnicas prontas: cada nível libera técnicas do livro.',
+  restrito: 'Poder de clã ou hijutsu: só para quem é do clã ou tem o hijutsu.',
+};
+
 function PowerPicker({ list, context, legacyText, isGM, onCreate, onChange, onClearLegacy }) {
   const [creatingFor, setCreatingFor] = useState(null); // índice da linha que pediu o "+", ou 'new'
+  const [verTodos, setVerTodos] = useState(false);
   const catalog = context.catalog;
   const limit = maxPowerLevel(context.nc) + Math.max(0, Number(context.nivelExtra || 0));
   // Aprendizagem Rápida (Tensai, pág. 243): cada compra libera mais uma Versatilidade.
@@ -1627,6 +1646,25 @@ function PowerPicker({ list, context, legacyText, isGM, onCreate, onChange, onCl
     const firstFree = catalog.find((poder) => !usedIds.includes(poder.id));
     if (firstFree) onChange([...list, { id: firstFree.id, level: 1, name: '' }]);
   };
+
+  // 📖 Ver todos: cartões com o que é, o que faz e o que precisa.
+  const itensCatalogo = () => catalog.map((p) => {
+    const precisa = [];
+    Object.entries(p.requisitos?.atributos || {}).forEach(([key, minimo]) => precisa.push({ texto: `${NOMES_DE_ATRIBUTOS[key] || key} ${minimo}`, ok: Number(context.attributes?.[key] || 0) >= minimo }));
+    (p.requisitos?.aptidoes || []).forEach((nome) => precisa.push({ texto: `Aptidão ${nome}`, ok: (context.aptitudes || []).some((a) => String(a).toLowerCase() === String(nome).toLowerCase()) }));
+    const clas = [].concat(p.requisitos?.cla || []);
+    if (clas.length) {
+      const ok = context.regrasLivres || context.liberados?.has?.(p.id) || clas.some((c) => String(context.clan || '').toLowerCase().includes(String(c).toLowerCase()));
+      precisa.unshift({ texto: `Ser do clã/hijutsu ${clas.join(' ou ')} (aba Identidade)`, ok: Boolean(ok) });
+    }
+    return {
+      id: p.id, nome: p.nome, grupo: p.custom ? CUSTOM_GROUP_LABEL : TIPOS_DE_PODER[p.tipo] || 'Outros',
+      oQueE: p.custom ? 'Poder criado pelo Mestre para esta mesa.' : O_QUE_E_PODER[p.tipo] || '',
+      oQueFaz: p.resumo || '',
+      extra: 'Custa 1 ponto de Poder por nível. Você começa no Nv 1 e sobe depois.',
+      precisa, pagina: p.pagina, jaTem: usedIds.includes(p.id),
+    };
+  });
 
   const handleCreated = (newId) => {
     if (!newId) return;
@@ -1644,10 +1682,15 @@ function PowerPicker({ list, context, legacyText, isGM, onCreate, onChange, onCl
   </>;
 
   return <div className="mb-3">
-    <div className="mb-1 flex items-center justify-between text-xs font-semibold text-zinc-400">
+    <div className="mb-1 flex items-center justify-between gap-2 text-xs font-semibold text-zinc-400">
       <span>Poderes</span>
-      <span className="text-[10px] text-zinc-500">Nível máximo no NC {context.nc}: {limit}</span>
+      <span className="flex items-center gap-2">
+        <span className="text-[10px] text-zinc-500">Nível máximo no NC {context.nc}: {limit}</span>
+        <button type="button" onClick={() => setVerTodos(true)} className="rounded border border-amber-800 px-2 py-0.5 text-[11px] font-bold text-amber-300 hover:bg-amber-950/40">📖 Ver todos</button>
+      </span>
     </div>
+    {verTodos && <CatalogoFicha titulo="Poderes" itens={itensCatalogo()} onEscolher={(id) => onChange([...list, { id, level: 1, name: '' }])} onFechar={() => setVerTodos(false)}
+      ajuda="Poder é de onde vêm os jutsus. Toque num poder para ver os detalhes. Não precisa pegar nenhum agora: os pontos ficam guardados." />}
 
     {legacyText && <div className="mb-2 rounded border border-amber-800/70 bg-amber-950/30 p-2 text-[11px] text-amber-100">
       Poderes digitados na versão antiga: <b>{legacyText.replace(/\n/g, ', ')}</b>. Escolha-os de novo abaixo e depois <button type="button" onClick={onClearLegacy} className="underline hover:text-white">apague este aviso</button>.
@@ -1857,8 +1900,44 @@ function VersatilidadePicker({ item, onChange }) {
   </div>;
 }
 
-function AptitudePicker({ title, list, fixedSlots = false, onlyFree = false, catalog, isGM, onCreate, onChange }) {
+const O_QUE_E_APTIDAO = {
+  combate: 'Aptidão de Combate: melhora seus ataques, defesas e o uso de armas.',
+  manobra: 'Aptidão de Manobra: libera ou melhora ações especiais durante o combate.',
+  tecnicas: 'Aptidão de Técnica: muda o jeito de usar jutsus, selos e chakra.',
+  gerais: 'Aptidão Geral: talentos para perícias e situações fora da luta.',
+  shinobi: 'Aptidão Shinobi: habilidades típicas de ninja.',
+  cla: 'Aptidão de Clã/Hijutsu: só para quem é do clã ou tem o hijutsu.',
+};
+
+function AptitudePicker({ title, list, fixedSlots = false, onlyFree = false, catalog, isGM, onCreate, onChange, ctxRequisitos }) {
   const [creatingFor, setCreatingFor] = useState(null);
+  const [verTodas, setVerTodas] = useState(false);
+  // 📖 Ver todas: cartões com o que é, o que faz e o que precisa.
+  const itensCatalogo = () => catalog.filter((apt) => !onlyFree || apt.gratuita).map((apt) => {
+    const cat = CATEGORIAS_APTIDAO[apt.categoria];
+    const ctx = ctxRequisitos || {};
+    const precisa = requisitosDe(apt.nome, ctx);
+    const clas = [].concat(apt.cla || []);
+    if (clas.length) {
+      const ok = ctx.regrasLivres || ctx.liberados?.has?.(apt.id) || clas.some((c) => String(ctx.clan || '').toLowerCase().includes(String(c).toLowerCase()));
+      precisa.unshift({ texto: `Ser do clã/hijutsu ${clas.join(' ou ')} (aba Identidade)`, ok: Boolean(ok) });
+    }
+    if (apt.requer) precisa.push({ texto: `Aptidão ${apt.requer}`, ok: (ctx.aptitudes || []).includes(apt.requer) });
+    const generica = apt.complemento ? 'Genérica: você escolhe uma categoria (ex.: uma arma) e pode pegar de novo com outra. ' : '';
+    return {
+      id: apt.id, nome: apt.nome, grupo: apt.custom ? CUSTOM_GROUP_LABEL : cat?.nome || 'Outras',
+      oQueE: apt.custom ? 'Aptidão criada pelo Mestre para esta mesa.' : O_QUE_E_APTIDAO[apt.categoria] || '',
+      oQueFaz: apt.resumo || '',
+      extra: `${generica}${apt.gratuita ? 'Pode ser uma das 3 aptidões gratuitas.' : 'Não pode ser gratuita: custa 2 pontos de Poder.'}`,
+      precisa, pagina: apt.pagina || cat?.pagina,
+      jaTem: !apt.complemento && list.some((item) => item.id === apt.id),
+    };
+  });
+  const escolherDoCatalogo = (id) => {
+    const vazio = list.findIndex((item) => !item.id);
+    if (vazio >= 0) updateItem(vazio, { id, complemento: '' });
+    else if (!fixedSlots) onChange([...list, { id, complemento: '' }]);
+  };
 
   const updateItem = (index, patch) => onChange(list.map((item, i) => (i === index ? { ...item, ...patch } : item)));
   const removeItem = (index) => onChange(fixedSlots ? list.map((item, i) => (i === index ? { id: '', complemento: '' } : item)) : list.filter((_, i) => i !== index));
@@ -1873,7 +1952,12 @@ function AptitudePicker({ title, list, fixedSlots = false, onlyFree = false, cat
   const options = catalog.filter((aptidao) => !onlyFree || aptidao.gratuita);
 
   return <div className="mb-3">
-    <p className="mb-1 text-xs font-semibold text-zinc-400">{title}</p>
+    <div className="mb-1 flex items-center justify-between gap-2">
+      <p className="text-xs font-semibold text-zinc-400">{title}</p>
+      <button type="button" onClick={() => setVerTodas(true)} className="rounded border border-amber-800 px-2 py-0.5 text-[11px] font-bold text-amber-300 hover:bg-amber-950/40">📖 Ver todas</button>
+    </div>
+    {verTodas && <CatalogoFicha titulo={title} itens={itensCatalogo()} onEscolher={escolherDoCatalogo} onFechar={() => setVerTodas(false)}
+      ajuda={fixedSlots && !list.some((item) => !item.id) ? 'As 3 vagas estão ocupadas: tire uma para escolher outra.' : 'Toque numa aptidão para ver os detalhes. 🟢 você já pode pegar · 🔒 ainda falta algo · ✅ já tem.'} />}
     <div className="space-y-2">
       {list.map((item, index) => {
         const aptidao = findAptitude(item.id, catalog);

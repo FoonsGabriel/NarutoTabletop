@@ -110,3 +110,22 @@ export function missingPrereqs(nomeAptidao, ctx) {
   };
   return regras.filter((grupo) => !grupo.some(check)).map((grupo) => grupo.map(describe).join(' ou '));
 }
+
+/**
+ * Todos os pré-requisitos de uma aptidão, cada um marcado ✓/✗ (para o catálogo "Ver todas").
+ * Ex.: [{ texto: 'Força 6', ok: true }, { texto: 'Lutador ou Guerreiro', ok: false }]
+ */
+export function requisitosDe(nomeAptidao, ctx) {
+  const regras = PRE_REQUISITOS[nomeAptidao];
+  if (!regras) return [];
+  const faltando = new Set(missingPrereqs(nomeAptidao, ctx));
+  const describe = (alt) => {
+    const [tipo, chave, valor] = alt.split(':');
+    if (tipo === 'apt' || tipo === 'cla') return chave;
+    return `${NOMES[chave] || chave} ${valor}`;
+  };
+  return regras.map((grupo) => {
+    const texto = grupo.map(describe).join(' ou ');
+    return { texto, ok: !faltando.has(texto) };
+  });
+}
