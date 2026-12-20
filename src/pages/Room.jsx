@@ -24,6 +24,7 @@ import DiceRollerAnimation from '../components/DiceRollerAnimation.jsx';
 import CamerasMesa from '../components/CamerasMesa.jsx';
 import TelaLive from '../components/TelaLive.jsx';
 import { definirNomeMesa, onGravacao, onAjustesGravacao } from '../services/Gravacao';
+import { definirMesaYoutube } from '../services/YouTube';
 import MedirConexao from '../components/MedirConexao.jsx';
 import { lerLayoutLive } from '../services/Live';
 import { initUndo } from '../services/Undo';
@@ -48,6 +49,9 @@ export default function Room() {
   const [activeRollAnimation, setActiveRollAnimation] = useState(null);
 
   const playerId = localStorage.getItem('playerId');
+  // 🔗 YouTube vinculado à mesa (o dono do canal vincula; quem grava aqui envia para lá).
+  const ytVinculo = roomData?.hud_settings?.youtube_vinculado || null;
+  useEffect(() => { definirMesaYoutube({ roomId: id, playerId, vinculo: ytVinculo }); }, [id, playerId, JSON.stringify(ytVinculo)]); // eslint-disable-line react-hooks/exhaustive-deps
   const playerName = localStorage.getItem('playerName') || 'Mestre';
 
   const isGM = Boolean(roomData && playerId && roomData.gm_id === playerId);

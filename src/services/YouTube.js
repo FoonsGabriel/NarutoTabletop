@@ -13,6 +13,8 @@
  * com a YouTube Data API ligada). Não é senha: pode ficar no site.
  */
 
+import { supabase } from './supabase/client';
+
 const CLIENT_ID = import.meta.env?.VITE_GOOGLE_CLIENT_ID || '';
 const ESCOPO = 'https://www.googleapis.com/auth/youtube.upload';
 const PEDACO = 8 * 1024 * 1024; // múltiplo de 256 KB (exigência do Google)
@@ -29,7 +31,70 @@ const avisar = () => ouvintes.forEach((fn) => fn(estadoYoutube()));
 // precisaRenovar: o login está vencendo e o Chrome bloqueou a renovação automática (janelinha sem clique).
 // O envio PAUSA (nada se perde: os pedaços ficam guardados) até alguém clicar em "Renovar".
 let precisaRenovar = false;
-export const estadoYoutube = () => ({ configurado: youtubeConfigurado(), conectado: Boolean(token) && Date.now() < expiraEm, precisaRenovar });
+// 🔗 YouTube da mesa: o dono do canal vincula uma vez (Edge Function "youtube"); daí quem grava nesta mesa
+// envia para o canal dele, sem login no próprio PC e sem a janelinha a cada hora.
+let mesa = { roomId: null, playerId: null, vinculo: null }; // vinculo = { conta, por } (rooms.hud_settings.youtube_vinculado)
+let tokenMesa = '';
+let expiraMesa = 0;
+export function definirMesaYoutube({ roomId, playerId, vinculo }) {
+  const mudou = mesa.roomId !== roomId || JSON.stringify(mesa.vinculo) !== JSON.stringify(vinculo || null);
+  mesa = { roomId: roomId || null, playerId: playerId || null, vinculo: vinculo || null };
+  if (mudou) { tokenMesa = ''; expiraMesa = 0; avisar(); }
+}
+const usaMesa = () => Boolean(mesa.vinculo && mesa.roomId);
+export const estadoYoutube = () => ({
+  configurado: youtubeConfigurado(),
+  conectado: usaMesa() || (Boolean(token) && Date.now() < expiraEm),
+  mesa: mesa.vinculo,
+  precisaRenovar: !usaMesa() && precisaRenovar,
+});
+
+async function chamarFuncao(corpo) {
+  const { data, error } = await supabase.functions.invoke('youtube', { body: { roomId: mesa.roomId, playerId: mesa.playerId, ...corpo } });
+  if (error) {
+    let msg = error.message;
+    try { msg = (await error.context?.json())?.erro || msg; } catch { /* sem corpo */ }
+    throw new Error(msg);
+  }
+  if (data?.erro) throw new Error(data.erro);
+  return data;
+}
+
+/** Login de ~1 h do canal vinculado (pede ao servidor; renova sozinho, sem janelinha). */
+async function tokenDaMesa() {
+  if (tokenMesa && Date.now() < expiraMesa - 5 * 60 * 1000) return tokenMesa;
+  const r = await chamarFuncao({ acao: 'token' });
+  tokenMesa = r.access_token;
+  expiraMesa = Date.now() + (Number(r.expires_in || 3600) - 60) * 1000;
+  return tokenMesa;
+}
+
+/** 🔗 Dono do canal: vincula o YouTube dele a esta mesa (abre o Google uma vez). */
+export async function vincularYoutubeNaMesa() {
+  if (!CLIENT_ID) throw new Error('Falta configurar o YouTube (VITE_GOOGLE_CLIENT_ID).');
+  if (!mesa.roomId || !mesa.playerId) throw new Error('Entre na mesa para vincular.');
+  await carregarGoogle();
+  const code = await new Promise((resolve, reject) => {
+    const cliente = window.google.accounts.oauth2.initCodeClient({
+      client_id: CLIENT_ID,
+      scope: `openid email ${ESCOPO}`,
+      ux_mode: 'popup',
+      callback: (resp) => (resp?.code ? resolve(resp.code) : reject(new Error(resp?.error_description || resp?.error || 'Login do Google cancelado.'))),
+      error_callback: (err) => reject(new Error(err?.message || 'Login do Google cancelado.')),
+    });
+    cliente.requestCode();
+  });
+  const r = await chamarFuncao({ acao: 'vincular', code });
+  mesa = { ...mesa, vinculo: { conta: r.conta || null, por: mesa.playerId } };
+  avisar();
+  return r;
+}
+
+export async function desvincularYoutubeDaMesa() {
+  await chamarFuncao({ acao: 'desvincular' });
+  mesa = { ...mesa, vinculo: null }; tokenMesa = ''; expiraMesa = 0;
+  avisar();
+}
 export function onYoutube(fn) { ouvintes.add(fn); fn(estadoYoutube()); return () => ouvintes.delete(fn); }
 
 function carregarGoogle() {
@@ -79,6 +144,7 @@ export function desconectarYoutube() {
 }
 
 async function tokenValido() {
+  if (usaMesa()) return tokenDaMesa();
   if (token && Date.now() < expiraEm - 5 * 60 * 1000) return token;
   // A gravação pode durar horas e o login vale ~1 h: tenta renovar sem perguntar.
   try { return await conectarYoutube({ silencioso: true }); } catch { /* bloqueado: precisa de um clique */ }
@@ -121,7 +187,7 @@ export async function criarEnvioYoutube({ titulo, descricao = '', privacidade = 
     else if (/quota/i.test(txt)) motivo = 'Limite diário do YouTube atingido.';
     else if (/insufficient|scope/i.test(txt)) motivo = 'Faltou dar a permissão do YouTube: desconecte e conecte de novo marcando a caixinha.';
     else if (resp.status === 401) motivo = 'O login do Google não valeu: desconecte e conecte de novo.';
-    if (resp.status === 401 || resp.status === 403) { token = ''; expiraEm = 0; avisar(); }
+    if (resp.status === 401 || resp.status === 403) { token = ''; expiraEm = 0; tokenMesa = ''; expiraMesa = 0; avisar(); }
     throw new Error(`O YouTube não abriu o envio (${resp.status}). ${motivo}`.trim());
   }
 

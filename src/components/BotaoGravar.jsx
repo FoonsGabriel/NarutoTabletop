@@ -5,7 +5,7 @@ import {
   qualquerTelaPasso1, qualquerTelaPasso2, cancelarEscolha, pararGravacao,
   onAjustesGravacao, mudarAjustesGravacao, QUALIDADES, DESTINOS, estadoGravacao,
 } from '../services/Gravacao';
-import { conectarYoutube, desconectarYoutube, onYoutube, renovarYoutube } from '../services/YouTube';
+import { conectarYoutube, desconectarYoutube, desvincularYoutubeDaMesa, onYoutube, renovarYoutube, vincularYoutubeNaMesa } from '../services/YouTube';
 
 /** ⚙️ Ajustes da gravação: valem já (até no meio da gravação) e ficam guardados. */
 function AjustesGravacao({ jogadores = null, ehJogador = false }) {
@@ -15,6 +15,12 @@ function AjustesGravacao({ jogadores = null, ehJogador = false }) {
   useEffect(() => onAjustesGravacao(setA), []);
   useEffect(() => onYoutube(setYt), []);
   const conectar = async () => { setYtErro(''); try { await conectarYoutube(); } catch (e) { setYtErro(e.message); } };
+  const [vinculando, setVinculando] = useState(false);
+  const vincular = async () => { setYtErro(''); setVinculando(true); try { await vincularYoutubeNaMesa(); } catch (e) { setYtErro(e.message); } setVinculando(false); };
+  const desvincular = async () => {
+    if (!window.confirm('Desvincular o YouTube desta mesa? Ninguém mais grava direto nesse canal até vincular de novo.')) return;
+    setYtErro(''); try { await desvincularYoutubeDaMesa(); } catch (e) { setYtErro(e.message); }
+  };
   const opcao = (chave, titulo, explica) => (
     <label className="flex cursor-pointer items-start gap-2 rounded p-1.5 hover:bg-zinc-800">
       <input type="checkbox" className="mt-0.5" checked={Boolean(a[chave])} onChange={(e) => mudarAjustesGravacao({ [chave]: e.target.checked })} />
@@ -45,9 +51,20 @@ function AjustesGravacao({ jogadores = null, ehJogador = false }) {
       {(a.destino === 'youtube' || a.destino === 'ambos') && (
         <div className="rounded bg-zinc-900 p-1.5 text-[11px] text-zinc-300">
           {!yt.configurado && <p className="text-amber-300">O YouTube ainda não foi configurado no site (falta o ID do Google no .env.local).</p>}
-          {yt.configurado && (yt.conectado
-            ? <p>✅ YouTube conectado · <button type="button" onClick={desconectarYoutube} className="underline">desconectar</button></p>
-            : <button type="button" onClick={conectar} className="rounded bg-red-700 px-2 py-1 font-bold text-white hover:bg-red-600">Conectar YouTube</button>)}
+          {yt.configurado && yt.mesa && (
+            <p>🔗 <b>Mesa vinculada ao YouTube{yt.mesa.conta ? ` de ${yt.mesa.conta}` : ''}</b>: quem gravar aqui manda direto para esse canal, sem login. · <button type="button" onClick={desvincular} className="underline">desvincular</button></p>
+          )}
+          {yt.configurado && !yt.mesa && (
+            <div className="space-y-1">
+              <button type="button" disabled={vinculando} onClick={vincular} className="w-full rounded bg-red-700 px-2 py-1.5 font-bold text-white hover:bg-red-600 disabled:opacity-50">
+                {vinculando ? 'Vinculando…' : '🔗 Vincular meu YouTube a esta mesa'}
+              </button>
+              <p className="text-zinc-500">Para o dono do canal, uma vez só. Depois, o Mestre (ou quem gravar) manda direto para o seu canal, sem precisar do seu login no PC dele.</p>
+              {yt.conectado
+                ? <p>✅ YouTube conectado só neste PC · <button type="button" onClick={desconectarYoutube} className="underline">desconectar</button></p>
+                : <button type="button" onClick={conectar} className="rounded border border-zinc-600 px-2 py-1 text-zinc-200 hover:border-red-600">Conectar só neste PC</button>}
+            </div>
+          )}
           {ytErro && <p className="mt-1 text-red-300">{ytErro}</p>}
           <label className="mt-1 block">Quem vê o vídeo
             <select value={a.privacidade || 'unlisted'} onChange={(e) => mudarAjustesGravacao({ privacidade: e.target.value })}
