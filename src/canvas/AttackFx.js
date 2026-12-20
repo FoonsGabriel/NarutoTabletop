@@ -822,6 +822,7 @@ export function fxFor({ poderId = null, efeitoId = null, ataque = null, tipo = '
   if (efeitoId === 'raio' || efeitoId === 'selar_chakra' || efeitoId === 'ricochete') shape = 'raio';
   else if (efeitoId === 'coluna') shape = 'pilar';
   else if (efeitoId === 'onda_explosiva' || efeitoId === 'descarga') shape = 'nova';
+  else if (poderId === 'juuken' && ataque === 'area') shape = 'nova'; // Kaiten / Jūkenpō: explosão ao redor
   else if (ataque === 'area') shape = 'cone';
   else if (efeitoId === 'lamina_de_raios') shape = 'corte_jutsu';
   else if (element === 'insetos') shape = 'enxame';

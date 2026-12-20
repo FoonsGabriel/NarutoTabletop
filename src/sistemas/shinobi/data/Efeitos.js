@@ -491,7 +491,7 @@ export function tamanhoMetros(poderId, esp) {
  * Tudo o que o efeito faz num nível usado.
  * opts: { esp, nivelPoder, evolucoes, semChakra (Canhão grátis) }
  */
-export function parametros(poderId, efeito, nivelUsado, { esp = 0, int = 0, nivelPoder = nivelUsado, evolucoes = [], semChakra = false, hibon = null, capacidade = false, danoExtra = 0, vigor = 0 } = {}) {
+export function parametros(poderId, efeito, nivelUsado, { esp = 0, int = 0, nivelPoder = nivelUsado, evolucoes = [], semChakra = false, hibon = null, capacidade = false, danoExtra = 0, vigor = 0, des = 0, juuken = 0 } = {}) {
   const base = ELEMENTOS[poderId] || ELEMENTOS.ninpou;
   // Hibon Ninpou: Dano Adicional (+1, pode 2×), Dureza Adicional (+2) ou Dificuldade (+1).
   const bon = Array.isArray(hibon) ? hibon : [];
@@ -511,6 +511,8 @@ export function parametros(poderId, efeito, nivelUsado, { esp = 0, int = 0, nive
   else if (efeito.dano === 'comum_mais1') dano = comum + 1 + el.danoBonus; // Lariat
   else if (efeito.dano === 'nivel_mais_forca') dano = n + Number(esp || 0); // Linger Bomb: Força inteira, sem bônus
   else if (efeito.dano === 'rasengan_completo') dano = n + Number(esp || 0); // pág. 122
+  // Dano do Juuken (Hyuuga, págs. 159 e 165): Destreza ÷ 2 + arma do nível do Juuken.
+  else if (efeito.dano === 'juuken') { const j = Number(juuken || n); dano = Math.ceil(Number(des || 0) / 2) + (j >= 6 ? 4 : j >= 5 ? 3 : j >= 4 ? 2 : 1); }
   if (dano != null && capacidade && !efeito.tecnica) dano += 1;
   if (dano != null && danoExtra && !efeito.tecnica) dano += danoExtra;
   if (dano != null && semChakra) dano = Math.floor(dano / 2);
@@ -543,10 +545,13 @@ export function parametros(poderId, efeito, nivelUsado, { esp = 0, int = 0, nive
     dif: 9 + comum + (el.difBonus || 0),
     dureza: comum + el.durezaBonus,
     alcanceM,
-    tamanhoM: tamanhoMetros(poderId, esp),
+    // Técnica de clã com área própria (ex.: Jūkenpō 3 m; Kaiten 2 m, 5 m no Nv 6).
+    tamanhoM: efeito.areaM != null
+      ? (efeito.areaMPorNivel || []).reduce((m, [nv, v]) => (n >= nv ? v : m), efeito.areaM)
+      : tamanhoMetros(poderId, esp),
     alvosExtras,
     testesExtras,
-    teste: efeito.alcance === 'toque' ? 'cc' : 'cd',
+    teste: efeito.teste || (efeito.alcance === 'toque' ? 'cc' : 'cd'),
     // Kikai Ninpou: 1 de chakra por nível usado (só efeitos com custo). Ataque de Kikaichuu: 1 por inseto.
     drena: efeito.drenaPorNivel ? n : efeito.drenaMetade ? Math.floor(n / 2) : el.drena && custo > 0 ? n : 0,
   };

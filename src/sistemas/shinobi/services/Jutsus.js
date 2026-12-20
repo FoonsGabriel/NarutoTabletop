@@ -15,6 +15,8 @@ export function jutsuList(character) {
   const espirito = Number(data.attributes?.espirito || 0);
   const inteligencia = Number(data.attributes?.inteligencia || 0);
   const vigorAttr = Number(data.attributes?.vigor || 0);
+  const destrezaAttr = Number(data.attributes?.destreza || 0);
+  const nivelJuuken = Number((Array.isArray(data.powers_list) ? data.powers_list : []).find((p) => p.id === 'juuken')?.level || 0);
   // Kikai Ninpou e Kikaichuu usam Lidar com Animais no lugar do Espírito (pág. 147).
   const lidar = Number(data.skill_totals?.lidar_animais ?? 0);
   const aptIds = [...(data.aptidoes_gratuitas_list || []), ...(data.aptidoes_extra_list || [])].map((a) => a?.id);
@@ -159,6 +161,8 @@ export function jutsuList(character) {
     esp: espirito,
     vigor: vigorAttr,
     int: inteligencia,
+    des: destrezaAttr,
+    juuken: nivelJuuken,
     semMeta: true,
   });
   powers.forEach((item) => {
@@ -235,6 +239,8 @@ export function jutsuParams(jutsu, nivelUsado, { semChakra = false } = {}) {
     esp: jutsu.esp,
     int: jutsu.int,
     vigor: jutsu.vigor,
+    des: jutsu.des,
+    juuken: jutsu.juuken,
     hibon: jutsu.hibon,
     capacidade: jutsu.capacidade,
     danoExtra: jutsu.danoExtra,
