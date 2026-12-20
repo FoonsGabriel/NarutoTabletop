@@ -55,4 +55,5 @@ export const GALERIA_NPCS = [
   { arquivo: 'Npc-Homem-Do-Avental.png', nome: 'Homem do Avental', form: { type: 'capanga', style: 'taijutsu' }, altura: 2.2 },
   { arquivo: 'Npc-Ancia-Do-Coque.png', nome: 'Anciã do Coque', form: { type: 'capanga', style: 'taijutsu' }, altura: 2.0 },
   { arquivo: 'Npc-Anciao-De-Cabelo-Longo.png', nome: 'Ancião de Cabelo Longo', form: { type: 'capanga', style: 'taijutsu' }, altura: 2.2 },
+  { arquivo: 'Npc-Aguia-Do-Ovo-Dourado.png', nome: 'Águia do Ovo Dourado', form: { type: 'criatura', species: 'aguias' }, altura: 1.8 },
 ];
