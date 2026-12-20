@@ -1756,7 +1756,61 @@ function PowerPicker({ list, context, legacyText, isGM, onCreate, onChange, onCl
  * Efeitos do Ninpou/elementos (págs. 91–113): 1 efeito por nível do poder, em ordem.
  * Escolher de novo um efeito já escolhido = evoluir esse efeito.
  */
+
+// ---------------------------------------------------------------------
+// 📖 Catálogo de Efeitos (jutsus de Ninpou, elementos e Versatilidade), em linguagem simples.
+// ---------------------------------------------------------------------
+const ACAO_SIMPLES = {
+  padrao: 'Gasta a ação Padrão (a ação principal do seu turno: a mesma de atacar).',
+  parcial: 'Gasta a ação Parcial (uma ação rápida: sobra a Padrão para atacar).',
+  movimento: 'Gasta a ação de Movimento (no lugar de andar).',
+  completa: 'Gasta o turno inteiro (ação Completa).',
+  livre: 'Ação Livre: não gasta ação.',
+};
+const ALCANCE_SIMPLES = {
+  pessoal: 'Só em você mesmo.',
+  toque: 'Precisa encostar no alvo.',
+  comum: 'À distância: o alcance do poder (cresce com o Espírito).',
+  tamanho: 'Depende do tamanho que você criar.',
+};
+function comoFuncionaEfeito(e) {
+  const partes = [ACAO_SIMPLES[e.acao] || '', ALCANCE_SIMPLES[e.alcance] || ''];
+  if (e.ataque === 'alvo') partes.push('É um ataque contra 1 alvo.');
+  else if (e.ataque === 'area') partes.push('Ataca uma área: pega todo mundo dentro dela.');
+  else if (e.ataque === 'cadeia') partes.push('Ataque que pula de um alvo para outro.');
+  else partes.push('Não é ataque: é um efeito (defesa, apoio, criação…).');
+  if (e.dano) partes.push('Causa dano.');
+  return partes.filter(Boolean).join(' ');
+}
+/** Cartões das opções de um nível: efeitos novos e evoluções do que você já pegou. */
+function itensDeEfeito(poderId, nomePoder, nivelSlot, antes, prefixo = '') {
+  const lista = [];
+  efeitosDoPoder(poderId).forEach((e) => {
+    const vezes = antes.filter((id) => id === e.id).length;
+    if (vezes) {
+      const evo = (e.evolucoes || [])[vezes - 1];
+      if (!evo) return;
+      lista.push({
+        id: `${prefixo}${e.id}`, nome: `↑ Evoluir ${e.nome}`, grupo: `${nomePoder}: evoluir o que você já tem`,
+        oQueE: `Escolher ${e.nome} de novo não cria outro jutsu: deixa o seu ${e.nome} mais forte.`,
+        oQueFaz: evo.texto, precisa: [{ texto: `Poder no nível ${evo.nivel} ou mais`, ok: nivelSlot >= evo.nivel }],
+        pagina: e.pagina, jaTem: false,
+      });
+      return;
+    }
+    lista.push({
+      id: `${prefixo}${e.id}`, nome: e.nome, grupo: `${nomePoder}: jutsus de nível ${e.nivel}`,
+      oQueE: comoFuncionaEfeito(e), rotuloE: 'Como funciona', oQueFaz: e.resumo || '',
+      extra: (e.evolucoes || []).length ? `Dá para evoluir depois ${e.evolucoes.length}× (escolhendo de novo).` : '',
+      precisa: [{ texto: `Poder no nível ${e.nivel} ou mais`, ok: nivelSlot >= e.nivel }],
+      pagina: e.pagina, jaTem: false,
+    });
+  });
+  return lista.sort((a, b) => a.grupo.localeCompare(b.grupo, 'pt', { numeric: true }));
+}
+
 function EffectPicker({ item, onChange }) {
+  const [catalogoSlot, setCatalogoSlot] = useState(null);
   const level = Number(item.level || 1);
   const escolhas = Array.isArray(item.efeitos) ? item.efeitos : [];
   const nomes = Array.isArray(item.jutsus) ? item.jutsus : [];
@@ -1774,15 +1828,22 @@ function EffectPicker({ item, onChange }) {
     onChange({ jutsus: next });
   };
 
+  const nomePoder = ELEMENTOS[item.id]?.nome || 'Ninpou';
   return <div className="mt-2 space-y-1 rounded border border-zinc-800 bg-zinc-900/60 p-2">
-    <p className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">Efeitos (1 por nível · repetir = evoluir)</p>
+    <p className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">Jutsus deste poder</p>
+    <p className="text-[10px] text-zinc-400">Cada nível do poder te dá <b>1 jutsu</b> (o livro chama de "efeito"). Escolher um que você já tem <b>evolui</b> ele em vez de criar outro. Toque em 📖 para ver as opções explicadas.</p>
+    {catalogoSlot !== null && <CatalogoFicha titulo={`${nomePoder} — jutsu do nível ${catalogoSlot + 1}`}
+      ajuda="🟢 dá para pegar neste nível · 🔒 só num nível maior do poder. Toque num jutsu para ver como funciona."
+      itens={itensDeEfeito(item.id, nomePoder, catalogoSlot + 1, escolhas.slice(0, catalogoSlot))}
+      onEscolher={(id) => setSlot(catalogoSlot, id)} onFechar={() => setCatalogoSlot(null)} />}
     {Array.from({ length: level }, (_, slot) => {
       const nivel = slot + 1;
       const atual = escolhas[slot] || '';
       const antes = escolhas.slice(0, slot);
       const efeito = findEfeito(atual);
-      return <div key={slot} className="grid grid-cols-[2.2rem_1fr_1fr] items-center gap-1">
+      return <div key={slot} className="grid grid-cols-[2.2rem_1.6rem_1fr_1fr] items-center gap-1">
         <span className="text-[11px] font-bold text-zinc-400">Nv {nivel}</span>
+        <button type="button" onClick={() => setCatalogoSlot(slot)} title="Ver todos os jutsus deste nível, explicados" className="rounded border border-amber-800 py-0.5 text-xs hover:bg-amber-950/40">📖</button>
         <select value={atual} onChange={(e) => setSlot(slot, e.target.value)} className={`${inputClass} px-1 py-1 text-xs`} title={efeito?.resumo || ''}>
           <option value="">— escolha —</option>
           {opcoes.filter((e) => e.nivel <= nivel).map((e) => {
@@ -1795,6 +1856,7 @@ function EffectPicker({ item, onChange }) {
           })}
         </select>
         <input value={nomes[slot] || ''} onChange={(e) => setNome(slot, e.target.value)} placeholder="Nome do jutsu (opcional)" className={`${inputClass} px-2 py-1 text-xs`} />
+        {efeito && <p className="col-span-4 -mt-0.5 pl-[4.3rem] text-[10px] text-zinc-500">{efeito.resumo}</p>}
       </div>;
     })}
     {problemas.map((p) => <p key={p} className="text-[10px] font-bold text-amber-300">⚠ {p}</p>)}
@@ -1851,6 +1913,7 @@ function InventarioPanel({ inventario, ryo, onChange, onRyo }) {
 }
 
 function VersatilidadePicker({ item, onChange }) {
+  const [catalogoSlot, setCatalogoSlot] = useState(null);
   const level = Number(item.level || 1);
   const versateis = Array.isArray(item.versateis) ? item.versateis : ['', ''];
   const slots = Array.isArray(item.efeitos) ? item.efeitos : [];
@@ -1864,8 +1927,24 @@ function VersatilidadePicker({ item, onChange }) {
     ? (TECNICAS_PODERES.fuuinjutsu || []).filter((t) => t.nivel <= ate).map((t) => ({ id: t.nome, nome: t.nome, nivel: t.nivel }))
     : efeitosDoPoder(p).filter((e) => e.nivel <= ate));
 
+  // Cartões de um nível da Versatilidade: jutsus dos dois poderes (Fuuinjutsu: técnicas).
+  const itensSlot = (slot) => escolhidos.flatMap((p) => {
+    const antesDoPoder = slots.slice(1, slot).filter((v) => String(v).startsWith(`${p}:`)).map((v) => String(v).split(':').slice(1).join(':'));
+    if (p === 'fuuinjutsu') {
+      return (TECNICAS_PODERES.fuuinjutsu || []).map((t) => ({
+        id: `${p}:${t.nome}`, nome: t.nome, grupo: `Fuuinjutsu: técnicas de nível ${t.nivel}`,
+        oQueE: 'Técnica de selamento (Fuuinjutsu).', oQueFaz: limparTexto(t.texto || t.resumo || ''),
+        precisa: [{ texto: `Versatilidade no nível ${t.nivel} ou mais`, ok: slot + 1 >= t.nivel }], pagina: t.pagina, jaTem: antesDoPoder.includes(t.nome),
+      }));
+    }
+    return itensDeEfeito(p, `${nomeVersatil(p)} versátil`, slot + 1, antesDoPoder, `${p}:`);
+  });
   return <div className="mt-2 space-y-1 rounded border border-zinc-800 bg-zinc-900/60 p-2">
     <p className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">Poderes versáteis</p>
+    <p className="text-[10px] text-zinc-400">A Versatilidade junta <b>2 poderes</b>. No nível 1 você ganha 1 jutsu de cada; depois, cada nível te dá 1 jutsu de um dos dois (no máximo 2 níveis seguidos para o mesmo). Toque em 📖 para ver as opções explicadas.</p>
+    {catalogoSlot !== null && <CatalogoFicha titulo={`Versatilidade — jutsu do nível ${catalogoSlot + 1}`}
+      ajuda="🟢 dá para pegar neste nível · 🔒 só num nível maior. Toque num jutsu para ver como funciona."
+      itens={itensSlot(catalogoSlot)} onEscolher={(id) => setSlot(catalogoSlot, id)} onFechar={() => setCatalogoSlot(null)} />}
     <div className="grid grid-cols-2 gap-1">
       {[0, 1].map((i) => (
         <select key={i} value={versateis[i] || ''} onChange={(e) => setVersatil(i, e.target.value)} className={`${inputClass} px-1 py-1 text-xs`}>
@@ -1884,8 +1963,9 @@ function VersatilidadePicker({ item, onChange }) {
     ))}
     {Array.from({ length: Math.max(0, level - 1) }, (_, k) => {
       const slot = k + 1;
-      return <div key={slot} className="grid grid-cols-[2.2rem_1fr] items-center gap-1">
+      return <div key={slot} className="grid grid-cols-[2.2rem_1.6rem_1fr] items-center gap-1">
         <span className="text-[11px] font-bold text-zinc-400">Nv {slot + 1}</span>
+        <button type="button" onClick={() => setCatalogoSlot(slot)} disabled={!escolhidos.length} title="Ver os jutsus deste nível, explicados" className="rounded border border-amber-800 py-0.5 text-xs hover:bg-amber-950/40 disabled:opacity-40">📖</button>
         <select value={slots[slot] || ''} onChange={(e) => setSlot(slot, e.target.value)} className={`${inputClass} px-1 py-1 text-xs`}>
           <option value="">— escolha —</option>
           {escolhidos.map((p) => (

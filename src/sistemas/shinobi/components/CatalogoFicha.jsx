@@ -70,7 +70,7 @@ export default function CatalogoFicha({ titulo, ajuda, itens, onEscolher, onFech
                       </button>
                       {abrir && (
                         <div className="space-y-1.5 border-t border-zinc-800 px-3 py-2 text-xs">
-                          <p><b className="text-amber-200">O que é:</b> <span className="text-zinc-300">{it.oQueE}</span></p>
+                          <p><b className="text-amber-200">{it.rotuloE || 'O que é'}:</b> <span className="text-zinc-300">{it.oQueE}</span></p>
                           <p><b className="text-amber-200">O que faz:</b> <span className="text-zinc-300">{it.oQueFaz}</span></p>
                           {it.extra && <p className="text-zinc-400">{it.extra}</p>}
                           <div>
