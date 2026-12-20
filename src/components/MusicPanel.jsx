@@ -5,6 +5,11 @@ import { uploadAudio } from '../services/Storage';
 import { aplicarMusica, onMusica, seekMusica, setMudoMusica, setVolumeMusica } from '../services/Musica';
 import { GRUPOS_MUSICA, MUSICAS_PRONTAS, nomeDaMusica } from '../data/Musicas';
 import { uid } from '../services/Uid';
+import { GRUPOS_YOUTUBE, MUSICAS_YOUTUBE } from '../data/MusicasYoutube';
+import { idDoYoutube, nomeDoVideo } from '../services/MusicaYoutube';
+
+/** Hora de agora (fora do componente: só é chamada nos cliques). */
+const agora = () => Date.now();
 
 const formatTempo = (seg) => {
   if (!Number.isFinite(seg) || seg < 0) return '00:00';
@@ -17,18 +22,21 @@ const formatTempo = (seg) => {
  * 🎵 Música da mesa (Mestre). Toca para todo mundo, no mesmo ponto da faixa.
  *  - Trilhas prontas: arquivos da pasta src/assets/Musicas.
  *  - Enviadas: o Mestre sobe um arquivo de áudio (fica salvo na sala).
+ *  - YouTube: o Mestre cola o link de um vídeo (ou usa os sem copyright prontos).
+ *    O som do YouTube toca para todos, mas não entra na gravação.
  *  - Linha do tempo: define em que ponto a faixa está para adiantar ou voltar.
  */
 export default function MusicPanel({ roomId }) {
   const [enviadas, setEnviadas] = useState([]);
   const [tocando, setTocando] = useState(null);
   const [som, setSom] = useState({ volume: 0.5, mudo: false });
-  const [estadoMusica, setEstadoMusica] = useState({ currentTime: 0, duration: 0, nome: '' });
+  const [estadoMusica, setEstadoMusica] = useState({ currentTime: 0, duration: 0, nome: '', youtube: false, erro: '' });
   const [arrastandoTempo, setArrastandoTempo] = useState(false);
   const [tempoTemp, setTempoTemp] = useState(0);
   const [loop, setLoop] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [linkYt, setLinkYt] = useState('');
   const fileRef = useRef(null);
 
   useEffect(() => {
@@ -46,6 +54,8 @@ export default function MusicPanel({ roomId }) {
       currentTime: estado.currentTime || 0,
       duration: estado.duration || 0,
       nome: estado.nome || '',
+      youtube: estado.youtube,
+      erro: estado.erro || '',
     });
   }), []);
 
@@ -57,7 +67,30 @@ export default function MusicPanel({ roomId }) {
     if (saveError) setError(saveError.message);
   };
 
-  const tocar = (faixa) => salvarMusica({ url: faixa.url, nome: faixa.nome, playing: true, startedAt: Date.now(), loop });
+  const tocar = (faixa) => salvarMusica({
+    url: faixa.url, nome: faixa.nome, ...(faixa.youtube ? { youtube: faixa.youtube } : {}),
+    playing: true, startedAt: agora(), loop,
+  });
+
+  /** Mestre colou um link do YouTube: entra na lista da sala e já toca. */
+  const adicionarYoutube = async (event) => {
+    event.preventDefault();
+    const videoId = idDoYoutube(linkYt);
+    if (!videoId) {
+      setError('Não reconheci esse link. Cole o link de um vídeo do YouTube (ex.: youtube.com/watch?v=...).');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    const nome = (await nomeDoVideo(videoId)) || 'Vídeo do YouTube';
+    const faixa = { id: uid(), nome, url: `yt:${videoId}`, youtube: videoId };
+    const { env, error: saveError } = await patchSceneEnv(roomId, (current) => ({ musicas: [...(current.musicas || []), faixa] }));
+    setBusy(false);
+    if (saveError) { setError(saveError.message); return; }
+    setEnviadas(env.musicas);
+    setLinkYt('');
+    tocar(faixa);
+  };
   const parar = () => salvarMusica({ playing: false, url: tocando || '', nome: '', loop });
 
   const alternarLoop = async () => {
@@ -122,7 +155,7 @@ export default function MusicPanel({ roomId }) {
         title={tocando === faixa.url ? 'Parar' : 'Tocar para todos'}>
         {tocando === faixa.url ? '■' : '▶'}
       </button>
-      <span className="min-w-0 flex-1 truncate text-zinc-100">{faixa.nome}</span>
+      <span className="min-w-0 flex-1 truncate text-zinc-100" title={faixa.canal ? `Canal: ${faixa.canal}` : faixa.nome}>{faixa.youtube ? '📺 ' : ''}{faixa.nome}</span>
       {removivel && <button type="button" onClick={() => remover(faixa)} className="px-1 text-zinc-500 hover:text-red-300" title="Tirar da lista">✕</button>}
     </li>
   );
@@ -167,6 +200,8 @@ export default function MusicPanel({ roomId }) {
             <span>Clique ou arraste para pular partes da música</span>
             <span>{Math.round((tempoExibido / duracaoExibida) * 100)}%</span>
           </div>
+          {estadoMusica.youtube && <p className="mt-1 text-[10px] text-amber-300">📺 Som do YouTube: todos ouvem, mas não entra na gravação.</p>}
+          {estadoMusica.erro && <p className="mt-1 text-[10px] text-red-300">{estadoMusica.erro}</p>}
         </div>
       )}
 
@@ -177,19 +212,36 @@ export default function MusicPanel({ roomId }) {
         <span className="w-9 text-right text-[10px] text-zinc-400">{som.mudo ? 'mudo' : `${Math.round(som.volume * 100)}%`}</span>
       </div>
 
+      <p className="text-[10px] font-bold text-zinc-400">📺 YouTube sem copyright</p>
+      {GRUPOS_YOUTUBE.map(({ key, label }) => {
+        const faixas = MUSICAS_YOUTUBE.filter((f) => f.grupo === key);
+        return (
+          <details key={`yt-${key}`} open={key === 'Calmas'} className="rounded border border-zinc-800">
+            <summary className="cursor-pointer px-2 py-1 text-[11px] font-bold text-zinc-300">{label} <span className="font-normal text-zinc-500">({faixas.length})</span></summary>
+            <ul className="max-h-56 space-y-1 overflow-y-auto p-1">{faixas.map((f) => linha({ faixa: f, chave: f.id }))}</ul>
+          </details>
+        );
+      })}
+      <form onSubmit={adicionarYoutube} className="flex gap-1">
+        <input value={linkYt} onChange={(e) => setLinkYt(e.target.value)} placeholder="Colar link de vídeo do YouTube"
+          className="min-w-0 flex-1 rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs text-zinc-100 placeholder:text-zinc-600" />
+        <button type="submit" disabled={busy || !linkYt.trim()} className="rounded border border-red-800 px-2 py-1 text-xs font-bold text-red-200 hover:bg-red-950/50 disabled:opacity-40">▶ Tocar</button>
+      </form>
+
+      <p className="text-[10px] font-bold text-zinc-400">🎶 Trilhas do Naruto <span className="font-normal text-amber-400">⚠️ têm copyright: evite se for gravar pro YouTube</span></p>
       {GRUPOS_MUSICA.map(({ key, label }) => {
         const faixas = MUSICAS_PRONTAS.filter((f) => f.grupo === key);
         if (!faixas.length) return null;
         return (
-          <details key={key} open={key === 'Combate'} className="rounded border border-zinc-800">
+          <details key={key} className="rounded border border-zinc-800">
             <summary className="cursor-pointer px-2 py-1 text-[11px] font-bold text-zinc-300">{label} <span className="font-normal text-zinc-500">({faixas.length})</span></summary>
             <ul className="max-h-56 space-y-1 overflow-y-auto p-1">{faixas.map((f) => linha({ faixa: { ...f, nome: f.titulo }, chave: f.id }))}</ul>
           </details>
         );
       })}
 
-      <p className="text-[10px] text-zinc-500">Enviadas por você</p>
-      {enviadas.length === 0 && <p className="text-[11px] text-zinc-600">Nenhuma ainda. Envie um mp3 do seu aparelho.</p>}
+      <p className="text-[10px] text-zinc-500">Enviadas por você (mp3 e links do YouTube)</p>
+      {enviadas.length === 0 && <p className="text-[11px] text-zinc-600">Nenhuma ainda. Envie um mp3 ou cole um link do YouTube acima.</p>}
       <ul className="max-h-48 space-y-1 overflow-y-auto">{enviadas.map((f) => linha({ faixa: f, removivel: true, chave: f.id }))}</ul>
 
       <input ref={fileRef} type="file" accept="audio/*,.mp3,.ogg,.m4a,.wav" className="hidden" onChange={enviar} />
