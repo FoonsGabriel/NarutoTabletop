@@ -68,7 +68,8 @@ export function aurasDe(character) {
   const temKujaku = (character?.attributes?.powers_list || []).some((p) => p?.id === 'kujaku_myoho');
   if (armaModo && temKujaku && /criar arma/i.test(armaModo.name || '')) lista.foice = true; // foice de chakra roxo
   else if (armaModo) lista.armaCor = corDoPoder(armaModo.name);
-  if (temKujaku) lista.kujaku = true;
+  // O dono pode desligar a animação do dragão no combate (ficha → quadro do Kujaku). Vale para todos.
+  if (temKujaku && !character?.attributes?.kujaku_animacao_off) lista.kujaku = true;
   if (tem(/jinchuuriki: (manto|modo)|modo kurama|manto bijuu|modo bijuu/)) {
     const { bijuu, nivel } = jinchuuriki(character);
     const max = CAUDAS_MAX[bijuu] || 1;

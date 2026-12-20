@@ -972,6 +972,17 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
   const temKujaku = (Array.isArray(data.powers_list) ? data.powers_list : []).some((p) => p.id === 'kujaku_myoho');
   const saudeKujaku = Number(data.saude_kujaku ?? 10);
   const vigorPerdidoKujaku = Number(data.kujaku_vigor_perdido || 0);
+  const kujakuAnimOff = Boolean(data.kujaku_animacao_off);
+  /** Liga/desliga a animação do Kujaku que acende no combate (todos passam a ver igual). */
+  const alternarAnimKujaku = async () => {
+    if (!character) return;
+    const off = !kujakuAnimOff;
+    const nextAttributes = { ...(character.attributes || {}), kujaku_animacao_off: off };
+    setCharacter((current) => ({ ...current, attributes: nextAttributes }));
+    setDraft((current) => ({ ...current, attributes: { ...(current.attributes || {}), kujaku_animacao_off: off } }));
+    const { error: updateError } = await trackedUpdate(character.id, { attributes: nextAttributes }, `${character.name}: animação do Kujaku ${off ? 'desligada' : 'ligada'}`);
+    if (updateError) setError(`Erro ao salvar: ${updateError.message}`);
+  };
   const changeSaude = async (delta) => {
     if (!character) return;
     let saude = saudeKujaku + delta;
@@ -1471,6 +1482,11 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
                     <button type="button" disabled={saudeKujaku >= 10} onClick={() => changeSaude('sono')} title="Uma noite de sono completa recupera os pontos gastos" className="rounded border border-zinc-700 px-2 py-0.5 font-bold text-zinc-200 disabled:opacity-40">😴 Dormiu</button>
                   </div>
                 </div>
+                <button type="button" onClick={alternarAnimKujaku}
+                  title="A animação do Kujaku que aparece em volta do boneco quando começa o combate. Vale para todos da mesa."
+                  className={`mt-1 w-full rounded border px-2 py-1 text-[11px] font-bold ${kujakuAnimOff ? 'border-zinc-700 text-zinc-400' : 'border-purple-700 bg-purple-950/50 text-purple-200'}`}>
+                  ✨ Animação no combate: {kujakuAnimOff ? 'desligada' : 'ligada'}
+                </button>
                 <p className="mt-1 text-[10px] text-zinc-500">Cada técnica do Kujaku Myoho gasta 1 sozinha (Saimin 1, Cura 2: use o −1). Ao gastar o 10º: −1 de Vigor para sempre, fatigado após o combate e volta a 10.{vigorPerdidoKujaku ? ` Vigor já perdido: ${vigorPerdidoKujaku}.` : ''}</p>
               </div>
             )}
