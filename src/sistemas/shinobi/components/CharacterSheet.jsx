@@ -775,9 +775,10 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
       taijutsu: 0,
       genjutsu: 0,
       hp_max: vitalityMax,
-      hp_current: character ? Math.min(Number(draft.hp_current ?? vitalityMax), vitalityMax) : vitalityMax,
+      // NPC do Mestre ainda em montagem (não foi ao mapa): vida e chakra acompanham o máximo.
+      hp_current: character && !character.attributes?.npc_novo ? Math.min(Number(draft.hp_current ?? vitalityMax), vitalityMax) : vitalityMax,
       chakra_max: chakraMax,
-      chakra_current: character ? Math.min(Number(draft.chakra_current ?? chakraMax), chakraMax) : chakraMax,
+      chakra_current: character && !character.attributes?.npc_novo ? Math.min(Number(draft.chakra_current ?? chakraMax), chakraMax) : chakraMax,
       stamina_max: Number(draft.stamina_max || 0),
       stamina_current: Number(draft.stamina_current || 0),
       attributes: {
@@ -796,14 +797,15 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
         },
         equipment,
         // Ficha criada em "Minhas fichas" (fora de mesa): aparece lá mesmo quando a original está numa mesa.
-        ...(foraDaMesa ? { ficha_salva: true, sistema: 'shinobi' } : {}),
+        ...(foraDaMesa && !character?.is_npc ? { ficha_salva: true, sistema: 'shinobi' } : {}),
         // Histórico: a versão que estava salva antes desta vira uma versão (as últimas 10).
         salva_em: new Date().toISOString(),
         versoes: character ? comVersao(data.versoes, versaoDe(character, 'Versão salva')) : (data.versoes || []),
       },
       active_modes: normalizeModes(character?.active_modes ?? draft.active_modes),
       overrides: draft.overrides || {},
-      is_npc: false,
+      // NPC com ficha do Mestre continua NPC ao salvar (antes virava ficha de jogador).
+      is_npc: Boolean(character?.is_npc),
     };
     const request = character
       ? supabase.from('characters').update(payload).eq('id', character.id).select().single()

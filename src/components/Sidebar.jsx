@@ -343,7 +343,7 @@ export default function Sidebar({
                     {secao.id === 'cena' && <ScenePanel roomId={roomId} parts={['env', 'lights', 'terrain', 'map']} />}
                     {secao.id === 'nevoa' && <FogPanel roomId={roomId} />}
                     {secao.id === 'musica' && <MusicPanel roomId={roomId} />}
-                    {secao.id === 'npcs' && <div className="flex h-[32rem] flex-col overflow-hidden rounded-md"><NpcPanel roomId={roomId} /></div>}
+                    {secao.id === 'npcs' && <div className="flex h-[32rem] flex-col overflow-hidden rounded-md"><NpcPanel roomId={roomId} playerId={playerId} playerName={playerName} onRoll={performRoll} /></div>}
                     {secao.id === 'itens' && <ScenePanel roomId={roomId} parts={['props']} />}
                     {secao.id === 'cenas' && <ScenesPanel roomId={roomId} />}
                   </div>

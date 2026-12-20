@@ -1,3 +1,5 @@
+import { efeitosDoPoder } from '../data/Efeitos';
+import { maxPowerLevel } from '../data/Poderes';
 // =====================================================================
 // Gerador de PdMs (Personagens do Mestre) — Livro Básico, págs. 30 e 280–281
 //
@@ -144,6 +146,30 @@ export function buildNpc({ type, name, nc, style = 'taijutsu', usePerception = f
       },
     },
   };
+}
+
+// ---------- Elemento da vila (NPCs genéricos de Ninjutsu; escolha do Gabriel, 20/12) ----------
+// Konoha Katon · Suna Fuuton · Kiri Suiton · Kumo Raiton · Iwa Doton; outras vilas: Ninpou.
+const ELEMENTO_DA_VILA = { konoha: 'katon', suna: 'fuuton', kiri: 'suiton', kumo: 'raiton', iwa: 'doton' };
+
+/**
+ * Poder de um NPC de Ninjutsu: o elemento da vila no nível máximo do NC (pág. 31: NC ÷ 2),
+ * limitado aos pontos de Poder (4 no NC 4, +2 por NC). Efeitos: um por nível, ataques primeiro
+ * (Canhão no Nv 1), sem repetir.
+ */
+export function poderDaVila(vila, nc) {
+  const id = ELEMENTO_DA_VILA[String(vila || '').toLowerCase()] || 'ninpou';
+  const pontos = 4 + 2 * Math.max(0, Number(nc || 4) - 4);
+  const level = Math.max(1, Math.min(maxPowerLevel(nc), pontos));
+  const todos = efeitosDoPoder(id);
+  const efeitos = [];
+  for (let nivel = 1; nivel <= level; nivel += 1) {
+    const livres = todos.filter((e) => e.nivel <= nivel && !efeitos.includes(e.id));
+    const escolha = nivel === 1 && livres.some((e) => e.id === 'canhao') ? 'canhao'
+      : (livres.find((e) => e.ataque) || livres[0])?.id;
+    efeitos.push(escolha || '');
+  }
+  return { id, name: '', level, efeitos };
 }
 
 export const isNpcTemplate = (character) => Boolean(character?.is_npc && character?.attributes?.npc?.template);

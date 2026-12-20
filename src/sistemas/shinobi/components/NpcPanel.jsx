@@ -10,11 +10,14 @@ import {
   buildNpc,
   isNpcInstance,
   isNpcTemplate,
+  poderDaVila,
 } from '../services/Npc';
 import AppearanceEditor from './AppearanceEditor.jsx';
 import { APARENCIAS_PADRAO, figureFor } from '../data/Aparencias';
 import { GALERIA_NPCS } from '../data/NpcsGaleria';
-import { spawnPoints, withActiveMap } from '../../../canvas/Spawn';
+import { getEngine, spawnPoints, withActiveMap } from '../../../canvas/Spawn';
+import { createPortal } from 'react-dom';
+import CharacterSheet from './CharacterSheet.jsx';
 import { GRADUACOES, VILAS } from '../data/Ficha';
 import { uid } from '../../../services/Uid';
 
@@ -107,7 +110,10 @@ function tuneNpc(npc, tune) {
 const defaultAvatar = (seed) => `https://api.dicebear.com/7.x/adventurer/png?seed=${encodeURIComponent(seed)}`;
 
 /** Painel do Mestre: modelos de NPC (capangas e inimigos) e colocação no mapa. */
-export default function NpcPanel({ roomId }) {
+export default function NpcPanel({ roomId, playerId, playerName, onRoll }) {
+  // Abas: 📋 NPCs com ficha feita pelo Mestre (como jogador) | 📖 genéricos (bestiário e gerador).
+  const [aba, setAba] = useState('fichas');
+  const [fichaAberta, setFichaAberta] = useState(null); // id da ficha completa aberta
   const [npcs, setNpcs] = useState([]);
   const [gridSize, setGridSize] = useState(64);
   const [form, setForm] = useState(null); // null = formulário fechado
@@ -146,6 +152,57 @@ export default function NpcPanel({ roomId }) {
   }, [roomId, loadNpcs]);
 
   const templates = useMemo(() => npcs.filter(isNpcTemplate), [npcs]);
+  const fichasMestre = useMemo(() => npcs.filter((n) => n.attributes?.ficha_mestre), [npcs]);
+
+  // ---------------- 📋 Fichas do Mestre ----------------
+  const novaFicha = async () => {
+    if (busy) return;
+    setBusy(true);
+    const { data: criada, error } = await supabase.from('characters').insert({
+      room_id: roomId, owner_id: null, is_npc: true, name: 'NPC sem nome', rank: 'Genin', level: 4,
+      hp_max: 10, hp_current: 10, chakra_max: 10, chakra_current: 10, active_modes: [], overrides: {},
+      attributes: { nc: 4, sistema: 'shinobi', ficha_mestre: true, npc_novo: true },
+    }).select('*').single();
+    setBusy(false);
+    if (error) { alert('Erro ao criar a ficha: ' + error.message); return; }
+    loadNpcs();
+    setFichaAberta(criada.id);
+  };
+
+  // Único no mapa: se já está, mostra onde; se não, coloca (oculto, como todo NPC novo).
+  const [noMapaIds, setNoMapaIds] = useState(() => new Set());
+  const tokenDaFicha = (ficha) => noMapaIds.has(ficha.id) || Object.values(getEngine()?.tokenRows || {}).some((t) => t.character_id === ficha.id);
+  const fichaNoMapa = async (ficha) => {
+    const engine = getEngine();
+    const { data: linhas } = await supabase.from('map_tokens').select('*').eq('character_id', ficha.id);
+    const ja = (linhas || [])[0] || null;
+    if (ja && engine?.onActiveMap?.(ja)) {
+      engine.centerOn?.(Number(ja.x || 0), Number(ja.y || 0));
+      setNotice(`${ficha.name} já está no mapa: a câmera foi até ele.`);
+      return;
+    }
+    if (ja) await supabase.from('map_tokens').delete().eq('id', ja.id); // estava preso a outro mapa: traz para este
+    const [spot] = spawnPoints(1, gridSize);
+    const { error } = await supabase.from('map_tokens').insert({
+      room_id: roomId, character_id: ficha.id, name: ficha.name,
+      image_url: ficha.avatar_url || defaultAvatar(ficha.name),
+      x: spot.x, y: spot.y, width: 1, height: 1, rotation: 0, layer: 'token',
+      is_hidden: true, is_clone: false, sprite: withActiveMap(figureFor(ficha)),
+    });
+    if (error) { alert('Erro ao colocar no mapa: ' + error.message); return; }
+    setNoMapaIds((s) => new Set([...s, ficha.id]));
+    // Saiu da montagem: daqui em diante a vida e o chakra atuais são do jogo.
+    if (ficha.attributes?.npc_novo) await supabase.from('characters').update({ attributes: { ...ficha.attributes, npc_novo: false } }).eq('id', ficha.id);
+    setNotice(`${ficha.name} está no mapa (👻 oculto: clique nele e em "Revelar" quando quiser).`);
+  };
+
+  const apagarFicha = async (ficha) => {
+    if (!window.confirm(`Apagar a ficha de "${ficha.name}" para sempre? O token dele no mapa também some.`)) return;
+    await supabase.from('map_tokens').delete().eq('character_id', ficha.id);
+    const { error } = await supabase.from('characters').delete().eq('id', ficha.id);
+    if (error) alert('Erro ao apagar: ' + error.message);
+    else loadNpcs();
+  };
   const instancesOf = (templateId) => npcs.filter((npc) => isNpcInstance(npc) && npc.attributes.npc.template_id === templateId);
 
   // ---------------- Criar modelo ----------------
@@ -158,6 +215,8 @@ export default function NpcPanel({ roomId }) {
     const npc = tuneNpc(buildNpc(form), form.tune);
     if (form.figure?.url) npc.attributes.npc.figure = form.figure;
     if (form.vila && form.type !== 'criatura') npc.attributes.npc.vila = form.vila;
+    // Inimigo de Ninjutsu: já vem com o elemento da vila (sem vila: Ninpou).
+    if (form.type === 'inimigo' && form.style === 'ninjutsu') npc.attributes.powers_list = [poderDaVila(form.vila, form.nc)];
     const { data: created, error } = await supabase.from('characters').insert({
       ...npc,
       room_id: roomId,
@@ -254,6 +313,8 @@ export default function NpcPanel({ roomId }) {
     const npc = buildNpc({ type: papel.capanga ? 'capanga' : 'inimigo', name, nc: grad.nc, style: papel.style, usePerception: Boolean(papel.usePerception) });
     if (vila && quick.vila !== 'Nukenin') npc.attributes.npc.vila = quick.vila.toLowerCase();
     if (papel.armas) npc.attributes.equipment = { weapons: papel.armas.map((id) => ({ uid: uid(), id })), armor: 'nenhuma' };
+    // Ninjutsu: já vem com o elemento da vila (Konoha Katon, Suna Fuuton…; outras vilas: Ninpou).
+    if (quick.papel === 'ninjutsu') npc.attributes.powers_list = [poderDaVila(quick.vila, grad.nc)];
     npc.attributes.npc.notas = `${papel.label} · ${grad.valor} (NC ${grad.nc}) · gerado pelo gerador rápido`;
 
     setBusy(true);
@@ -295,12 +356,56 @@ export default function NpcPanel({ roomId }) {
     <div className="flex h-full flex-col overflow-hidden bg-zinc-900 text-white">
       <div className="border-b border-zinc-800 p-3">
         <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-red-400">Painel do Mestre</p>
-        <h3 className="text-lg font-black">📖 Bestiário</h3>
-        <p className="text-[10px] text-zinc-500">Escolha um inimigo ou criatura padrão do sistema. Ajuste o NC, o tamanho e, se quiser, deixe mais forte ou mais fraco.</p>
+        <div className="mt-1 grid grid-cols-2 gap-1">
+          {[['fichas', '📋 Fichas do Mestre'], ['genericos', '📖 Genéricos']].map(([id, rotulo]) => (
+            <button key={id} type="button" onClick={() => setAba(id)}
+              className={`rounded border px-2 py-1.5 text-xs font-black ${aba === id ? 'border-red-600 bg-red-950/50 text-red-100' : 'border-zinc-700 text-zinc-400 hover:text-white'}`}>{rotulo}</button>
+          ))}
+        </div>
+        <p className="mt-1 text-[10px] text-zinc-500">{aba === 'fichas'
+          ? 'NPCs importantes, com ficha completa igual à de jogador (atributos, perícias, poderes, equipamento). Cada um é único no mapa.'
+          : 'Inimigos e criaturas padrão do sistema, prontos em segundos. Ajuste o NC, o tamanho e, se quiser, deixe mais forte ou mais fraco.'}</p>
       </div>
 
       <div className="flex-1 space-y-3 overflow-y-auto p-3">
         {notice && <div className="rounded border border-emerald-800 bg-emerald-950/40 p-2 text-xs text-emerald-200">{notice}</div>}
+
+        {aba === 'fichas' && (
+          <section className="space-y-2">
+            <button type="button" disabled={busy} onClick={novaFicha}
+              className="w-full rounded-lg bg-red-700 py-2 text-sm font-black hover:bg-red-600 disabled:opacity-50">＋ Nova ficha de NPC (em branco)</button>
+            {!fichasMestre.length && <p className="rounded border border-zinc-800 p-2 text-xs text-zinc-500">Nenhuma ficha ainda. Crie uma e monte do jeito que quiser, como se fosse um jogador.</p>}
+            {fichasMestre.map((f) => {
+              const noMapa = Boolean(tokenDaFicha(f));
+              return (
+                <div key={f.id} className="rounded-lg border border-zinc-800 bg-zinc-950 p-2">
+                  <div className="flex items-center gap-2">
+                    <img src={figureFor(f).url} onError={(e) => { e.currentTarget.onerror = null; e.currentTarget.src = f.avatar_url || defaultAvatar(f.name); }} alt="" className="h-10 w-10 shrink-0 rounded bg-zinc-800 object-contain" />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-bold">{f.name}</p>
+                      <p className="truncate text-[10px] text-zinc-500">{[f.rank, f.clan, `NC ${f.level || f.attributes?.nc || 4}`].filter(Boolean).join(' · ')} · ❤ {f.hp_current}/{f.hp_max} · 🔷 {f.chakra_current}/{f.chakra_max}</p>
+                    </div>
+                  </div>
+                  <div className="mt-1.5 grid grid-cols-[1fr_1fr_auto] gap-1">
+                    <button type="button" onClick={() => setFichaAberta(f.id)} className="rounded border border-zinc-700 py-1 text-[11px] font-bold text-zinc-200 hover:border-red-600">✏️ Ficha</button>
+                    <button type="button" onClick={() => fichaNoMapa(f)} className="rounded border border-zinc-700 py-1 text-[11px] font-bold text-zinc-200 hover:border-red-600">{noMapa ? '🎯 Ver no mapa' : '📍 Colocar no mapa'}</button>
+                    <button type="button" onClick={() => apagarFicha(f)} title="Apagar a ficha" className="rounded border border-zinc-800 px-2 text-[11px] text-zinc-500 hover:text-red-400">🗑</button>
+                  </div>
+                </div>
+              );
+            })}
+          </section>
+        )}
+        {fichaAberta && createPortal((
+          <div className="fixed inset-0 z-[70] overflow-y-auto bg-black/85 p-2 sm:p-6">
+            <div className="mx-auto max-w-4xl">
+              <CharacterSheet foraDaMesa fichaId={fichaAberta} roomId={roomId} playerId={playerId} playerName={playerName} onRoll={onRoll}
+                onFechar={() => { setFichaAberta(null); loadNpcs(); }} onSalvo={() => loadNpcs()} />
+            </div>
+          </div>
+        ), document.body)}
+
+        {aba === 'genericos' && <>
 
         {/* ---------- Gerador rápido ---------- */}
         {!form && (
@@ -485,6 +590,7 @@ export default function NpcPanel({ roomId }) {
             onDelete={() => deleteTemplate(template)}
           />
         ))}
+        </>}
       </div>
     </div>
   );
