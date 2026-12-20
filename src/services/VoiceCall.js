@@ -283,7 +283,9 @@ class VoiceCallManager {
     this.remoteVideo.clear();
 
     // Fecha todas as conexões RTCPeerConnection
+    this.tentativas?.clear();
     this.peers.forEach((peer) => {
+      this.pararVAD(peer);
       try {
         peer.pc.close();
         if (peer.audioEl) {
@@ -548,16 +550,17 @@ class VoiceCallManager {
 
     // Conectou: aplica a qualidade da câmera (antes disso o navegador não deixa).
     pc.onconnectionstatechange = () => {
+      const p = this.peers.get(remotePeerId);
       if (pc.connectionState === 'connected') {
-        const p = this.peers.get(remotePeerId);
-        if (p) p.kbps = null;
+        if (p) { p.kbps = null; p.ruimDesde = null; }
+        this.tentativas?.delete(remotePeerId); // conectou: zera o tempo de espera entre tentativas
         this.atualizarVideoPara(remotePeerId);
-      }
+      } else if (p && !p.ruimDesde) p.ruimDesde = Date.now(); // começou a ficar ruim agora
       // Falhou (rede trocou, NAT fechado…): tenta de novo do zero.
       if (pc.connectionState === 'failed') this.religar(remotePeerId);
     };
 
-    const peerObj = { pc, audioEl, stream: null, pendingCandidates: [], criadoEm: Date.now() };
+    const peerObj = { pc, audioEl, stream: null, pendingCandidates: [], criadoEm: Date.now(), ruimDesde: Date.now() };
     this.peers.set(remotePeerId, peerObj);
     return pc;
   }
@@ -566,6 +569,7 @@ class VoiceCallManager {
   fecharConexao(peerId) {
     const peer = this.peers.get(peerId);
     if (!peer) return;
+    this.pararVAD(peer);
     try {
       peer.pc.onconnectionstatechange = null;
       peer.pc.close();
@@ -580,8 +584,13 @@ class VoiceCallManager {
     if (!this.isConnected || !this.participants.has(peerId)) return;
     const agora = Date.now();
     this.ultimaTentativa = this.ultimaTentativa || new Map();
-    if (agora - (this.ultimaTentativa.get(peerId) || 0) < 6000) return; // sem enxurrada de tentativas
+    this.tentativas = this.tentativas || new Map();
+    // Sem enxurrada: 6 s, 12 s, 24 s… até 1 min entre tentativas com a mesma pessoa (zera quando conecta).
+    const n = this.tentativas.get(peerId) || 0;
+    const espera = Math.min(60000, 6000 * 2 ** n);
+    if (agora - (this.ultimaTentativa.get(peerId) || 0) < espera) return;
     this.ultimaTentativa.set(peerId, agora);
+    this.tentativas.set(peerId, n + 1);
     this.fecharConexao(peerId);
     this.notify();
     if (this.playerId > peerId) {
@@ -598,9 +607,18 @@ class VoiceCallManager {
       if (id === this.playerId) return;
       const peer = this.peers.get(id);
       const estado = peer?.pc?.connectionState;
-      const travado = peer && estado !== 'connected' && Date.now() - (peer.criadoEm || 0) > 15000;
+      // Travado = ruim há mais de 15 s seguidos (um "soluço" rápido não derruba a ligação).
+      const travado = peer && estado !== 'connected' && Date.now() - (peer.ruimDesde || peer.criadoEm || 0) > 15000;
       if (!peer || travado || estado === 'failed' || estado === 'closed') this.religar(id);
     });
+  }
+
+  /** Desliga o detector de fala de uma conexão (antes ficava rodando para sempre ao religar). */
+  pararVAD(peer) {
+    if (!peer?.vad) return;
+    clearInterval(peer.vad.timer);
+    try { peer.vad.src.disconnect(); } catch { /* já desligado */ }
+    peer.vad = null;
   }
 
   setupRemoteVAD(peerId, stream) {
@@ -608,6 +626,9 @@ class VoiceCallManager {
       const AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return;
       if (!this.audioCtx) this.audioCtx = new AC();
+      const dono = this.peers.get(peerId); // o detector pertence a ESTA conexão
+      if (!dono) return;
+      this.pararVAD(dono); // um só por conexão
       const src = this.audioCtx.createMediaStreamSource(stream);
       const analyser = this.audioCtx.createAnalyser();
       analyser.fftSize = 256;
@@ -617,8 +638,10 @@ class VoiceCallManager {
       let speakCounter = 0;
 
       const timer = setInterval(() => {
-        if (!this.peers.has(peerId)) {
+        // A conexão foi refeita ou fechada: este detector é velho, para.
+        if (this.peers.get(peerId) !== dono) {
           clearInterval(timer);
+          try { src.disconnect(); } catch { /* já desligado */ }
           return;
         }
 
@@ -638,6 +661,7 @@ class VoiceCallManager {
           this.notify();
         }
       }, 60);
+      dono.vad = { timer, src };
     } catch (e) {
       console.warn('VAD remoto indisponível:', e);
     }
