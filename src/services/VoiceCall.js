@@ -186,6 +186,7 @@ class VoiceCallManager {
       // Modificador de voz: a chamada recebe a voz já processada (seção 13).
       try {
         this.voz = new VozProcessador(stream);
+        this.efeitos = { ...this.efeitos, ganho: Number(lerAparelhos().ganhoMic) || 1 }; // volume do meu microfone
         this.voz.definir(this.efeitos);
         this.localStream = new MediaStream([this.voz.track]);
       } catch (e) {
@@ -896,6 +897,13 @@ class VoiceCallManager {
   }
 
   /** Efeito de voz e de ambiente que vão na minha voz (troca sem reconectar). */
+  /** 🔊 Volume do meu microfone para os outros (0,3× a 3×). Fica salvo neste aparelho. */
+  setGanhoMic(valor) {
+    const v = Math.max(0.3, Math.min(3, Number(valor) || 1));
+    salvarAparelhos({ ganhoMic: v });
+    this.setEfeitos({ ganho: v });
+  }
+
   setEfeitos(efeitos) {
     this.efeitos = { ...this.efeitos, ...efeitos };
     this.voz?.definir(this.efeitos);

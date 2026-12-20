@@ -152,6 +152,17 @@ export class VozProcessador {
     ponta = this.efeitoVoz(ponta, voz);
     // Somar efeitos: com efeito de voz junto, o do mapa entra mais suave para não atrapalhar o entendimento.
     ponta = this.efeitoAmbiente(ponta, ambiente, voz && voz !== 'normal');
+    // 🔊 Volume do meu microfone (quem fala baixo aumenta até 3×). Com aumento, um limitador
+    // segura os picos para a voz não estourar.
+    const g = Math.max(0.3, Math.min(3, Number(this.estado.ganho) || 1));
+    if (g !== 1) {
+      ponta = ponta.connect(this.ganho(g));
+      if (g > 1) {
+        const lim = this.guardar(this.ctx.createDynamicsCompressor());
+        lim.threshold.value = -6; lim.knee.value = 4; lim.ratio.value = 12; lim.attack.value = 0.003; lim.release.value = 0.15;
+        ponta = ponta.connect(lim);
+      }
+    }
     ponta.connect(this.saida);
     if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
   }

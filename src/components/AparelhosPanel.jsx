@@ -10,6 +10,7 @@ import { lerAparelhos, salvarAparelhos, voiceCall } from '../services/VoiceCall'
 export default function AparelhosPanel({ onClose }) {
   const [lista, setLista] = useState({ mic: [], fone: [], camera: [] });
   const [escolha, setEscolha] = useState(() => ({ mic: '', fone: '', camera: '', ...lerAparelhos() }));
+  const [ganhoMic, setGanhoMic] = useState(() => Number(lerAparelhos().ganhoMic) || 1);
   const [nivel, setNivel] = useState(0);
   const [erro, setErro] = useState('');
   const [salvo, setSalvo] = useState(false);
@@ -156,6 +157,16 @@ export default function AparelhosPanel({ onClose }) {
           <div className={`h-full transition-[width] duration-75 ${nivel > 0.05 ? 'bg-emerald-500' : 'bg-zinc-600'}`} style={{ width: `${Math.round(nivel * 100)}%` }} />
         </div>
         <p className="text-[10px] text-zinc-500">Fale alguma coisa: a barra verde tem que mexer.</p>
+
+        <label className="block">
+          <span className="flex items-center justify-between text-xs font-bold text-zinc-200">
+            <span>🔊 Volume do meu microfone</span><span className="text-zinc-400">{Math.round(ganhoMic * 100)}%</span>
+          </span>
+          <input type="range" min="0.5" max="3" step="0.1" value={ganhoMic}
+            onChange={(e) => { const v = Number(e.target.value); setGanhoMic(v); voiceCall.setGanhoMic(v); }}
+            className="w-full accent-emerald-500" />
+          <span className="text-[10px] text-zinc-500">Os outros te ouvem baixo? Aumente aqui (vale na hora, para todo mundo).</span>
+        </label>
 
         {podeEscolherFone
           ? <Escolher escolha={escolha} setEscolha={setEscolha} campo="fone" rotulo="🎧 Fone / alto-falante" itens={lista.fone} />
