@@ -276,7 +276,7 @@ const formatError = (error) => error?.message || 'Não foi possível salvar a fi
  *  - Fora da mesa (foraDaMesa): só a ficha completa, numa página (Minhas fichas).
  *    fichaId = ficha salva para editar; sem fichaId = ficha nova.
  */
-export default function CharacterSheet({ roomId, playerId, playerName, onRoll, foraDaMesa = false, fichaId = null, onFechar, onSalvo, abaPedida = null }) {
+export default function CharacterSheet({ roomId, playerId, playerName, onRoll, foraDaMesa = false, fichaId = null, onFechar, onSalvo, abaPedida = null, modo = null }) {
   const [character, setCharacter] = useState(null);
   const [draft, setDraft] = useState(null);
   const [activeTab, setActiveTab] = useState(abaPedida?.aba || 'identidade');
@@ -1690,6 +1690,10 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
     </>
   );
   if (foraDaMesa) return <div className="h-full">{fullSheet}{modalIA}</div>;
+  // 🎯 Aba Perícias (barra da direita): só os testes, com os mesmos números da ficha.
+  if (modo === 'pericias') {
+    return <PainelPericias nome={draft?.name} attributes={attributes} pericias={derivedSkills} nc={Number(draft.level || NC_DEFAULT)} onRoll={onRoll} />;
+  }
 
   return (
     <>
@@ -1704,6 +1708,78 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
         document.body
       )}
     </>
+  );
+}
+
+// ---------------------------------------------------------------------
+// 🎯 Painel de Perícias: rolar qualquer teste com um clique (2d8 + valor).
+// ---------------------------------------------------------------------
+
+function PainelPericias({ nome, attributes, pericias, nc, onRoll }) {
+  const [busca, setBusca] = useState('');
+  const [bonus, setBonus] = useState(0);
+  const [ultimo, setUltimo] = useState(null);
+  const sem = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const filtro = sem(busca.trim());
+  const combina = (label) => !filtro || sem(label).includes(filtro);
+
+  const rolar = async (label, valor) => {
+    const mod = Number(valor || 0) + bonus;
+    const row = await onRoll?.({ label: `Teste de ${label}${bonus ? ` (${bonus > 0 ? '+' : ''}${bonus} do Mestre)` : ''}`, count: 2, sides: 8, modifier: mod });
+    if (row) setUltimo({ label, dados: row.rolls || [], total: row.total });
+  };
+  const sinal = (v) => (Number(v) >= 0 ? `+${v}` : `${v}`);
+
+  return (
+    <div className="flex h-full flex-col overflow-hidden">
+      <div className="space-y-2 border-b border-zinc-800 p-3">
+        <p className="text-xs text-zinc-400">Testes de <span className="font-bold text-zinc-100">{nome || 'seu personagem'}</span>: 2d8 + valor. O resultado vai para o histórico de dados.</p>
+        <input value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="🔎 Procurar perícia (ex.: furtividade)"
+          className="w-full rounded border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-sm text-zinc-100 placeholder:text-zinc-600" />
+        <div className="flex items-center gap-2 text-xs">
+          <span className="text-zinc-400" title="Bônus ou penalidade que o Mestre pediu para este teste">Bônus/penalidade do Mestre:</span>
+          <button type="button" onClick={() => setBonus((b) => b - 1)} className="rounded border border-zinc-700 px-2 font-bold">−</button>
+          <span className={`w-7 text-center font-black ${bonus > 0 ? 'text-emerald-300' : bonus < 0 ? 'text-red-300' : 'text-zinc-300'}`}>{sinal(bonus)}</span>
+          <button type="button" onClick={() => setBonus((b) => b + 1)} className="rounded border border-zinc-700 px-2 font-bold">+</button>
+          {bonus !== 0 && <button type="button" onClick={() => setBonus(0)} className="text-zinc-500 hover:text-white">zerar</button>}
+        </div>
+        {ultimo && (
+          <p className="rounded border border-red-900 bg-red-950/30 px-2 py-1 text-xs">
+            🎲 {ultimo.label}: <span className="text-zinc-400">[{ultimo.dados.join(' + ')}]</span> = <span className="text-lg font-black text-red-200">{ultimo.total}</span>
+          </p>
+        )}
+      </div>
+      <div className="flex-1 space-y-3 overflow-y-auto p-3">
+        {ATTRIBUTES.filter((a) => combina(a.label) || SKILLS.some((sk) => sk.attr === a.key && combina(sk.label))).map((attr) => {
+          const lista = SKILLS.filter((sk) => sk.attr === attr.key && combina(sk.label) && !(sk.unavailableAtNc4 && nc === 4));
+          return (
+            <div key={attr.key}>
+              <button type="button" onClick={() => rolar(attr.label, attributes[attr.key])} title={`Teste de ${attr.label} (o atributo puro): 2d8 ${sinal(attributes[attr.key] || 0)}`}
+                className="mb-1 flex w-full items-center justify-between rounded border border-red-900/70 bg-red-950/30 px-2 py-1.5 text-left text-xs font-black uppercase tracking-wide text-red-200 hover:border-red-500">
+                <span>🎲 {attr.label}</span><span>{sinal(attributes[attr.key] || 0)}</span>
+              </button>
+              <div className="grid grid-cols-1 gap-1">
+                {lista.map((sk) => {
+                  const valor = pericias[sk.key];
+                  const travada = valor === null || valor === undefined;
+                  return (
+                    <button key={sk.key} type="button" disabled={travada} onClick={() => rolar(sk.label, valor)}
+                      title={travada ? 'Perícia treinada: só dá para usar com pelo menos 1 ponto gasto nela.' : `${PERICIA_FAZ[sk.key] || ''} (2d8 ${sinal(valor)})`}
+                      className="flex items-center justify-between gap-2 rounded border border-zinc-800 bg-zinc-950 px-2 py-1 text-left hover:border-red-600 disabled:cursor-not-allowed disabled:opacity-40">
+                      <span className="min-w-0">
+                        <span className="block text-sm font-semibold text-zinc-100">{sk.label}{sk.trained && <span className="ml-1 text-[9px] text-amber-400">TREINADA</span>}</span>
+                        <span className="block truncate text-[10px] text-zinc-500">{travada ? 'Precisa de 1 ponto para usar' : PERICIA_FAZ[sk.key]}</span>
+                      </span>
+                      <span className="shrink-0 text-sm font-black text-red-300">{travada ? '—' : sinal(valor)}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
   );
 }
 

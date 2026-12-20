@@ -397,6 +397,11 @@ export default function Sidebar({
         <CharacterSheet roomId={roomId} playerId={playerId} playerName={playerName} onRoll={performRoll} abaPedida={abaFicha} />
       </FloatWindow>
 
+      <FloatWindow abas={<AbasJanela ativa={abaAtiva} onAbrir={abrirAba} />} open={openWindow === 'pericias'} onClose={() => setOpenWindow(null)}>
+        {/* Só monta quando aberta (a ficha completa já fica montada na aba Ficha). */}
+        {openWindow === 'pericias' && <CharacterSheet roomId={roomId} playerId={playerId} playerName={playerName} onRoll={performRoll} modo="pericias" />}
+      </FloatWindow>
+
       <FloatWindow abas={<AbasJanela ativa={abaAtiva} onAbrir={abrirAba} />} open={openWindow === 'combate'} onClose={() => setOpenWindow(null)}>
         <CombatTracker roomId={roomId} playerId={playerId} isGM={isGM} onRoll={performRoll} />
       </FloatWindow>
@@ -577,6 +582,7 @@ const ABAS_DIREITA = [
   { id: 'ficha', icon: '📋', label: 'Ficha', dica: 'Ficha do personagem' },
   { id: 'jutsus', icon: '🌀', label: 'Jutsus', dica: 'Jutsus e poderes (a ficha aberta em Poderes)' },
   { id: 'combate', icon: '⚔️', label: 'Combate', dica: 'Combate: iniciativa, ordem e turnos' },
+  { id: 'pericias', icon: '🎯', label: 'Perícias', dica: 'Rolar testes de perícia e atributo com um clique' },
   { id: 'dados', icon: '🎲', label: 'Dados', dica: 'Rolar dados e ver o histórico' },
   { id: 'ia', icon: '🤖', label: 'IA', dica: 'Perguntar regras para a IA' },
 ];
