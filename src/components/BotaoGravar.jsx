@@ -5,7 +5,7 @@ import {
   qualquerTelaPasso1, qualquerTelaPasso2, cancelarEscolha, pararGravacao,
   onAjustesGravacao, mudarAjustesGravacao, QUALIDADES, DESTINOS, estadoGravacao,
 } from '../services/Gravacao';
-import { conectarYoutube, desconectarYoutube, onYoutube } from '../services/YouTube';
+import { conectarYoutube, desconectarYoutube, onYoutube, renovarYoutube } from '../services/YouTube';
 
 /** ⚙️ Ajustes da gravação: valem já (até no meio da gravação) e ficam guardados. */
 function AjustesGravacao({ jogadores = null, ehJogador = false }) {
@@ -80,6 +80,8 @@ export default function BotaoGravar({ engineRef, gmId, gmNome, obterLayout, joga
   const [g, setG] = useState({ estado: 'parado' });
   const [menu, setMenu] = useState(false);
   const [ajustesAbertos, setAjustesAbertos] = useState(false);
+  const [ytGrav, setYtGrav] = useState({});
+  useEffect(() => onYoutube(setYtGrav), []);
   const [agora, setAgora] = useState(Date.now());
   const caixaRef = useRef(null);
   const menuRef = useRef(null);
@@ -138,6 +140,13 @@ export default function BotaoGravar({ engineRef, gmId, gmNome, obterLayout, joga
           className="flex items-center gap-1.5 rounded border border-red-600 bg-red-700 px-3 py-1.5 font-bold text-white">
           <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-white" />
           ⏹ Parar e salvar · <span className="tabular-nums">{relogio}</span>
+        </button>
+      )}
+      {g.estado === 'gravando' && ytGrav.precisaRenovar && (
+        <button type="button" onClick={() => renovarYoutube().catch(() => {})}
+          title="O login do Google vale ~1 hora. O vídeo continua gravando; o envio volta assim que renovar."
+          className="absolute right-0 top-full z-50 mt-9 animate-pulse whitespace-nowrap rounded border border-amber-500 bg-amber-600 px-3 py-1.5 text-xs font-black text-black">
+          🔑 Renovar login do YouTube
         </button>
       )}
       {g.estado === 'gravando' && g.modo === 'live' && (

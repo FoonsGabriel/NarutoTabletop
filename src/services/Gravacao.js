@@ -240,7 +240,9 @@ async function comecar({ arquivo, modo, video, audio, aviso = '', aoParar }) {
   const relogioYt = youtube ? setInterval(() => {
     if (estado.estado !== 'gravando') return;
     const e = youtube.erro();
-    mudar({ aviso: e ? `⚠️ YouTube: ${e.message}` : `📺 YouTube: ${youtube.enviadoMB()} MB enviados${youtube.naFilaMB() > 16 ? ` (${youtube.naFilaMB()} MB esperando — internet lenta)` : ''}` });
+    mudar({ aviso: e ? `⚠️ YouTube: ${e.message}`
+      : estadoYoutube().precisaRenovar ? `🔑 O login do YouTube venceu: clique em "Renovar" (o vídeo continua gravando, ${youtube.naFilaMB()} MB esperando).`
+        : `📺 YouTube: ${youtube.enviadoMB()} MB enviados${youtube.naFilaMB() > 16 ? ` (${youtube.naFilaMB()} MB esperando — internet lenta)` : ''}` });
   }, 10_000) : null;
 
   let terminou = false;

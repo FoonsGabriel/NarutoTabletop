@@ -26,7 +26,10 @@ let pendente = null; // { resolve, reject }
 const ouvintes = new Set();
 const avisar = () => ouvintes.forEach((fn) => fn(estadoYoutube()));
 
-export const estadoYoutube = () => ({ configurado: youtubeConfigurado(), conectado: Boolean(token) && Date.now() < expiraEm });
+// precisaRenovar: o login está vencendo e o Chrome bloqueou a renovação automática (janelinha sem clique).
+// O envio PAUSA (nada se perde: os pedaços ficam guardados) até alguém clicar em "Renovar".
+let precisaRenovar = false;
+export const estadoYoutube = () => ({ configurado: youtubeConfigurado(), conectado: Boolean(token) && Date.now() < expiraEm, precisaRenovar });
 export function onYoutube(fn) { ouvintes.add(fn); fn(estadoYoutube()); return () => ouvintes.delete(fn); }
 
 function carregarGoogle() {
@@ -56,6 +59,7 @@ export async function conectarYoutube({ silencioso = false } = {}) {
         } else if (resp?.access_token) {
           token = resp.access_token;
           expiraEm = Date.now() + (Number(resp.expires_in || 3600) - 60) * 1000;
+          precisaRenovar = false;
           avisar();
           p?.resolve(token);
         } else p?.reject(new Error(resp?.error_description || resp?.error || 'Login do Google cancelado.'));
@@ -76,8 +80,17 @@ export function desconectarYoutube() {
 
 async function tokenValido() {
   if (token && Date.now() < expiraEm - 5 * 60 * 1000) return token;
-  return conectarYoutube({ silencioso: true }); // a gravação pode durar horas: o login vale ~1 h
+  // A gravação pode durar horas e o login vale ~1 h: tenta renovar sem perguntar.
+  try { return await conectarYoutube({ silencioso: true }); } catch { /* bloqueado: precisa de um clique */ }
+  if (!precisaRenovar) { precisaRenovar = true; avisar(); }
+  if (token && Date.now() < expiraEm) return token; // o login antigo ainda vale uns minutos
+  // Venceu: espera o clique em "Renovar" (o vídeo continua gravando; os pedaços ficam na fila).
+  while (!(token && Date.now() < expiraEm)) await new Promise((r) => setTimeout(r, 2000));
+  return token;
 }
+
+/** Clique do botão "🔑 Renovar login do YouTube" (precisa ser clique: o Chrome exige). */
+export function renovarYoutube() { return conectarYoutube({ silencioso: true }); }
 
 const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -118,6 +131,7 @@ export async function criarEnvioYoutube({ titulo, descricao = '', privacidade = 
   let fechando = false;
   let erroFinal = null;
   let resultado = null;
+  let concluido = false; // o último pedaço já foi aceito: não manda mais nada
   let trabalhando = null;
 
   const mandar = async (blob, ultimo) => {
@@ -133,7 +147,7 @@ export async function criarEnvioYoutube({ titulo, descricao = '', privacidade = 
         });
         if (r.status === 308 || r.ok) {
           enviado += blob.size;
-          if (r.ok) resultado = await r.json().catch(() => ({}));
+          if (r.ok) { resultado = await r.json().catch(() => ({})); concluido = true; }
           return;
         }
         if (r.status >= 400 && r.status < 500 && r.status !== 408 && r.status !== 429) {
@@ -160,8 +174,8 @@ export async function criarEnvioYoutube({ titulo, descricao = '', privacidade = 
 
   const trabalhar = async () => {
     try {
-      while (naFila >= PEDACO) await mandar(tirar(PEDACO), false);
-      if (fechando) await mandar(tirar(naFila), true);
+      while (naFila >= PEDACO && !concluido) await mandar(tirar(PEDACO), false);
+      if (fechando && !concluido) await mandar(tirar(naFila), true);
     } catch (e) { erroFinal = e; }
     trabalhando = null;
   };
@@ -179,7 +193,7 @@ export async function criarEnvioYoutube({ titulo, descricao = '', privacidade = 
     async finalizar() {
       fechando = true;
       while (trabalhando) await trabalhando; // espera o pedaço em andamento
-      if (!erroFinal) await acordar();
+      if (!erroFinal && !concluido) await acordar();
       if (erroFinal) throw erroFinal;
       const id = resultado?.id;
       return { id, url: id ? `https://youtu.be/${id}` : '' };
