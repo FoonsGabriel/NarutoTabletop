@@ -48,4 +48,11 @@ export const GALERIA_NPCS = [
   { arquivo: 'Npc-Aluna-De-Cabelo-Vinho.png', nome: 'Aluna de Cabelo Vinho', form: { type: 'capanga', style: 'taijutsu' }, altura: 1.8 },
   { arquivo: 'Npc-Aluno-Da-Jaqueta-Azul.png', nome: 'Aluno da Jaqueta Azul', form: { type: 'capanga', style: 'taijutsu' }, altura: 1.8 },
   { arquivo: 'Npc-Aluna-Do-Colete.png', nome: 'Aluna do Colete', form: { type: 'capanga', style: 'taijutsu' }, altura: 1.8 },
+  { arquivo: 'Npc-Jounin-Ruiva-Da-Espada.png', nome: 'Jounin Ruiva da Espada', form: { type: 'inimigo', style: 'taijutsu' }, altura: 2.1 },
+  { arquivo: 'Npc-Jounin-Da-Capa-De-Chamas.png', nome: 'Jounin da Capa de Chamas', form: { type: 'inimigo', style: 'ninjutsu' }, altura: 2.3 },
+  { arquivo: 'Npc-Cao-Do-Lenco-Preto.png', nome: 'Cão do Lenço Preto', form: { type: 'criatura', species: 'caes' }, altura: 1.5 },
+  { arquivo: 'Npc-Senhora-Do-Pingente-De-Macaco.png', nome: 'Senhora do Pingente de Macaco', form: { type: 'capanga', style: 'taijutsu' }, altura: 2.1 },
+  { arquivo: 'Npc-Homem-Do-Avental.png', nome: 'Homem do Avental', form: { type: 'capanga', style: 'taijutsu' }, altura: 2.2 },
+  { arquivo: 'Npc-Ancia-Do-Coque.png', nome: 'Anciã do Coque', form: { type: 'capanga', style: 'taijutsu' }, altura: 2.0 },
+  { arquivo: 'Npc-Anciao-De-Cabelo-Longo.png', nome: 'Ancião de Cabelo Longo', form: { type: 'capanga', style: 'taijutsu' }, altura: 2.2 },
 ];
