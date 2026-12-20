@@ -36,7 +36,8 @@ import { figureFor } from '../data/Aparencias';
 import { baseDeCombate } from '../services/Attack';
 import { ELEMENTOS, PODERES_VERSATEIS, efeitosDoPoder, findEfeito, nomeVersatil, usaEfeitos, validarEfeitos, validarVersatilidade } from '../data/Efeitos';
 import { APTIDOES_CLAS, PODERES_CLAS, PODERES_HIJUTSU, TECNICAS_PODERES } from '../data/Clas';
-import { spawnPoints } from '../../../canvas/Spawn';
+import { getEngine, spawnPoints } from '../../../canvas/Spawn';
+import { estadoGravacao, onGravacao } from '../../../services/Gravacao';
 import ArteArma from './ArteArma.jsx';
 import { uid } from '../../../services/Uid';
 import { CLAS_E_HIJUTSUS, GRADUACOES, TODOS_CLAS, VILAS } from '../data/Ficha';
@@ -300,6 +301,15 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
   const [figureDraft, setFigureDraft] = useState({}); // aparência de corpo inteiro (ainda não aplicada)
   const [savingFigure, setSavingFigure] = useState(false);
   const [expanded, setExpanded] = useState(false); // ficha completa sobreposta ao tabuleiro
+  // Ficha completa cobre a tela: pausa o desenho do mapa por trás (deixa a ficha e os 📖 catálogos leves).
+  // Gravando, não pausa (o vídeo congelaria).
+  useEffect(() => {
+    if (!(expanded || foraDaMesa)) return undefined;
+    const aplicar = (g) => getEngine()?.pausarDesenho?.('ficha', g?.estado !== 'gravando');
+    aplicar(estadoGravacao());
+    const sair = onGravacao(aplicar);
+    return () => { sair?.(); getEngine()?.pausarDesenho?.('ficha', false); };
+  }, [expanded, foraDaMesa]);
   // Painel da direita: Jutsus abre a ficha completa já em Poderes (onde ficam as técnicas).
   useEffect(() => {
     if (!abaPedida?.aba) return;
@@ -1670,7 +1680,7 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
       {compactSheet}
       {modalIA && createPortal(modalIA, document.body)}
       {expanded && createPortal(
-        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 p-2 backdrop-blur-sm sm:p-6" onMouseDown={(event) => { if (event.target === event.currentTarget) setExpanded(false); }}>
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/85 p-2 sm:p-6" onMouseDown={(event) => { if (event.target === event.currentTarget) setExpanded(false); }}>
           <div className="h-full w-full max-w-4xl overflow-hidden rounded-lg border border-zinc-700 shadow-2xl">
             {fullSheet}
           </div>

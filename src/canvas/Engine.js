@@ -763,6 +763,18 @@ export class CanvasEngine {
   // Modo leve (salvo no aparelho, não na sala)
   // ---------------------------------------------------------------
 
+  /**
+   * Pausa o desenho do mapa enquanto algo cobre a tela inteira (ex.: ficha completa aberta).
+   * Sem isso o mapa continua animando por trás e deixa a ficha e os catálogos pesados.
+   * Vários motivos podem pausar ao mesmo tempo; volta quando não sobrar nenhum.
+   */
+  pausarDesenho(motivo, ligado) {
+    this.pausas = this.pausas || new Set();
+    if (ligado) this.pausas.add(motivo); else this.pausas.delete(motivo);
+    if (!this.app?.ticker) return;
+    if (this.pausas.size) this.app.ticker.stop(); else this.app.ticker.start();
+  }
+
   setLowPower(on) {
     this.lowPower = Boolean(on);
     try { window.localStorage.setItem('vtt_modo_leve', this.lowPower ? '1' : '0'); } catch { /* sem localStorage */ }
