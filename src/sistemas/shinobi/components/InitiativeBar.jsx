@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { passarTurno, sortCombatants } from '../services/Combat';
 import AvisoTurno from '../../../components/AvisoTurno';
+import { useTokensOcultos } from '../../../services/Ocultos';
 import { definirExigirMaos } from '../services/Maos';
 
 /**
@@ -15,6 +16,7 @@ export default function InitiativeBar({ combatants, combatState, engineRef, room
   const [, setTick] = useState(0);
   const [aviso, setAviso] = useState(0); // muda para mostrar o "Seu turno!"
   const [passando, setPassando] = useState(false);
+  const ocultos = useTokensOcultos(); // NPC oculto: jogador não vê na fila
   const [registro, setRegistro] = useState([]); // (Mestre) o que os modos ativos fizeram no início do turno
   const caixa = useRef(null);
 
@@ -111,6 +113,8 @@ export default function InitiativeBar({ combatants, combatState, engineRef, room
           <span className="titulo-shinobi shrink-0 text-sm text-red-400 md:hidden">R{combatState.round || 1}</span>
           <div className="flex min-w-0 items-start gap-1.5 overflow-x-auto px-1 pb-0.5 pt-1">
             {ordered.map((combatant, index) => {
+              const oculto = ocultos.has(combatant.token_id);
+              if (oculto && !isGM) return null;
               const character = engine?.characters[combatant.character_id];
               const token = engine?.tokens[combatant.token_id];
               // Imagem + reserva por baixo (se a principal não carregar, aparece a reserva).
@@ -132,8 +136,8 @@ export default function InitiativeBar({ combatants, combatState, engineRef, room
                   key={combatant.id}
                   type="button"
                   onClick={() => focus(combatant)}
-                  title={`${index + 1}. ${name} · iniciativa ${combatant.initiative}${hpMax ? ` · VIT ${hp}/${hpMax}` : ''}`}
-                  className={`flex w-10 shrink-0 flex-col items-center gap-0.5 md:w-12 ${done || down ? 'opacity-45' : ''}`}
+                  title={`${isGM ? index + 1 : ordered.slice(0, index + 1).filter((c) => !ocultos.has(c.token_id)).length}. ${name}${oculto ? ' · 👻 oculto para os jogadores' : ''} · iniciativa ${combatant.initiative}${hpMax ? ` · VIT ${hp}/${hpMax}` : ''}`}
+                  className={`flex w-10 shrink-0 flex-col items-center gap-0.5 md:w-12 ${done || down || oculto ? 'opacity-45' : ''}`}
                 >
                   <span className={`relative block rounded-full transition-transform ${isNow ? 'scale-110' : ''}`}>
                     <span
@@ -148,6 +152,7 @@ export default function InitiativeBar({ combatants, combatState, engineRef, room
                       </span>
                     )}
                     {down && <span className="absolute inset-0 flex items-center justify-center text-base">💀</span>}
+                    {oculto && !down && <span className="absolute -left-1 -top-1 text-xs" title="Oculto para os jogadores">👻</span>}
                     {invocadas.length > 0 && (
                       <span className="absolute -right-1.5 -top-1 flex" title={`Invocação no turno dele: ${invocadas.map(({ c }) => c.name).join(', ')}`}>
                         {invocadas.map(({ t, c }) => {

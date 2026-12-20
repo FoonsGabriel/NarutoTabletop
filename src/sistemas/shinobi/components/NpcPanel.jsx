@@ -225,7 +225,7 @@ export default function NpcPanel({ roomId }) {
       height: 1,
       rotation: 0,
       layer: 'token',
-      is_hidden: false,
+      is_hidden: true, // NPC novo nasce oculto: o Mestre revela quando quiser
       is_clone: false,
       sprite: withActiveMap(figureFor(template)), // corpo inteiro do modelo (preso ao mapa em uso)
     }));

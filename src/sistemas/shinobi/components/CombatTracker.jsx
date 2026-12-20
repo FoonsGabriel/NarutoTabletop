@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { supabase } from '../../../services/supabase/client';
 import { getEngine } from '../../../canvas/Spawn';
+import { useTokensOcultos } from '../../../services/Ocultos';
 import {
   ACTION_TYPES,
   actionsForRound,
@@ -36,6 +37,10 @@ export default function CombatTracker({ roomId, playerId, isGM = false, onRoll }
   const [npcBonus, setNpcBonus] = useState(0);
 
   const ordered = useMemo(() => sortCombatants(combatants), [combatants]);
+  // NPC oculto pelo Mestre: some da fila para os jogadores até ser revelado.
+  const ocultos = useTokensOcultos();
+  const estaOculto = (c) => Boolean(c?.token_id && ocultos.has(c.token_id));
+  const fila = isGM ? ordered : ordered.filter((c) => !estaOculto(c));
   const currentIndex = ordered.findIndex((c) => c.id === combat.turn);
   const current = currentIndex >= 0 ? ordered[currentIndex] : null;
   const myEntry = myCharacter ? combatants.find((c) => c.character_id === myCharacter.id) : null;
@@ -231,7 +236,7 @@ export default function CombatTracker({ roomId, playerId, isGM = false, onRoll }
     setBusy(true);
     for (const { token, character } of entries) {
       const bonus = initiativeBonus(character);
-      const roll = await onRoll?.({ label: `Iniciativa · ${character.name}`, count: 1, sides: 8, modifier: bonus });
+      const roll = await onRoll?.({ label: `Iniciativa · ${character.name}`, count: 1, sides: 8, modifier: bonus, secreto: Boolean(token.is_hidden) });
       if (!roll) continue;
       const { error } = await supabase.from('room_combat').insert({
         room_id: roomId,
@@ -337,7 +342,7 @@ export default function CombatTracker({ roomId, playerId, isGM = false, onRoll }
           {current && (
             <div className="text-right">
               <p className="text-[10px] uppercase text-zinc-500">Vez de</p>
-              <p className="max-w-36 truncate text-sm font-black text-amber-300">{current.character_name}</p>
+              <p className="max-w-36 truncate text-sm font-black text-amber-300">{!isGM && estaOculto(current) ? '???' : current.character_name}</p>
             </div>
           )}
         </div>
@@ -388,9 +393,9 @@ export default function CombatTracker({ roomId, playerId, isGM = false, onRoll }
 
       {/* Fila de turnos */}
       <div className="flex-1 space-y-1.5 overflow-y-auto p-3">
-        {ordered.length === 0 && <p className="text-center text-xs text-zinc-500">Aguardando as rolagens de iniciativa…</p>}
+        {fila.length === 0 && <p className="text-center text-xs text-zinc-500">Aguardando as rolagens de iniciativa…</p>}
 
-        {ordered.map((combatant, index) => {
+        {fila.map((combatant, index) => {
           const isCurrent = combatant.id === combat.turn;
           const isMine = myCharacter && combatant.character_id === myCharacter.id;
           const hideValue = combatant.is_npc && !isGM; // jogadores não veem a iniciativa dos NPCs
@@ -408,6 +413,7 @@ export default function CombatTracker({ roomId, playerId, isGM = false, onRoll }
                 <p className="truncate font-bold text-zinc-100">
                   {combatant.character_name}
                   {combatant.is_npc && <span className="ml-1 rounded bg-zinc-800 px-1 text-[9px] font-bold text-zinc-400">NPC</span>}
+                  {isGM && estaOculto(combatant) && <span className="ml-1 rounded bg-violet-950 px-1 text-[9px] font-bold text-violet-300" title="Os jogadores não veem este NPC">👻 oculto</span>}
                 </p>
                 {!hideValue && <p className="text-[10px] text-zinc-500">precisão +{combatant.init_bonus ?? 0}</p>}
               </div>

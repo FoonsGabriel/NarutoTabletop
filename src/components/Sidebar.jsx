@@ -205,9 +205,9 @@ export default function Sidebar({
    * Rolagem central: usada pelo painel de dados e pela ficha.
    * Anima na tela, salva no histórico (room_rolls) e respeita o modo secreto do Mestre.
    */
-  const performRoll = useCallback(async ({ label, count, sides, modifier: mod = 0 }) => {
+  const performRoll = useCallback(async ({ label, count, sides, modifier: mod = 0, secreto = false }) => {
     const dice = rollDice(count, sides);
-    const isSecret = isGM && gmSecret;
+    const isSecret = isGM && (gmSecret || secreto); // secreto: ex. iniciativa de NPC oculto
     const row = buildRollRow({ roomId, playerId, playerName, label, sides, dice, modifier: mod, isSecret });
 
     onTriggerRoll?.({

@@ -21,6 +21,10 @@ export default function TokenCard({ tokenData, engineRef, isGM, playerId, player
   }, []);
 
   const engine = engineRef.current;
+  const atual = engine?.tokenRows?.[tokenData.id] || tokenData;
+  // NPC que o Mestre escondeu: o jogador não vê nem o card.
+  if (!isGM && atual.is_hidden) return null;
+  const botaoOculto = isGM && atual.sprite?.mode !== 'prop' ? <BotaoOculto token={atual} engine={engine} /> : null;
   // Clone (págs. 76 e 123): mostra o card do dono, igualzinho — não dá para saber quem é o clone.
   const clone = tokenData.sprite?.clone || null;
   const character = engine?.characters?.[tokenData.character_id || clone?.dono] || null;
@@ -28,7 +32,7 @@ export default function TokenCard({ tokenData, engineRef, isGM, playerId, player
 
   if (!character) {
     return (
-      <CardShell onClose={onClose} image={image} title={tokenData.name || 'Token'} subtitle="Sem ficha vinculada" />
+      <CardShell onClose={onClose} image={image} title={tokenData.name || 'Token'} subtitle="Sem ficha vinculada">{botaoOculto}</CardShell>
     );
   }
 
@@ -58,6 +62,7 @@ export default function TokenCard({ tokenData, engineRef, isGM, playerId, player
         </div>
       )}
     >
+      {botaoOculto}
       {canSee('show_hp') && <Bar label="Vitalidade" now={hp} max={hpMax} color="bg-emerald-500" />}
       {canSee('show_chakra') && ckMax > 0 && <Bar label="Chakra" now={ck} max={ckMax} color="bg-sky-500" />}
 
@@ -81,6 +86,26 @@ export default function TokenCard({ tokenData, engineRef, isGM, playerId, player
       {!(souClone && (isGM || isOwner)) && <CondicoesPanel character={character} engineRef={engineRef} roomId={roomId} isGM={isGM} canAct={seeDetails || Boolean(playerId)} playerName={playerName} playerId={playerId} />}
       {hp <= 0 && <p className="mt-1 text-[11px] font-bold text-red-400">{hp === 0 ? 'Fora de combate' : hp <= -21 ? 'Morto' : hp <= -11 ? 'Morrendo' : 'Inconsciente'}</p>}
     </CardShell>
+  );
+}
+
+/** Mestre: mostra ou esconde o token para os jogadores (NPC oculto). */
+function BotaoOculto({ token, engine }) {
+  const [salvando, setSalvando] = useState(false);
+  const oculto = Boolean(token.is_hidden);
+  const alternar = async () => {
+    setSalvando(true);
+    const { data, error } = await supabase.from('map_tokens').update({ is_hidden: !oculto }).eq('id', token.id).select('*').single();
+    setSalvando(false);
+    if (error) { alert('Não deu para mudar: ' + error.message); return; }
+    engine?.upsertToken(data);
+  };
+  return (
+    <button type="button" onClick={alternar} disabled={salvando}
+      className={`mb-1.5 w-full rounded border px-2 py-1 text-[11px] font-bold disabled:opacity-50 ${oculto ? 'border-violet-700 bg-violet-950/60 text-violet-200 hover:bg-violet-900/60' : 'border-zinc-700 bg-zinc-900 text-zinc-300 hover:border-violet-600'}`}
+      title={oculto ? 'Os jogadores NÃO veem este token. Clique para revelar.' : 'Todos veem este token. Clique para esconder dos jogadores.'}>
+      {oculto ? '👻 Oculto para os jogadores · Revelar' : '👁 Visível para todos · Ocultar'}
+    </button>
   );
 }
 

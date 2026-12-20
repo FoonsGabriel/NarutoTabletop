@@ -390,9 +390,12 @@ export class CanvasEngine {
 
   upsertToken(tokenData) {
     if (!this.viewport || !tokenData?.id) return;
+    const eraOculto = Boolean(this.tokenRows[tokenData.id]?.is_hidden);
     this.tokenRows[tokenData.id] = tokenData;
+    if (eraOculto !== Boolean(tokenData.is_hidden)) window.dispatchEvent(new CustomEvent('vtt:ocultos'));
 
-    if (!this.onActiveMap(tokenData)) {
+    // Fora do mapa em uso, ou NPC oculto pelo Mestre (jogador não recebe nada).
+    if (!this.onActiveMap(tokenData) || (tokenData.is_hidden && !this.isGM)) {
       this.destroyTokenVisual(tokenData.id);
       return;
     }
@@ -433,7 +436,9 @@ export class CanvasEngine {
   }
 
   removeToken(tokenId) {
+    const eraOculto = Boolean(this.tokenRows[tokenId]?.is_hidden);
     delete this.tokenRows[tokenId];
+    if (eraOculto) window.dispatchEvent(new CustomEvent('vtt:ocultos'));
     this.destroyTokenVisual(tokenId);
   }
 
@@ -910,7 +915,9 @@ export class CanvasEngine {
 
   setHud(settings, isGM = this.isGM) {
     this.hudSettings = { ...this.hudSettings, ...(settings || {}) };
+    const mudouMestre = this.isGM !== isGM;
     this.isGM = isGM;
+    if (mudouMestre) Object.values(this.tokenRows).forEach((row) => row.is_hidden && this.upsertToken(row));
     Object.values(this.tokens).forEach((token) => {
       token.refreshHud();
       // Marcador de efeito solto: só o Mestre vê.

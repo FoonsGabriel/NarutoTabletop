@@ -868,7 +868,7 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
       height: 1,
       rotation: 0,
       layer: 'token',
-      is_hidden: false,
+      is_hidden: Boolean(character.is_npc && isGM), // NPC nasce oculto (o Mestre revela)
       is_clone: false,
       sprite: figureFor(character), // corpo inteiro da ficha, ou o Genin padrão
     });

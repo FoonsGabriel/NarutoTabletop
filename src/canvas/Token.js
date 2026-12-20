@@ -191,6 +191,8 @@ export class Token {
 
   /** (Re)carrega a imagem só quando algo visual mudou. */
   applyVisual() {
+    // NPC oculto: só o Mestre recebe o token, e vê ele meio transparente.
+    this.container.alpha = this.data.is_hidden ? 0.4 : 1;
     const s = this.sprite;
     const key = JSON.stringify([this.mode, s.url, s.builtin, s.heightCells, s.facing, this.data.image_url, this.sizeScale, this.semImagem]);
     if (key === this.visualKey) return;
