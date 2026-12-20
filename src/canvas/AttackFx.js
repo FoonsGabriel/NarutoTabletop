@@ -28,6 +28,22 @@ export const PALETAS = {
   rasengan: { core: 0xf0faff, glow: 0x3aa0ff, parts: [0x7fc8ff, 0xd6f0ff, 0x2f7fff, 0xffffff], add: true, size: 1.1, swirl: true },
   impacto: { core: 0xffffff, glow: 0xffb347, parts: [0xffffff, 0xffd27a, 0xff9a3c], add: true, size: 0.7 },
   poeira: { core: 0xd8c3a0, glow: 0x8a6a45, parts: [0xb89a72, 0x8a6a45, 0xd8c3a0], add: false, size: 0.9, gravity: 0.2 },
+  // Poderes de clã e Hijutsus (cada um com a sua cor, para não virar o chakra genérico).
+  kujaku: { core: 0xffe6ff, glow: 0xa21caf, parts: [0xc026d3, 0x7c3aed, 0xf0abfc, 0xfde68a], add: true, size: 0.9, swirl: true }, // penas roxas de Hoshigakure
+  gelo: { core: 0xffffff, glow: 0x7dd3fc, parts: [0xe0f2fe, 0xbae6fd, 0xffffff], add: true, size: 0.8, gravity: 0.15 },
+  lava: { core: 0xffe08a, glow: 0xdc2626, parts: [0xb91c1c, 0xf97316, 0x451a03], add: false, size: 1.2, gravity: 0.5 },
+  vapor: { core: 0xffffff, glow: 0xcbd5e1, parts: [0xf1f5f9, 0xe2e8f0, 0xfecaca], add: true, size: 1.2, swirl: true },
+  tempestade: { core: 0xffffff, glow: 0x38bdf8, parts: [0x93c5fd, 0xfef08a, 0x1e3a8a], add: true, size: 0.9 },
+  calor: { core: 0xfffbeb, glow: 0xf59e0b, parts: [0xfde68a, 0xfb923c, 0xffffff], add: true, size: 1 },
+  cristal: { core: 0xffffff, glow: 0xf472b6, parts: [0xfbcfe8, 0xe9d5ff, 0xffffff], add: true, size: 0.7 },
+  papel: { core: 0xffffff, glow: 0xe7e5e4, parts: [0xfafaf9, 0xe7e5e4, 0xd6d3d1], add: false, size: 0.7, swirl: true },
+  veneno: { core: 0xe9d5ff, glow: 0x7e22ce, parts: [0x9333ea, 0x65a30d, 0x581c87], add: false, size: 0.9, gravity: 0.1 },
+  tinta: { core: 0x52525b, glow: 0x18181b, parts: [0x09090b, 0x27272a, 0x3f3f46], add: false, size: 0.8 },
+  som: { core: 0xffffff, glow: 0xa5b4fc, parts: [0xe0e7ff, 0xc7d2fe, 0xffffff], add: true, size: 0.6 },
+  argila: { core: 0xfff7ed, glow: 0xfb923c, parts: [0xfed7aa, 0xf97316, 0xffffff], add: true, size: 1.1 },
+  teia: { core: 0xffffff, glow: 0xe5e7eb, parts: [0xffffff, 0xf3f4f6, 0xd1d5db], add: false, size: 0.5 },
+  cobra: { core: 0xd9f99d, glow: 0x4d7c0f, parts: [0x365314, 0x65a30d, 0xa3e635], add: false, size: 0.7 },
+  senjutsu: { core: 0xfef9c3, glow: 0xea580c, parts: [0xfdba74, 0x84cc16, 0xfde047], add: true, size: 1 },
 };
 
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -798,6 +814,9 @@ export function fxFor({ poderId = null, efeitoId = null, ataque = null, tipo = '
   const element = {
     katon: 'katon', suiton: 'suiton', fuuton: 'fuuton', raiton: 'raiton', doton: 'doton', mokuton: 'mokuton',
     kikai_ninpou: 'insetos', kikaichuu: 'insetos', jiton_satetsu: 'satetsu', jiton_sakin: 'sakin', ninpou: 'chakra',
+    kujaku_myoho: 'kujaku', hyouton: 'gelo', youton: 'lava', futton: 'vapor', ranton: 'tempestade', shakuton: 'calor',
+    shouton: 'cristal', kami_ninpou: 'papel', dokujutsu: 'veneno', sumi_ninpou: 'tinta', ototon: 'som',
+    kibaku_nendo: 'argila', kumo_ninpou: 'teia', hebi_ninpou: 'cobra', senninka: 'senjutsu', nintaijutsu: 'impacto',
   }[poderId] || 'chakra';
   let shape = 'projetil';
   if (efeitoId === 'raio' || efeitoId === 'selar_chakra' || efeitoId === 'ricochete') shape = 'raio';
@@ -806,6 +825,7 @@ export function fxFor({ poderId = null, efeitoId = null, ataque = null, tipo = '
   else if (ataque === 'area') shape = 'cone';
   else if (efeitoId === 'lamina_de_raios') shape = 'corte_jutsu';
   else if (element === 'insetos') shape = 'enxame';
+  else if (element === 'som') shape = 'nova'; // onda sonora sai de quem usou
   else if (element === 'raiton' && efeitoId !== 'orbe') shape = 'raio';
   return { element, shape };
 }

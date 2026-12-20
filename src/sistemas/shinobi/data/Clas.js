@@ -544,7 +544,8 @@ export const PODERES_HIJUTSU = [
 export const TECNICAS_MOKUTON = [
   tec(1, 'Aikagi (Chave Mestra)', 'padrao', 1, 'Cria uma chave de madeira que abre qualquer fechadura.'),
   tec(1, 'Moku Bunshin (clone de madeira)', 'padrao', 1, 'Clone resistente (1/5 da sua Vit), fala por telepatia e se funde com árvores (Imergir Nv 2 grátis). 1 de chakra por clone. Pré-req.: Clone.'),
-  tec(2, 'Daijurin no Jutsu', 'padrao', 'nivel', 'Estacas de madeira em linha até o alvo, com as regras do efeito Raio.'),
+  // Regras do efeito Raio (pág. 96): ataque à distância (CD), dano 2 × nível, não dá para Bloquear.
+  tec(2, 'Daijurin no Jutsu', 'padrao', 'nivel', 'Estacas de madeira em linha até o alvo, com as regras do efeito Raio: dano 2 × nível e não dá para Bloquear.', { ataque: 'alvo', alcance: 'comum', dano: '2n', semBloqueio: true, regras: 'raio' }),
   tec(2, 'Soushinki (semente transmissora)', 'parcial', 2, 'O clone vira sementes rastreadoras (regras da aptidão Sensor só para quem carrega a semente). Pré-req.: Moku Bunshin.', { alcance: 'toque' }),
   tec(3, 'Mokujōheki (Parede de Madeira)', 'movimento', 'nivel', 'Barreira de madeira na defesa (teste de LM), metade do tamanho comum, regras do efeito Barreira.'),
   tec(6, 'Shichūrō no Jutsu', 'padrao', 'nivel', 'Prisão de quatro pilares (regras do efeito Barreira).'),

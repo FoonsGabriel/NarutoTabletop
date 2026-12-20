@@ -20,6 +20,17 @@ const COR_ELEMENTO = [
   [/iryou|cura|medic/, 0x4ade80],
   [/kikai|inseto/, 0x27272a],
   [/kujaku|pavao|pavão/, 0xa855f7],
+  [/futton|vapor/, 0xe2e8f0],
+  [/ranton|tempestade/, 0x38bdf8],
+  [/shouton|cristal/, 0xf472b6],
+  [/kami|papel/, 0xfafaf9],
+  [/doku|veneno/, 0x9333ea],
+  [/sumi|tinta/, 0x18181b],
+  [/ototon|som\b/, 0xa5b4fc],
+  [/nendo|argila/, 0xfb923c],
+  [/kumo|aranha|teia/, 0xe5e7eb],
+  [/hebi|cobra/, 0x65a30d],
+  [/sennin|senjutsu/, 0xea580c],
 ];
 
 /** Cor do elemento pelo nome do poder/técnica (padrão: chakra azul). */
