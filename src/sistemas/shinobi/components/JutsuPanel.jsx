@@ -800,7 +800,7 @@ export default function JutsuPanel({
     await playAnim?.({
       from: actorTokenId,
       to: outcomes.map((o) => o.targetTokenId),
-      ...fxFor({ poderId: jutsu.poderId, efeitoId: jutsu.efeito.id, ataque: jutsu.efeito.ataque, elemento: jutsu.elemento }),
+      ...fxFor({ poderId: jutsu.poderId, efeitoId: jutsu.efeito.regras || jutsu.efeito.id, ataque: jutsu.efeito.ataque, elemento: jutsu.elemento }),
       hit: outcomes.map((o) => o.hit),
     });
 
@@ -1020,6 +1020,16 @@ export default function JutsuPanel({
           {jutsu.efeito.area && <Stat label="Área" value={`${params.tamanhoM} m`} sub={jutsu.efeito.area} />}
         </div>
         {modo?.avisos.map((a) => <p key={a} className="text-[11px] font-bold text-amber-300">⚠ {a}</p>)}
+        {/* Aviso ANTES de clicar: quem nunca leu o sistema entende por que não dá. */}
+        {strict && !actionsOk(jutsu.efeito) && (
+          <p className="rounded border border-red-900 bg-red-950/50 px-2 py-1.5 text-[11px] font-bold text-red-200">
+            ⛔ Não dá neste turno: este jutsu usa a ação {acoesUsadas(jutsu.efeito).map((x) => ACTION_TYPES[x]?.label || x).join(' + ')}
+            {acoesUsadas(jutsu.efeito).includes('completa') ? ' (Completa = Padrão + Movimento juntos, sem ter gasto nenhuma das duas)' : ''}, e você já gastou. Use no próximo turno.
+          </p>
+        )}
+        {strict && params.custo > chakra && (
+          <p className="rounded border border-red-900 bg-red-950/50 px-2 py-1.5 text-[11px] font-bold text-red-200">⛔ Chakra insuficiente: precisa de {params.custo}, você tem {chakra}.</p>
+        )}
 
         {jutsu.efeito.cura ? (
           <div className="space-y-1">

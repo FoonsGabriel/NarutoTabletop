@@ -31,7 +31,7 @@ import {
   aptitudeNames,
   validateAptitudes,
 } from '../data/Aptidoes';
-import { ARMAS, ARMADURAS, GRUPOS_DE_ARMA, METROS_POR_BLOCO, findArmor, resolveWeapon, attackModes, damageGrade, finalDamage, defenses as computeDefenses } from '../data/Armas';
+import { ARMAS, ARMADURAS, GRUPOS_DE_ARMA, METROS_POR_BLOCO, findArmor, isProficient, resolveWeapon, attackModes, damageGrade, finalDamage, defenses as computeDefenses } from '../data/Armas';
 import { figureFor } from '../data/Aparencias';
 import { baseDeCombate } from '../services/Attack';
 import { ELEMENTOS, PODERES_VERSATEIS, efeitosDoPoder, findEfeito, nomeVersatil, usaEfeitos, validarEfeitos, validarVersatilidade } from '../data/Efeitos';
@@ -1413,6 +1413,18 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
             attackContext={attackContext}
             isGM={isGM}
             onChange={updateEquipment}
+            ryo={Number(draft?.ryo ?? 0)}
+            inventario={Array.isArray(data.inventario) ? data.inventario : []}
+            onComprar={(item) => {
+              const ryo = Number(draft?.ryo ?? 0);
+              if (ryo < item.preco) { alert(`Faltam ${item.preco - ryo} Ryos.`); return; }
+              updateDraft('ryo', ryo - item.preco);
+              if (ITENS_GERAIS.includes(item)) {
+                const inv = Array.isArray(data.inventario) ? data.inventario : [];
+                const atual = inv.find((i) => i.id === item.id);
+                updateData('inventario', atual ? inv.map((i) => (i.id === item.id ? { ...i, qtd: Number(i.qtd || 0) + 1 } : i)) : [...inv, { id: item.id, qtd: 1 }]);
+              }
+            }}
           />
           <DefensePanel defenses={defenseValues} armor={armor} onRoll={rollDefense} />
           <AttackPanel weaponsResolved={weaponsResolved} attackContext={attackContext} onAttack={rollAttack} lastAttack={lastAttack} onClear={() => setLastAttack(null)} />
@@ -1830,6 +1842,96 @@ function itensDeClas() {
       precisa: [], pagina, jaTem: false,
     };
   }));
+}
+
+// ---------------------------------------------------------------------
+// 📖 Catálogo de Equipamentos (armas, armaduras, itens), em linguagem simples.
+// Regras: Livro Básico págs. 137–140 e 264–266.
+// ---------------------------------------------------------------------
+const ITEM_FAZ = {
+  algemas: 'Prende as mãos de alguém.',
+  coldre_bolsa_com_cinto: 'Bolsa presa no corpo: dá +1 compartimento para carregar itens.',
+  mochila: 'Dá +4 compartimentos para carregar itens.',
+  corda_15_m: 'Corda de 15 metros.',
+  kit_de_artesao_5_usos: 'Ferramentas de artesão. Acaba depois de 5 usos.',
+  kit_de_ferramentas_5_usos: 'Ferramentas em geral. Acaba depois de 5 usos.',
+  kit_de_medicamentos_5_usos: 'Material de primeiros socorros. Acaba depois de 5 usos.',
+  kit_de_laboratorio_5_usos: 'Material de laboratório. Acaba depois de 5 usos.',
+  instrumento_musical: 'Um instrumento para tocar.',
+  lanterna: 'Ilumina no escuro.',
+  caneta: 'Para escrever.',
+  pergaminho_jutsus: 'Pergaminho próprio para jutsus.',
+  pergaminho_escrita: 'Pergaminho comum, para escrever.',
+  tarja_especial_selos: 'Tarja de papel para selos.',
+  saco_de_dormir: 'Para dormir fora. Grande: ocupa 2 compartimentos.',
+  racao_de_viagem_por_dia: 'Comida para 1 dia de viagem.',
+  pilulas_do_soldado_frasco_com_10: 'Toma em Manobras → Pílula: recupera metade do Espírito em chakra. Depois de 1 hora cobra o preço: 1ª pílula (até descansar) deixa Fatigado, 2ª Exausto, 3ª Inconsciente; a 4ª não dá chakra e intoxica.',
+  kunai: 'Munição: kunais para arremessar (a arma Kunai mostra o dano).',
+  shuriken: 'Munição: shurikens para arremessar (a arma Shuriken mostra o dano).',
+  senbon: 'Munição: agulhas para arremessar (a arma Senbon mostra o dano).',
+  tarja_explosiva: 'Explode: dano 4 numa área de 5 m. Também é arma de arremesso.',
+  bomba_de_fumaca: 'Cobre uma área de 10 m de fumaça (não causa dano).',
+  bomba_luminosa: 'Clarão numa área de 10 m (não causa dano).',
+  flechas_para_arcos: 'Munição para arcos.',
+  virotes_para_bestas: 'Munição para bestas.',
+};
+
+function espacoDoItem(i) {
+  if (i.da) return 'Não ocupa espaço (ela mesma é espaço).';
+  if (!i.porComp) return 'Não ocupa espaço.';
+  if (i.porComp < 1) return `Ocupa ${Math.round(1 / i.porComp)} compartimentos.`;
+  return i.porComp === 1 ? 'Ocupa 1 compartimento.' : `Cabem ${i.porComp} em 1 compartimento.`;
+}
+
+function itensDeEquipamento({ aptitudes = [], heavy = false, armorId, atributos = {}, ryo = 0, inventario = [], armasNaFicha = [] }) {
+  const metade = (v) => Math.ceil(Number(v || 0) / 2);
+  const armas = ARMAS.filter((a) => a.grupo !== 'desarmado').map((a) => {
+    const usaCc = a.ataque !== 'cd';
+    const usaCd = a.ataque !== 'cc';
+    const dano = (attr) => (a.danoFixo != null ? a.danoFixo : metade(atributos[attr]) + Number(a.dano || 0));
+    const partes = [];
+    if (a.semDano) partes.push('Não causa dano direto.');
+    else {
+      if (usaCc) partes.push(`Corpo a corpo: dano ${dano('forca')} (metade da Força + ${a.dano}).`);
+      if (usaCd) partes.push(a.danoFixo != null ? `À distância: dano ${a.danoFixo} (fixo).` : `À distância: dano ${dano('destreza')} (metade da Destreza + ${a.dano}).`);
+    }
+    if (a.alcance) partes.push(`Alcance ${a.alcance} m.`);
+    if (a.area) partes.push(`Área de ${a.area} m.`);
+    const marcial = a.categoria === 'marcial';
+    return {
+      id: `arma:${a.id}`, nome: a.nome,
+      grupo: `Armas ${marcial ? 'marciais' : 'simples'} · ${GRUPOS_DE_ARMA[a.grupo]}`,
+      oQueE: `${a.especial ? 'Arma especial e única (Livro de Hijutsus).' : `Arma ${marcial ? 'marcial (de treino)' : 'simples (qualquer um usa)'}.`}${a.tipo ? ` Dano de ${a.tipo.toLowerCase()}.` : ''}${a.par ? ' Vem em par: ocupa as duas mãos.' : a.dupla ? ' Arma dupla: ataca com as duas pontas.' : ''}`,
+      oQueFaz: partes.join(' '),
+      extra: [armasNaFicha.includes(a.id) ? '✅ Você já tem esta arma (pode pegar outra).' : '', a.critico && a.critico < 15 ? `Crítico mais fácil: a partir de ${a.critico} no 2d8 (o normal é 15).` : '', a.unidades ? `Para dar dano, arremesse pelo menos ${a.unidades} de uma vez.` : '', a.nota || '', `Preço: ${a.preco}.`].filter(Boolean).join(' '),
+      precisa: marcial ? [{ texto: `Aptidão Usar Arma (${a.nome}) — sem ela: −3 de precisão`, ok: isProficient(a, aptitudes) }] : [],
+      pagina: a.especial ? 82 : 138, jaTem: false,
+    };
+  });
+  const armaduras = ARMADURAS.filter((a) => a.id !== 'nenhuma').map((a) => {
+    const semApt = a.tipo === 'pesada' && !heavy;
+    const pen = semApt ? a.penalidadeSem : a.penalidade;
+    return {
+      id: `armadura:${a.id}`, nome: a.nome, grupo: 'Armaduras (só uma por vez)',
+      oQueE: `Armadura ${a.tipo === 'pesada' ? 'pesada' : 'leve'}.`,
+      oQueFaz: [a.absorcao ? `Absorção ${a.absorcao}: funciona como Vitalidade extra, que acaba primeiro.` : 'Não absorve dano.',
+        pen ? `Penalidade ${pen} na Esquiva e em Agilidade, Acrobacia, Atletismo, Escapar e Furtividade.` : 'Sem penalidade.',
+        a.permiteBloqueio ? 'Permite Bloquear desarmado.' : '', a.durezaCorpo ? `Dureza de corpo ${a.durezaCorpo}.` : ''].filter(Boolean).join(' '),
+      extra: [a.comp ? `${a.comp > 0 ? '+' : ''}${a.comp} compartimento${Math.abs(a.comp) > 1 ? 's' : ''} para itens.` : '', `Preço: ${a.preco} Ryos.`].filter(Boolean).join(' '),
+      precisa: a.exigeApt ? [{ texto: `Aptidão ${a.exigeApt} — sem ela: penalidade ${a.penalidadeSem}`, ok: aptitudes.some((x) => x.nome === a.exigeApt) }]
+        : a.tipo === 'pesada' ? [{ texto: `Aptidão Usar Armaduras Pesadas — sem ela: penalidade ${a.penalidadeSem}`, ok: heavy }] : [],
+      pagina: a.exigeApt ? 78 : 139, jaTem: a.id === armorId,
+    };
+  });
+  const itens = [...ITENS_GERAIS.map((i) => ({ i, servico: false })), ...SERVICOS.map((i) => ({ i, servico: true }))].map(({ i, servico }) => ({
+    id: `item:${i.id}`, nome: i.nome, grupo: servico ? 'Serviços e animais (só paga, não vai para a mochila)' : 'Itens (vão para a mochila)',
+    oQueE: servico ? 'Serviço ou compra do dia a dia.' : 'Item de aventura.',
+    oQueFaz: ITEM_FAZ[i.id] || (servico ? 'Paga e usa na hora.' : ''),
+    extra: servico ? '' : `${espacoDoItem(i)}${inventario.find((x) => x.id === i.id)?.qtd ? ` Você tem ${inventario.find((x) => x.id === i.id).qtd}.` : ''}`,
+    precisa: [{ texto: `${i.preco} Ryos (você tem ${ryo})`, ok: ryo >= i.preco }],
+    pagina: 140, jaTem: false,
+  }));
+  return [...armas, ...armaduras, ...itens];
 }
 
 // ---------------------------------------------------------------------
@@ -2471,8 +2573,9 @@ function ResourceCard({ label, value }) {
 
 const EMPTY_CUSTOM = { nome: '', dano: 2, ataque: 'cc', alcance: 0, critico: 15 };
 
-function EquipmentEditor({ nasMaos = [], weaponItems, weaponsResolved, armorId, hasHeavyArmorAptitude, attackContext, isGM, onChange }) {
+function EquipmentEditor({ nasMaos = [], weaponItems, weaponsResolved, armorId, hasHeavyArmorAptitude, attackContext, isGM, onChange, ryo = 0, inventario = [], onComprar }) {
   const [galeria, setGaleria] = useState(false); // escolher arma pelos desenhos
+  const [verTodos, setVerTodos] = useState(false); // 📖 catálogo com tudo explicado
   const [custom, setCustom] = useState(null);
 
   const groups = ['simples', 'marcial'].flatMap((categoria) => Object.keys(GRUPOS_DE_ARMA)
@@ -2516,8 +2619,31 @@ function EquipmentEditor({ nasMaos = [], weaponItems, weaponsResolved, armorId, 
   const updateItem = (uid, changes) => onChange({ weapons: weaponItems.map((item) => (item.uid === uid ? { ...item, ...changes } : item)) });
   const removeItem = (uid) => onChange({ weapons: weaponItems.filter((item) => item.uid !== uid), nasMaos: nasMaos.filter((x) => x !== uid) });
 
+  const escolherDoCatalogo = (id) => {
+    const [tipo, chave] = id.split(':');
+    if (tipo === 'arma') addWeapon(chave);
+    else if (tipo === 'armadura') onChange({ armor: chave });
+    else if (tipo === 'item') { const it = [...ITENS_GERAIS, ...SERVICOS].find((i) => i.id === chave); if (it) onComprar?.(it); }
+  };
+
   return (
     <div className="space-y-3 rounded border border-zinc-800 bg-zinc-900 p-3">
+      <button type="button" onClick={() => setVerTodos(true)}
+        className="w-full rounded-lg border border-amber-700 bg-amber-950/40 px-3 py-2 text-sm font-bold text-amber-200 hover:bg-amber-900/50">
+        📖 Ver todos os equipamentos (armas, armaduras e itens, explicados)
+      </button>
+      {verTodos && (
+        <CatalogoFicha
+          titulo="Equipamentos"
+          ajuda="Toque num cartão para ver o que faz. Escolher: arma entra na ficha, armadura é vestida (só uma), item é comprado com seus Ryos. ✗ = falta algo (dá para escolher mesmo assim, mas com a penalidade)."
+          itens={itensDeEquipamento({
+            aptitudes: attackContext?.aptitudes || [], heavy: hasHeavyArmorAptitude, armorId, atributos: attackContext?.attributes || {},
+            ryo, inventario, armasNaFicha: weaponItems.map((w) => w.id),
+          })}
+          onEscolher={escolherDoCatalogo}
+          onFechar={() => setVerTodos(false)}
+        />
+      )}
       <div>
         <h3 className="mb-1 text-sm font-bold text-red-300">Armas</h3>
         <p className="mb-2 text-[10px] text-zinc-500">
