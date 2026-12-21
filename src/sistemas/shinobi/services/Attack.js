@@ -260,10 +260,10 @@ function perfilBase(character) {
 export function applySituation(attacker, modo, target, { flanked = false, bonusAtaque = 0, desprevenido = false, autoCritico = false } = {}) {
   const notes = [];
   const sizeBonus = modo.tipo === 'cc' || modo.tipo === 'cd' ? sizeAttackBonus(attacker.size, target.size) : 0;
-  if (sizeBonus) notes.push(`Alvo ${sizeInfo(target.size).label}: +${sizeBonus} de precisão`);
+  if (sizeBonus) notes.push(`✅ Ele é ${sizeInfo(target.size).label.toLowerCase()}: alvo grande, +${sizeBonus} no seu ataque`);
   const flank = flanked && modo.tipo === 'cc' && !target.naoFlanqueia ? 1 : 0;
-  if (flank) notes.push('Alvo flanqueado: −1 na defesa dele');
-  if (flanked && modo.tipo === 'cc' && target.naoFlanqueia) notes.push('Alvo com Byakugan/Sharingan: não pode ser flanqueado');
+  if (flank) notes.push('✅ Ele está cercado (um aliado seu do outro lado): −1 na defesa dele');
+  if (flanked && modo.tipo === 'cc' && target.naoFlanqueia) notes.push('⚠️ Ele vê tudo em volta (Byakugan/Sharingan): cercar não adianta');
 
   // Condições prejudiciais (págs. 275–278): no máximo −3 num mesmo teste.
   const atkConds = attacker.condicoes || [];
@@ -271,12 +271,14 @@ export function applySituation(attacker, modo, target, { flanked = false, bonusA
   const defConds = desprevenido ? [...(target.condicoes || []), findCondicao('desprevenido')] : (target.condicoes || []);
   const area = modo.area || modo.ataque === 'area';
   const atkPen = penalidadeAtaque(atkConds, modo.tipo, attacker.limitePenalidade ?? -3);
-  if (atkPen) notes.push(`Condições de quem ataca (${atkConds.map((c) => c.nome).join(', ')}): ${atkPen} de precisão`);
+  if (atkPen) notes.push(`⚠️ Você está ${atkConds.map((c) => c.nome.toLowerCase()).join(' e ')}: ${atkPen} no seu ataque`);
   const limDef = target.limitePenalidade ?? -3;
   let defMod = penalidadeDefesa(defConds, { tipo: modo.tipo, area, limite: limDef }) - flank;
   if (defMod < limDef && !defConds.some((c) => c.regras?.caido && modo.tipo === 'cd' && !area)) defMod = limDef;
   const condDef = defMod + flank; // só a parte das condições
-  if (condDef) notes.push(`Condições do alvo (${defConds.map((c) => c.nome).join(', ')}): ${condDef > 0 ? '+' : ''}${condDef} na defesa`);
+  if (condDef) notes.push(condDef < 0
+    ? `✅ Ele está ${defConds.map((c) => c.nome.toLowerCase()).join(' e ')}: ${condDef} na defesa dele (mais fácil de acertar)`
+    : `⚠️ Ele está ${defConds.map((c) => c.nome.toLowerCase()).join(' e ')}: +${condDef} na defesa dele (mais difícil de acertar)`);
   const penalty = -defMod; // positivo = defesa pior
   const limitesAlvo = limitesDoTurno(defConds);
   // Posturas: Lutar na Defensiva (+2/+3 Esquiva) e Defesa Total (+3 Esquiva e Antecipar).
@@ -284,16 +286,16 @@ export function applySituation(attacker, modo, target, { flanked = false, bonusA
   const semBonusEsquiva = defConds.some((c) => c.regras?.desprevenido);
   const bonusEsq = semBonusEsquiva ? 0 : bonusDefesa(defConds, 'esquiva');
   const bonusAnt = bonusDefesa(defConds, 'antecipar');
-  if (bonusEsq || bonusAnt) notes.push(`Alvo em postura defensiva: ${bonusEsq ? `+${bonusEsq} Esquiva` : ''}${bonusEsq && bonusAnt ? ', ' : ''}${bonusAnt ? `+${bonusAnt} Antecipar` : ''}`);
-  if (bonusAtaque) notes.push(`Manobra: ${bonusAtaque > 0 ? '+' : ''}${bonusAtaque} no ataque`);
-  if (autoCritico) notes.push('Golpe de misericórdia: crítico automático');
+  if (bonusEsq || bonusAnt) notes.push(`⚠️ Ele está se defendendo: ${bonusEsq ? `+${bonusEsq} na Esquiva` : ''}${bonusEsq && bonusAnt ? ' e ' : ''}${bonusAnt ? `+${bonusAnt} no Antecipar` : ''}`);
+  if (bonusAtaque) notes.push(`${bonusAtaque > 0 ? '✅' : '⚠️'} Manobra: ${bonusAtaque > 0 ? '+' : ''}${bonusAtaque} no seu ataque`);
+  if (autoCritico) notes.push('✅ Golpe de misericórdia: crítico automático');
   const limitesAtacante = limitesDoTurno(atkConds);
-  if (limitesAlvo.autoSucesso) notes.push(`Alvo ${limitesAlvo.motivo || 'indefeso'}: o ataque acerta sozinho (só falha crítica erra)`);
-  if (target.camuflagem) notes.push(`Alvo com camuflagem ${target.camuflagem >= 4 ? 'total' : 'parcial'}: o ataque erra se tirar ${target.camuflagem} ou menos em 1d8`);
-  if (limitesAtacante.falhaAtaque) notes.push(`Quem ataca não enxerga: erra se tirar ${limitesAtacante.falhaAtaque} ou menos em 1d8`);
+  if (limitesAlvo.autoSucesso) notes.push(`✅ Ele está ${(limitesAlvo.motivo || 'indefeso').toLowerCase()}: o ataque acerta sozinho (só erra com falha crítica)`);
+  if (target.camuflagem) notes.push(`⚠️ Ele está ${target.camuflagem >= 4 ? 'invisível (camuflagem total)' : 'difícil de ver (camuflagem parcial)'}: você erra se tirar ${target.camuflagem} ou menos em 1d8`);
+  if (limitesAtacante.falhaAtaque) notes.push(`⚠️ Você não enxerga: erra se tirar ${limitesAtacante.falhaAtaque} ou menos em 1d8`);
 
   const blockAllowed = canBlockAttacker(target.size, attacker.size);
-  if (!blockAllowed) notes.push(`Atacante ${sizeInfo(attacker.size).label}: o alvo não pode Bloquear`);
+  if (!blockAllowed) notes.push(`✅ Você é ${sizeInfo(attacker.size).label.toLowerCase()}: ele não consegue Bloquear`);
 
   const d = target.defenses;
   return {

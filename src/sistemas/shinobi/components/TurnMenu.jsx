@@ -3,7 +3,7 @@ import { bloodIntensity } from '../../../canvas/Blood.js';
 import { supabase } from '../../../services/supabase/client';
 import { buildRollRow, rollDice } from '../../../services/Rolls';
 import { ACTION_TYPES, actionsForRound, freeSlots, perdaPorCondicao, slotsFor, passarTurno, useAction as registerAction, acoesDoParceiro, juntarAcoes, semPadraoDe, divisorDoGrupo } from '../services/Combat';
-import { condicoesDe, limitesDoTurno, novaCondicao, podeKawarimi } from '../data/Condicoes';
+import { comoSair, condicoesDe, limitesDoTurno, novaCondicao, podeKawarimi } from '../data/Condicoes';
 import { applySituation, combatProfile, damageUpdate, forecast, resolveAttack, vitalityState, cloneDoToken, fichaDoToken, perfilDeClone } from '../services/Attack';
 import { deslocamentoBlocos, movementBudget } from '../services/Movement';
 import { jutsuList } from '../services/Jutsus';
@@ -106,6 +106,9 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
   const profile = useMemo(() => (actor ? (agindoClone ? perfilDeClone(combatProfile(actor)) : combatProfile(actor)) : null), [actor, agindoClone]);
   // Condições prejudiciais do personagem do turno (págs. 275–278).
   const condicoes = useMemo(() => condicoesDe(actor), [actor]);
+  // Manobra aberta direto (botão "Levantar" da caixa de efeitos, "Defender" do menu).
+  const [manobraPedida, setManobraPedida] = useState(null);
+  const abrirManobra = (id, auto = false) => { setManobraPedida((antes) => (id ? { id, auto, n: (antes?.n || 0) + 1 } : null)); setStep('manobras'); };
   const limites = useMemo(() => limitesDoTurno(condicoes), [condicoes]);
   // Comandar Parceiro (pág. 269): invocações do titular que estão no mapa agem neste turno.
   const titularId = currentCombatant?.character_id || null;
@@ -807,8 +810,23 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
               </div>
             )}
             {step === 'menu' && condicoes.length > 0 && (
-              <div className="mb-2 rounded-lg border border-red-800/70 bg-red-950/40 p-2 text-[11px] text-red-100">
-                <p className="font-bold">{condicoes.map((c) => `${c.icone} ${c.nome}`).join(' · ')}</p>
+              <div className="mb-2 space-y-1.5 rounded-lg border border-red-800/70 bg-red-950/40 p-2 text-[11px] text-red-100">
+                {/* Cada efeito: o que faz, como sair e (quando dá) o botão que tira. */}
+                {condicoes.map((c) => (
+                  <div key={c.id} className="rounded border border-red-900/60 bg-black/20 p-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-black">{c.icone} {c.nome}</p>
+                      {c.acao && !agindoClone && (
+                        <button type="button" disabled={busy} onClick={() => abrirManobra(c.acao, true)}
+                          className="shrink-0 rounded bg-amber-500 px-2 py-1 text-[11px] font-black text-black hover:bg-amber-400 disabled:opacity-40">
+                          {c.acao === 'levantar' ? '🧍 Levantar' : c.acao === 'soltar_se' ? '⛓️ Soltar-se' : '✋ Soltar'}
+                        </button>
+                      )}
+                    </div>
+                    <p className="text-red-100/90">{c.resumo}</p>
+                    <p className="text-amber-200">➜ Como sair: {comoSair(c)}</p>
+                  </div>
+                ))}
                 {limites.semAcoes && <p>Sem ações neste turno (só reações, como Esquivar).</p>}
                 {!limites.semAcoes && limites.semMovimento && <p>Perdeu a ação de Movimento (pode trocar a Padrão por Movimento).</p>}
                 {limites.semAtaque && <p>Não pode atacar.</p>}
@@ -823,7 +841,10 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
                 <BigButton icon="👣" label="Mover" sub={strict ? `Até ${moveLeft} blocos` : `${deslocBlocks} bl. por Movimento`}
                   onClick={() => alert(`Arraste ${actor.name} no mapa, ou toque nele e marque o caminho bloco a bloco.\n\nDeslocamento: ${deslocBlocks} blocos por ação de Movimento${strict ? ` · restam ${moveLeft} nesta rodada.` : '.'}`)} />
                 <BigButton icon="🌀" label="Jutsus" sub={agindoClone ? 'Clones não usam técnicas' : `${jutsuCount} na ficha · Chakra ${actor.chakra_current ?? 0}`} disabled={!jutsuCount || agindoClone} onClick={() => setStep('jutsus')} />
-                <BigButton icon="🥷" label="Manobras" sub={agindoIlusorio ? 'Bunshin só se move' : 'Fintar, Agarrar, Defesa total…'} disabled={agindoIlusorio} onClick={() => setStep('manobras')} />
+                <BigButton icon="🛡️" label="Defender" sub={agindoIlusorio ? 'Bunshin só se move' : 'Defesa total: +3 até sua vez'} disabled={agindoIlusorio || !canStandard} onClick={() => abrirManobra('defesa_total')} />
+                <div className="col-span-2">
+                  <BigButton icon="🥷" label="Mais ações" sub={agindoIlusorio ? 'Bunshin só se move' : 'Derrubar, fintar, sacar arma, Bunshin, Kawarimi…'} disabled={agindoIlusorio} onClick={() => abrirManobra(null)} />
+                </div>
                 {/* Celular (design do Canva): botão grande aqui. No PC ele fica na ordem de turnos, embaixo. */}
                 {currentCombatant && !isGM && (
                   <button type="button" disabled={busy}
@@ -853,6 +874,7 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
                 postChat={postChat}
                 broadcastFx={broadcastFx}
                 semJutsus={agindoClone}
+                pedido={manobraPedida}
                 onBack={resetFlow}
               />
             )}
@@ -1026,7 +1048,7 @@ function DefenseRequestCard({ request, onAnswer }) {
 function BigButton({ icon, label, sub, disabled = false, onClick }) {
   return (
     <button type="button" disabled={disabled} onClick={onClick}
-      className="flex items-center gap-3 rounded-lg border-2 border-zinc-700 bg-zinc-900 px-3 py-3 text-left transition hover:border-red-600 hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-35">
+      className="flex w-full items-center gap-3 rounded-lg border-2 border-zinc-700 bg-zinc-900 px-3 py-3 text-left transition hover:border-red-600 hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-35">
       <span className="text-2xl">{icon}</span>
       <span>
         <span className="block text-base font-black">{label}</span>
@@ -1068,8 +1090,11 @@ function Forecast({ attackerName, attack, notes = [], target, targetProfile, for
       </div>
 
       {notes.length > 0 && (
-        <div className="flex flex-wrap gap-1">
-          {notes.map((note) => <span key={note} className="rounded bg-violet-950/60 px-1.5 py-0.5 text-[10px] font-bold text-violet-200">{note}</span>)}
+        <div className="space-y-0.5">
+          <p className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">O que muda neste ataque</p>
+          {notes.map((note) => (
+            <p key={note} className={`rounded px-1.5 py-0.5 text-[11px] font-bold ${note.startsWith('✅') ? 'bg-emerald-950/60 text-emerald-200' : note.startsWith('⚠️') ? 'bg-amber-950/60 text-amber-200' : 'bg-violet-950/60 text-violet-200'}`}>{note}</p>
+          ))}
         </div>
       )}
 

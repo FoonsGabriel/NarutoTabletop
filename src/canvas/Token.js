@@ -453,9 +453,13 @@ export class Token {
     });
     this.nameText.anchor.set(0.5, 1);
 
+    // Ícones dos efeitos (🛌 caído, 💫 atordoado…) grandes, acima do nome. Tocar no boneco explica cada um.
+    this.iconesText = new PIXI.Text({ text: '', style: { fontSize: 18, align: 'center' }, resolution: 2 });
+    this.iconesText.anchor.set(0.5, 1);
+
     this.hpBar = new PIXI.Graphics();
     this.chakraBar = new PIXI.Graphics();
-    this.hud.addChild(this.hpBar, this.chakraBar, this.namePlate, this.nameText);
+    this.hud.addChild(this.hpBar, this.chakraBar, this.namePlate, this.nameText, this.iconesText);
     this.refreshHud();
   }
 
@@ -499,9 +503,13 @@ export class Token {
       .filter((c) => c.id !== 'inconsciente' && c.id !== 'indefeso')
       .map((c) => c.icone)
       .join('');
-    this.nameText.text = this.getDisplayName() + (stage ? ` · ${ESTADOS_QUEDA[stage].label}` : '') + (icones ? ` ${icones}` : '');
+    this.nameText.text = this.getDisplayName() + (stage ? ` · ${ESTADOS_QUEDA[stage].label}` : '');
     this.nameText.visible = show('show_names');
     this.nameText.y = -3;
+    // Efeitos aparecem para todos (são visíveis na cena), menos no modo cinema da gravação.
+    this.iconesText.text = icones;
+    this.iconesText.visible = Boolean(icones) && !this.engine.cinema;
+    this.iconesText.y = this.nameText.visible ? -20 : -3;
 
     this.drawBar(this.hpBar, hp, show('show_hp'), 0, true);
     this.drawBar(
@@ -513,7 +521,7 @@ export class Token {
     );
 
     this.auras?.atualizar(character);
-    this.hud.visible = this.nameText.visible || this.hpBar.visible || this.chakraBar.visible || !this.auras?.vazio();
+    this.hud.visible = this.nameText.visible || this.iconesText.visible || this.hpBar.visible || this.chakraBar.visible || !this.auras?.vazio();
     this.setTurnHighlight(this.isTurn);
   }
 

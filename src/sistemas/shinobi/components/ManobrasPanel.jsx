@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '../../../services/supabase/client';
 import { trackedUpdate } from '../../../services/Undo';
 import { rollDice } from '../../../services/Rolls';
@@ -63,6 +63,20 @@ const JUTSUS_BASICOS = [
     texto: 'Recupera chakra = metade do Espírito. Depois de 1 hora: 1 pílula = fatigado, 2 = exausto, 3 = inconsciente. Mais de 3: intoxicação.' },
 ];
 
+// As que aparecem primeiro (o resto fica em "Outras ações").
+const MAIS_USADAS = ['defesa_total', 'fintar', 'derrubar', 'sacar', 'bunshin', 'agarrar'];
+/** Primeira frase do texto: o "pra que serve" em uma linha. */
+const fraseCurta = (t) => String(t || '').split(/(?<=\.)\s/)[0];
+// O "pra que serve" das mais usadas, em palavras simples (resumo do texto do livro de cada uma).
+const SIMPLES = {
+  defesa_total: 'Só se defende: +3 na Esquiva e no Antecipar até a sua próxima vez.',
+  fintar: 'Engana o alvo: se der certo, −2 na defesa dele contra o seu próximo golpe.',
+  agarrar: 'Segura o alvo: se der certo, ele fica preso no lugar.',
+  derrubar: 'Joga o alvo no chão: se der certo, ele fica caído.',
+  sacar: 'Pega ou guarda uma arma ou item.',
+  bunshin: 'Cria 1 ou 2 cópias falsas suas para confundir (somem quando tocadas).',
+};
+
 const ACAO_LABEL = { padrao: 'Padrão', movimento: 'Movimento', parcial: 'Parcial', livre: 'Livre' };
 
 const precisaoCC = (profile) => Number(profile?.combat?.cc ?? profile?.attacks?.find((a) => a.modo.tipo === 'cc')?.modo.precisao ?? 0);
@@ -81,7 +95,7 @@ function resistido(precA, precB) {
   return { a: [0, 0], b: [0, 0], ta: 0, tb: 0, venceu: false };
 }
 
-export default function ManobrasPanel({ actor, profile, engineRef, actionState, strict, currentCombatant, onActionsSaved, postChat, onBack, broadcastFx, semJutsus = false }) {
+export default function ManobrasPanel({ actor, profile, engineRef, actionState, strict, currentCombatant, onActionsSaved, postChat, onBack, broadcastFx, semJutsus = false, pedido = null }) {
   // Token de quem age (para as animações dos jutsus básicos).
   const meuTokenId = () => Object.values(engineRef.current?.tokens || {}).find((t) => t.data.character_id === actor.id && !t.data.is_clone)?.data.id || null;
   const animar = (visual) => { const id = meuTokenId(); if (id) broadcastFx?.({ tokenId: id, visual }); };
@@ -307,41 +321,60 @@ export default function ManobrasPanel({ actor, profile, engineRef, actionState, 
     }
   };
 
+  // Botão de fora (caixa de efeitos, "Defender"): já abre a manobra e, se pediu, já usa.
+  const usouPedido = useRef(null);
+  const [pedidoVisto, setPedidoVisto] = useState(null);
+  if (pedido?.n && pedidoVisto !== pedido.n) {
+    setPedidoVisto(pedido.n);
+    setEscolha([...MANOBRAS, ...JUTSUS_BASICOS].find((x) => x.id === pedido.id) || null);
+    setResultado('');
+  }
+  useEffect(() => {
+    if (!pedido?.auto || !escolha || escolha.id !== pedido.id || usouPedido.current === pedido.n) return;
+    usouPedido.current = pedido.n;
+    // Usar na hora é o pedido do botão (ex.: Levantar): é uma ação do jogador, não um efeito em cascata.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (disponivel(escolha)) executar();
+  });
+
+  const podeJutsuBasico = !(semJutsus || actor?.attributes?.criatura || actor?.attributes?.npc?.type === 'criatura');
+  const visiveis = [...MANOBRAS, ...(podeJutsuBasico ? JUTSUS_BASICOS : [])]
+    .filter((m) => !m.requer || minhas.includes(m.requer) || minhasPosturas.includes(m.requer));
+  const urgentes = visiveis.filter((m) => m.requer);
+  const principais = visiveis.filter((m) => !m.requer && MAIS_USADAS.includes(m.id));
+  const outras = visiveis.filter((m) => !m.requer && !MAIS_USADAS.includes(m.id));
+  const cartao = (m) => {
+    const ok = disponivel(m);
+    const motivo = !ok ? (m.custo && chakra < m.custo ? 'sem chakra' : 'sem ação sobrando') : '';
+    return (
+      <button key={m.id} type="button" disabled={!ok} onClick={() => { setEscolha(m); setResultado(''); }}
+        className={`rounded-lg border p-2 text-left text-xs ${m.requer ? 'border-amber-600 bg-amber-950/40' : 'border-zinc-700 bg-zinc-900 hover:border-red-600'} disabled:opacity-40`}>
+        <span className="font-bold">{m.icone} {m.nome}</span>
+        <span className="block text-[10px] leading-tight text-zinc-300">{SIMPLES[m.id] || fraseCurta(m.texto)}</span>
+        <span className="block text-[10px] text-zinc-500">Ação {ACAO_LABEL[m.acao]}{m.custo ? ` · ${m.custo} de chakra` : ''}{motivo ? ` · ${motivo}` : ''}</span>
+      </button>
+    );
+  };
+
   return (
     <div className="space-y-2">
-      <div className="grid grid-cols-2 gap-1.5">
-        {MANOBRAS.filter((m) => !m.requer || minhas.includes(m.requer) || minhasPosturas.includes(m.requer)).map((m) => {
-          const ok = disponivel(m);
-          return (
-            <button key={m.id} type="button" disabled={!ok} onClick={() => { setEscolha(m); setResultado(''); }}
-              className={`rounded-lg border p-2 text-left text-xs ${escolha?.id === m.id ? 'border-orange-500 bg-orange-950/40' : 'border-zinc-700 bg-zinc-900 hover:border-zinc-500'} disabled:opacity-40`}>
-              <span className="font-bold">{m.icone} {m.nome}</span>
-              <span className="block text-[10px] text-zinc-400">{ACAO_LABEL[m.acao]}{!ok ? ' · sem ação' : ''}</span>
-            </button>
-          );
-        })}
-      </div>
-
-      {/* Jutsus básicos são de genin (pág. 123): invocações e criaturas não usam; clones não usam técnicas (pág. 77). */}
-      {!(semJutsus || actor?.attributes?.criatura || actor?.attributes?.npc?.type === 'criatura') && <>
-      <p className="pt-1 text-[10px] font-bold uppercase tracking-wider text-zinc-500">🍥 Jutsus básicos (todo genin sabe)</p>
-      <div className="grid grid-cols-2 gap-1.5">
-        {JUTSUS_BASICOS.map((m) => {
-          const ok = disponivel(m);
-          return (
-            <button key={m.id} type="button" disabled={!ok} onClick={() => { setEscolha(m); setResultado(''); }}
-              className={`rounded-lg border p-2 text-left text-xs ${escolha?.id === m.id ? 'border-orange-500 bg-orange-950/40' : 'border-zinc-700 bg-zinc-900 hover:border-zinc-500'} disabled:opacity-40`}>
-              <span className="font-bold">{m.icone} {m.nome}</span>
-              <span className="block text-[10px] text-zinc-400">{ACAO_LABEL[m.acao]}{m.custo ? ` · ${m.custo} CK` : ''}{!ok ? (m.custo && chakra < m.custo ? ' · sem chakra' : ' · sem ação') : ''}</span>
-            </button>
-          );
-        })}
-      </div>
+      {!escolha && <>
+        {urgentes.length > 0 && <>
+          <p className="text-[10px] font-bold uppercase tracking-wider text-amber-400">⚠️ Para agora</p>
+          <div className="grid grid-cols-2 gap-1.5">{urgentes.map(cartao)}</div>
+        </>}
+        <p className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">⭐ Mais usadas</p>
+        <div className="grid grid-cols-2 gap-1.5">{principais.map(cartao)}</div>
+        <details className="rounded-lg border border-zinc-800">
+          <summary className="cursor-pointer px-2 py-1.5 text-[11px] font-bold text-zinc-300">➕ Outras ações ({outras.length})</summary>
+          <div className="grid grid-cols-2 gap-1.5 p-1.5">{outras.map(cartao)}</div>
+        </details>
+        <p className="text-[10px] text-zinc-500">Kawarimi aparece sozinho como defesa quando você é atacado (1× por cena).</p>
       </>}
-      <p className="text-[10px] text-zinc-500">Kawarimi aparece como defesa quando você é atacado (1× por cena).</p>
 
       {escolha && (
         <div className="space-y-1.5 rounded-lg border border-zinc-700 bg-zinc-900/80 p-2 text-xs">
+          <button type="button" onClick={() => { setEscolha(null); setResultado(''); }} className="text-[11px] font-bold text-zinc-400 hover:text-white">← Ver todas as ações</button>
           <p><b>{escolha.icone} {escolha.nome}</b> <span className="text-zinc-500">(ação {ACAO_LABEL[escolha.acao]}{escolha.custo ? `, ${escolha.custo} de chakra` : ''}, pág. {escolha.pagina})</span></p>
           <p className="text-zinc-300">{escolha.texto}</p>
           {escolha.id === 'sacar' && <EscolherArma actor={actor} valor={armaUid} onEscolher={setArmaUid} />}

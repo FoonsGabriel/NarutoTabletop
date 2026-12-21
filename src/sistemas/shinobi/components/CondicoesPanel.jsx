@@ -4,7 +4,7 @@ import { trackedUpdate } from '../../../services/Undo';
 import { rollDice } from '../../../services/Rolls';
 import { uid } from '../../../services/Uid';
 import { normalizeModes, actionsForRound, freeSlots, useAction as registrarAcao, juntarAcoes } from '../services/Combat';
-import { CONDICOES, findCondicao, novaCondicao } from '../data/Condicoes';
+import { CONDICOES, findCondicao, novaCondicao, comoSair } from '../data/Condicoes';
 
 const ehSangramento = (m) => /^(sangrando|morrendo)/i.test(m.name || '');
 
@@ -109,14 +109,19 @@ export default function CondicoesPanel({ character, engineRef, roomId, isGM, can
   return (
     <div className="mt-1.5 space-y-1 rounded border border-zinc-800 bg-zinc-900/70 p-1.5 text-[11px]">
       {condicoes.length > 0 && (
-        <div className="flex flex-wrap gap-1">
+        <div className="space-y-1">
+          {/* Escrito (não só no "passar o mouse"): no celular não existe mouse. */}
           {condicoes.map((mode) => {
             const c = findCondicao(mode.condicao);
             return (
-              <span key={mode.id} title={c?.resumo} className="inline-flex items-center gap-1 rounded bg-red-950/70 px-1.5 py-0.5 font-bold text-red-200">
-                {c?.icone} {mode.name}{mode.turns != null ? ` (${mode.turns})` : ''}
-                {isGM && <button type="button" disabled={busy} onClick={() => tirar(mode)} className="text-red-300 hover:text-white" title="Tirar">✕</button>}
-              </span>
+              <div key={mode.id} className="rounded bg-red-950/60 px-1.5 py-1 text-red-100">
+                <div className="flex items-center justify-between gap-1 font-bold">
+                  <span>{c?.icone} {mode.name}{mode.turns != null ? ` (${mode.turns} turno${mode.turns === 1 ? '' : 's'})` : ''}</span>
+                  {isGM && <button type="button" disabled={busy} onClick={() => tirar(mode)} className="text-red-300 hover:text-white" title="Tirar">✕</button>}
+                </div>
+                {c?.resumo && <p className="text-[10px] text-red-200/90">{c.resumo}</p>}
+                {c && <p className="text-[10px] text-amber-200">➜ Como sair: {comoSair(c)}</p>}
+              </div>
             );
           })}
         </div>
