@@ -101,6 +101,8 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
   const canAct = Boolean(actor && (combatState.active || livre) && (actor.owner_id === playerId || donoTitular === playerId || (isGM && (!ehDeJogador || controlando))));
   // Agindo como clone sólido (Kage Bunshin etc., pág. 77): mesma ficha, −3 em todos os testes.
   const agindoClone = Boolean(agindoId && cloneDoToken(engineRef.current?.tokens?.[agindoId]?.data));
+  // Bunshin (pág. 123): clone ilusório, só imagem — anda, mas não ataca nem usa técnicas.
+  const agindoIlusorio = agindoClone && cloneDoToken(engineRef.current?.tokens?.[agindoId]?.data)?.tipo === 'ilusorio';
   const profile = useMemo(() => (actor ? (agindoClone ? perfilDeClone(combatProfile(actor)) : combatProfile(actor)) : null), [actor, agindoClone]);
   // Condições prejudiciais do personagem do turno (págs. 275–278).
   const condicoes = useMemo(() => condicoesDe(actor), [actor]);
@@ -114,10 +116,13 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
       .map((t) => ({ id: t.data.character_id, tokenId: t.data.id, ficha: engine.characters?.[t.data.character_id] }))
       .filter((p) => p.ficha?.attributes?.criatura?.invocador === titularId)
       .map((p) => ({ ...p, nome: p.ficha.name }));
-    // Clones sólidos (aptidão Clone): agem no turno do dono, como parceiros.
+    // Clones (Kage Bunshin = sólido; Bunshin = ilusório): agem no turno do dono, como parceiros.
     const clones = Object.values(engine.tokens || {})
-      .filter((t) => cloneDoToken(t.data)?.tipo === 'solido' && cloneDoToken(t.data).dono === titularId)
-      .map((t, i) => ({ id: t.data.id, tokenId: t.data.id, ficha: engine.characters?.[titularId], nome: `Clone ${i + 1}`, clone: true }));
+      .filter((t) => cloneDoToken(t.data)?.dono === titularId)
+      .map((t, i) => {
+        const ilusorio = cloneDoToken(t.data).tipo === 'ilusorio';
+        return { id: t.data.id, tokenId: t.data.id, ficha: engine.characters?.[titularId], nome: `${ilusorio ? 'Bunshin' : 'Clone'} ${i + 1}`, clone: true, ilusorio };
+      });
     return [...invocacoes, ...clones];
   })();
   const acoesAgora = agindoId ? acoesDoParceiro(currentCombatant?.actions, combatState.round, agindoId) : actionsForRound(currentCombatant?.actions, combatState.round);
@@ -125,7 +130,7 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
   /** Salva as ações de quem está agindo (titular ou invocação) sem apagar as dos outros. */
   const titularNome = agindoId ? engineRef.current?.characters?.[titularId]?.name : actor?.name;
   const salvarAcoes = (_combatant, next) => !currentCombatant || livre ? Promise.resolve() : onActionsSaved(currentCombatant, juntarAcoes(currentCombatant?.actions, combatState.round, agindoId, next));
-  const divisorDano = divisorDoGrupo(currentCombatant?.actions, combatState.round, titularId, parceiros.map((p) => p.id));
+  const divisorDano = divisorDoGrupo(currentCombatant?.actions, combatState.round, titularId, parceiros.filter((p) => !p.ilusorio).map((p) => p.id));
   const alternarPadrao = (id) => {
     const fora = semPadraoDe(currentCombatant?.actions, combatState.round);
     const novo = fora.includes(id) ? fora.filter((x) => x !== id) : [...fora, id];
@@ -763,16 +768,16 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
             <div className="border-b border-zinc-800 px-3 py-1.5 text-[11px]">
               <div className="flex flex-wrap items-center gap-1">
                 <span className="font-bold text-zinc-400">Agir como:</span>
-                {[{ id: titularId, nome: titularNome || 'Invocador' }, ...parceiros.map((p) => ({ id: p.id, nome: p.nome, clone: p.clone }))].map((m) => {
+                {[{ id: titularId, nome: titularNome || 'Invocador' }, ...parceiros.map((p) => ({ id: p.id, nome: p.nome, clone: p.clone, ilusorio: p.ilusorio }))].map((m) => {
                   const ativo = (agindoId || titularId) === m.id;
                   const fora = semPadraoDe(currentCombatant?.actions, combatState.round).includes(m.id);
                   return (
                     <span key={m.id} className={`flex items-center overflow-hidden rounded border ${ativo ? 'border-amber-500 bg-amber-900/40' : 'border-zinc-700'}`}>
                       <button type="button" disabled={busy || step !== 'menu' && !ativo} onClick={() => trocarAgindo(m.id)}
                         className={`px-2 py-0.5 font-bold ${ativo ? 'text-amber-100' : 'text-zinc-300 hover:bg-zinc-800'}`}>{m.id === titularId ? '🥷' : m.clone ? '👥' : '🐾'} {m.nome}</button>
-                      <button type="button" onClick={() => alternarPadrao(m.id)}
+                      {!m.ilusorio && <button type="button" onClick={() => alternarPadrao(m.id)}
                         title={fora ? 'Anunciou que NÃO vai usar a ação Padrão nesta rodada (não divide o dano). Clique para mudar.' : 'Vai usar a ação Padrão nesta rodada (conta na divisão do dano). Clique para anunciar que não vai.'}
-                        className={`border-l border-zinc-700 px-1.5 py-0.5 ${fora ? 'opacity-30 grayscale' : ''}`}>⚔️</button>
+                        className={`border-l border-zinc-700 px-1.5 py-0.5 ${fora ? 'opacity-30 grayscale' : ''}`}>⚔️</button>}
                     </span>
                   );
                 })}
@@ -786,6 +791,7 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
                 </div>
               )}
               <p className="mt-0.5 text-zinc-500">
+                {parceiros.some((p) => p.ilusorio) && 'Bunshin (pág. 123): só imagem, anda mas não ataca nem usa técnicas; some ao ser tocado. '}
                 Invocação age no seu turno, com ações próprias (pág. 269). ⚔️ = vai usar a ação Padrão nesta rodada (no Hijutsu: vai causar dano). {divisorDano > 1 ? `Dano de cada ataque ÷ ${divisorDano}.` : 'Só um com ⚔️: dano inteiro.'}
               </p>
             </div>
@@ -813,11 +819,11 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
             )}
             {step === 'menu' && (
               <div className="grid grid-cols-2 gap-2">
-                <BigButton icon="⚔️" label="Atacar" sub={limites.semAtaque && strict ? `${limites.motivo}: não ataca` : canStandard ? 'Ação Padrão' : 'Sem ação Padrão'} disabled={!canStandard} onClick={() => setStep('attacks')} />
+                <BigButton icon="⚔️" label="Atacar" sub={agindoIlusorio ? 'Bunshin é só imagem: não ataca' : limites.semAtaque && strict ? `${limites.motivo}: não ataca` : canStandard ? 'Ação Padrão' : 'Sem ação Padrão'} disabled={!canStandard || agindoIlusorio} onClick={() => setStep('attacks')} />
                 <BigButton icon="👣" label="Mover" sub={strict ? `Até ${moveLeft} blocos` : `${deslocBlocks} bl. por Movimento`}
                   onClick={() => alert(`Arraste ${actor.name} no mapa, ou toque nele e marque o caminho bloco a bloco.\n\nDeslocamento: ${deslocBlocks} blocos por ação de Movimento${strict ? ` · restam ${moveLeft} nesta rodada.` : '.'}`)} />
                 <BigButton icon="🌀" label="Jutsus" sub={agindoClone ? 'Clones não usam técnicas' : `${jutsuCount} na ficha · Chakra ${actor.chakra_current ?? 0}`} disabled={!jutsuCount || agindoClone} onClick={() => setStep('jutsus')} />
-                <BigButton icon="🥷" label="Manobras" sub="Fintar, Agarrar, Defesa total…" onClick={() => setStep('manobras')} />
+                <BigButton icon="🥷" label="Manobras" sub={agindoIlusorio ? 'Bunshin só se move' : 'Fintar, Agarrar, Defesa total…'} disabled={agindoIlusorio} onClick={() => setStep('manobras')} />
                 {/* Celular (design do Canva): botão grande aqui. No PC ele fica na ordem de turnos, embaixo. */}
                 {currentCombatant && !isGM && (
                   <button type="button" disabled={busy}

@@ -152,6 +152,11 @@ export default function CombatTracker({ roomId, playerId, isGM = false, onRoll }
     setBusy(true);
     await desfazerArmasSustentadas(combatants.map((c) => c.character_id).filter(Boolean));
     await limparMarcasDeCena(roomId); // fim do combate = fim da cena (Kuchiyose, Kawarimi… valem de novo)
+    // Bunshin (pág. 123) só vale na cena: os clones ilusórios somem do mapa junto com o combate.
+    // (Kage Bunshin fica: ele só some quando o dono desfaz ou quando leva dano.)
+    const { error: erroClones } = await supabase.from('map_tokens').delete()
+      .eq('room_id', roomId).eq('is_clone', true).eq('sprite->clone->>tipo', 'ilusorio');
+    if (erroClones) console.warn('Fim do combate: clones do Bunshin não sumiram', erroClones);
     await supabase.from('room_combat').delete().eq('room_id', roomId);
     await updateRoomCombat({ combat_active: false, combat_round: 0, combat_turn: null });
     setCombatants([]);
