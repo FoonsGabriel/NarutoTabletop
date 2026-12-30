@@ -226,7 +226,7 @@ export default function ManobrasPanel({ actor, profile, engineRef, actionState, 
         const r = resistido(precA, precB);
         animar({ tipo: 'fumaca' });
         texto = `${actor.name} usou Bunshin para fintar ${alvo.character.name} (−4 CK): ${r.ta} contra ${r.tb} → ${r.venceu ? 'fintado' : 'não caiu'}.`;
-        if (r.venceu) await comCondicao(alvo.character, 'fintado', { por: actor.id }, 1);
+        if (r.venceu) await comCondicao(alvo.character, 'fintado', { por: actor.id, arremesso: true }, 2);
       } else if (m.id === 'henge') {
         await marcar('Henge (transformado)');
         animar({ tipo: 'fumaca' });
@@ -265,7 +265,8 @@ export default function ManobrasPanel({ actor, profile, engineRef, actionState, 
         const precB = pericia(alvo.character, 'prontidao');
         const r = resistido(precA, precB);
         texto = `${actor.name} fintou ${alvo.character.name}: Agilidade ${r.a.join('+')}+${precA}=${r.ta} contra Prontidão ${r.b.join('+')}+${precB}=${r.tb} → ${r.venceu ? 'fintado (−2 na defesa contra o próximo ataque corpo a corpo)' : 'não caiu'}.`;
-        if (r.venceu) await comCondicao(alvo.character, 'fintado', { por: actor.id }, 1);
+        // 2 turnos do alvo: o 1º começa antes de quem fintou poder atacar (com 1, a finta sumia sem servir).
+        if (r.venceu) await comCondicao(alvo.character, 'fintado', { por: actor.id }, 2);
       } else if (m.especial) {
         const { res, defesa, diferenca, bonusAlvo } = especial(alvo);
         const nomeDef = { esquiva: 'Esquiva', bloqueio: 'Bloqueio', antecipar: 'Antecipar' }[defesa];

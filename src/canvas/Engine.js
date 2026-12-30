@@ -10,6 +10,7 @@ import { Fog } from './Fog.js';
 import { Marks } from './Marks.js';
 import { Selecao } from './Selecao.js';
 import { playAttackSound } from '../services/Sfx';
+import { mesclarFicha } from '../services/MesclarFicha';
 import { DangerZone } from './DangerZone.js';
 import { AttackFx } from './AttackFx.js';
 import { Blood } from './Blood.js';
@@ -984,7 +985,7 @@ export class CanvasEngine {
 
   upsertCharacter(character) {
     if (!character?.id) return;
-    this.characters[character.id] = character;
+    this.characters[character.id] = mesclarFicha(this.characters[character.id], character); // o aviso pode vir sem os atributos
     this.refreshTokensOf(character.id);
     window.dispatchEvent(new CustomEvent('vtt:character', { detail: character.id })); // barra de iniciativa
   }

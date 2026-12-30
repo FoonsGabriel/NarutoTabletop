@@ -224,7 +224,7 @@ export function attackModes(arma, opts) {
         avisos.push(`Duas mãos: ${arma.unidades * 2} lançadas, dano de arma dobrado`);
       }
     }
-    if (!corpo) avisos.push('−3 se houver inimigo no seu alcance corpo a corpo');
+    if (!corpo) avisos.push('−3 se houver inimigo colado em você (entra sozinho na conta)');
 
     const atributo = corpo ? 'forca' : 'destreza';
     let danoBase = arma.danoFixo != null
@@ -244,6 +244,7 @@ export function attackModes(arma, opts) {
 
     return {
       tipo,
+      grupo: arma.grupo,
       rotulo: corpo ? 'Golpear (CC)' : arma.grupo === 'explosivo' ? 'Arremessar (CD)' : 'À distância (CD)',
       precisao: Number(combat[tipo] || 0) - (proficiente ? 0 : 3) + bonus,
       danoBase,

@@ -4,7 +4,7 @@ import { supabase } from '../../../services/supabase/client';
 import { buildRollRow, rollDice } from '../../../services/Rolls';
 import { ACTION_TYPES, actionsForRound, freeSlots, perdaPorCondicao, slotsFor, passarTurno, useAction as registerAction, acoesDoParceiro, juntarAcoes, semPadraoDe, divisorDoGrupo } from '../services/Combat';
 import { comoSair, condicoesDe, limitesDoTurno, novaCondicao, podeKawarimi } from '../data/Condicoes';
-import { applySituation, combatProfile, damageUpdate, forecast, resolveAttack, vitalityState, cloneDoToken, fichaDoToken, perfilDeClone } from '../services/Attack';
+import { applySituation, combatProfile, damageUpdate, forecast, resolveAttack, vitalityState, cloneDoToken, fichaDoToken, perfilDeClone, fintaVale } from '../services/Attack';
 import { deslocamentoBlocos, movementBudget } from '../services/Movement';
 import { jutsuList } from '../services/Jutsus';
 import JutsuPanel from './JutsuPanel.jsx';
@@ -398,6 +398,23 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
     });
   };
 
+  /** Tem inimigo colado em quem ataca? (−3 em arma à distância). Caídos sem Vitalidade e ocultos não contam. */
+  const temInimigoColado = () => {
+    const engine = engineRef.current;
+    const me = engine?.tokens[actorTokenId];
+    if (!me) return false;
+    const g = engine.gridSize || 64;
+    const cell = (t) => ({ c: Math.floor(t.container.x / g), r: Math.floor(t.container.y / g) });
+    const a = cell(me);
+    const meuLado = Boolean(actor?.is_npc);
+    return Object.values(engine.tokens).some((t) => {
+      const outro = engine.characters[t.data.character_id];
+      if (t === me || t.mode === 'prop' || t.data.is_hidden || !outro || Boolean(outro.is_npc) === meuLado || Number(outro.hp_current ?? 1) <= 0) return false;
+      const c = cell(t);
+      return Math.max(Math.abs(a.c - c.c), Math.abs(a.r - c.r)) <= 1;
+    });
+  };
+
   // Arma guardada (regras do livro): sacar gasta a Parcial (pág. 266) e já segue para o ataque.
   const parcialLivre = !strict || slotsFor('parcial', actionState) !== null;
   const sacarEAtacar = async (option) => {
@@ -430,7 +447,7 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
       onPick: async (tokenData) => {
         const { data } = await supabase.from('characters').select('*').eq('id', fichaDoToken(tokenData)).single();
         if (!data) { setStep('attacks'); return; }
-        setTarget({ token: tokenData, character: data, flanked: isFlanked(tokenData.id) });
+        setTarget({ token: tokenData, character: data, flanked: isFlanked(tokenData.id), colado: temInimigoColado() });
         setDefense('esquiva');
         setStep('forecast');
       },
@@ -453,6 +470,7 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
     const perfilAlvo = cloneDoToken(target.token)?.tipo === 'solido' ? perfilDeClone(combatProfile(target.character)) : combatProfile(target.character);
     return applySituation(profile, attack.modo, perfilAlvo, {
       flanked: target.flanked,
+      inimigoColado: target.colado,
       bonusAtaque,
       desprevenido: Boolean(opcoes.furtivo),
       autoCritico: Boolean(opcoes.misericordia && alvoIndefeso),
@@ -558,6 +576,13 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
       res = resolveAttack({ modo: situation.modo, maxGrau: profile.maxGrau, target: targetProfile, defense: usedDefense === 'kawarimi' ? 'esquiva' : usedDefense });
       // Comandar Parceiro (pág. 269): dano dividido pelas ações Padrão usadas na rodada.
       if (divisorDano > 1 && res.dano) res = { ...res, dano: Math.floor(res.dano / divisorDano), reason: `${res.reason} (dano ÷ ${divisorDano}: parceiro na rodada)` };
+    }
+    // A finta valia só para este ataque: acertando ou não, acaba aqui.
+    if (!cloneAlvo && fintaVale(target.character.active_modes, actor.id, attack.modo)) {
+      const { data: alvoAgora } = await supabase.from('characters').select('active_modes').eq('id', target.character.id).single();
+      const modos = Array.isArray(alvoAgora?.active_modes) ? alvoAgora.active_modes : [];
+      const resto = modos.filter((m) => !(m.condicao === 'fintado' && m.por === actor.id));
+      if (resto.length !== modos.length) await supabase.from('characters').update({ active_modes: resto }).eq('id', target.character.id);
     }
     const playing = playAnim({ from: actorTokenId, to: [target.token.id], ...fxFor({ tipo: attack.modo.tipo, arma: attack.arma }), hit: [res.hit] });
     const label = `Ataque: ${attack.nome} → ${target.character.name}`;

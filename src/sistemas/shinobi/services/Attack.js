@@ -257,7 +257,16 @@ function perfilBase(character) {
  *  - não dá para Bloquear inimigos 2 ou mais categorias maiores.
  * Retorna { modo, target, notes } já ajustados para forecast/resolveAttack.
  */
-export function applySituation(attacker, modo, target, { flanked = false, bonusAtaque = 0, desprevenido = false, autoCritico = false } = {}) {
+/**
+ * Finta (págs. 124 e 263): só vale para o próximo ataque de QUEM fintou.
+ * Fintar = ataque corpo a corpo; com Bunshin, também arremesso. Marcada à mão pelo Mestre (sem `por`): vale para todos.
+ */
+export function fintaVale(modosDoAlvo, atacanteId, modo) {
+  return (Array.isArray(modosDoAlvo) ? modosDoAlvo : []).some((m) => m.condicao === 'fintado' && (!m.por
+    || (m.por === atacanteId && (modo.tipo === 'cc' || (m.arremesso && modo.tipo === 'cd' && modo.grupo === 'arremesso')))));
+}
+
+export function applySituation(attacker, modo, target, { flanked = false, bonusAtaque = 0, desprevenido = false, autoCritico = false, inimigoColado = false } = {}) {
   const notes = [];
   const sizeBonus = modo.tipo === 'cc' || modo.tipo === 'cd' ? sizeAttackBonus(attacker.size, target.size) : 0;
   if (sizeBonus) notes.push(`✅ Ele é ${sizeInfo(target.size).label.toLowerCase()}: alvo grande, +${sizeBonus} no seu ataque`);
@@ -268,10 +277,15 @@ export function applySituation(attacker, modo, target, { flanked = false, bonusA
   // Condições prejudiciais (págs. 275–278): no máximo −3 num mesmo teste.
   const atkConds = attacker.condicoes || [];
   // Ataque furtivo (pág. 261): o alvo é considerado desprevenido.
-  const defConds = desprevenido ? [...(target.condicoes || []), findCondicao('desprevenido')] : (target.condicoes || []);
+  const fintado = fintaVale(target.character?.active_modes, attacker.character?.id, modo);
+  const condsAlvo = (target.condicoes || []).filter((c) => c.id !== 'fintado' || fintado);
+  const defConds = desprevenido ? [...condsAlvo, findCondicao('desprevenido')] : condsAlvo;
   const area = modo.area || modo.ataque === 'area';
   const atkPen = penalidadeAtaque(atkConds, modo.tipo, attacker.limitePenalidade ?? -3);
   if (atkPen) notes.push(`⚠️ Você está ${atkConds.map((c) => c.nome.toLowerCase()).join(' e ')}: ${atkPen} no seu ataque`);
+  // Arma à distância com inimigo no alcance corpo a corpo: −3 (nos jutsus, `jutsuMode` já desconta).
+  const colado = inimigoColado && modo.tipo === 'cd' && !modo.jutsu ? -3 : 0;
+  if (colado) notes.push('⚠️ Tem inimigo colado em você: −3 para atirar ou arremessar');
   const limDef = target.limitePenalidade ?? -3;
   let defMod = penalidadeDefesa(defConds, { tipo: modo.tipo, area, limite: limDef }) - flank;
   if (defMod < limDef && !defConds.some((c) => c.regras?.caido && modo.tipo === 'cd' && !area)) defMod = limDef;
@@ -299,7 +313,7 @@ export function applySituation(attacker, modo, target, { flanked = false, bonusA
 
   const d = target.defenses;
   return {
-    modo: { ...modo, precisao: Number(modo.precisao || 0) + sizeBonus + atkPen + Number(bonusAtaque || 0), falhaCamuflagem: Math.max(limitesAtacante.falhaAtaque || 0, Number(target.camuflagem || 0)), autoCritico },
+    modo: { ...modo, precisao: Number(modo.precisao || 0) + sizeBonus + atkPen + colado + Number(bonusAtaque || 0), falhaCamuflagem: Math.max(limitesAtacante.falhaAtaque || 0, Number(target.camuflagem || 0)), autoCritico },
     target: {
       ...target,
       autoSucesso: limitesAlvo.autoSucesso,

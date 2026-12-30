@@ -561,7 +561,7 @@ export default function Room() {
               } else {
                 engineRef.current.upsertCharacter(payload.new);
                 // Kuchiyose (pág. 224): com Vitalidade 0 ou menos a criatura volta sozinha (o Mestre tira do mapa).
-                const criatura = payload.new?.attributes?.criatura;
+                const criatura = engineRef.current.characters[payload.new.id]?.attributes?.criatura; // já mesclada (o aviso pode vir sem os atributos)
                 if (gmMode && criatura && Number(payload.new.hp_current) <= 0
                   && Object.values(engineRef.current.tokens).some((t) => t.data.character_id === payload.new.id)) {
                   supabase.from('map_tokens').delete().eq('character_id', payload.new.id).then(({ error }) => {

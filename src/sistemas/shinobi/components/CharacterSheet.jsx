@@ -44,6 +44,7 @@ import { CLAS_E_HIJUTSUS, GRADUACOES, TODOS_CLAS, VILAS } from '../data/Ficha';
 import { missingPrereqs, requisitosDe } from '../data/PreRequisitos';
 import CatalogoFicha from './CatalogoFicha.jsx';
 import { trackedUpdate } from '../../../services/Undo';
+import { mesclarFicha } from '../../../services/MesclarFicha';
 import { useLiberacoes } from '../../../services/RegrasMesa';
 import { LiberacoesFicha, idsDosClas } from '../../../components/Liberacoes';
 import EnviarFicha from '../../../components/EnviarFicha.jsx';
@@ -502,16 +503,16 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
         { event: 'UPDATE', schema: 'public', table: 'characters', filter: `id=eq.${characterId}` },
         (payload) => {
           const fresh = payload.new;
-          setCharacter(fresh);
+          setCharacter((current) => mesclarFicha(current, fresh));
           setDraft((current) => {
-            if (!current) return fresh;
+            if (!current) return current; // sem rascunho ainda: o carregamento traz a ficha inteira
             return {
               ...current,
               hp_current: fresh.hp_current,
               hp_max: fresh.hp_max,
               chakra_current: fresh.chakra_current,
               chakra_max: fresh.chakra_max,
-              active_modes: fresh.active_modes,
+              active_modes: fresh.active_modes ?? current.active_modes,
               xp: fresh.xp ?? current.xp,
               level: fresh.level ?? current.level,
               ryo: fresh.ryo ?? current.ryo,
@@ -917,23 +918,35 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
   const savedFigure = character?.attributes?.figure || {};
   const figureChanged = JSON.stringify(savedFigure) !== JSON.stringify(figureDraft || {});
 
+  /**
+   * Salva só alguns campos da ficha, em cima do que está no banco AGORA (nunca da cópia da tela,
+   * que pode estar velha ou incompleta). Se não der para ler a ficha, não grava nada.
+   */
+  const salvarCampos = async (campos, rotulo = null) => {
+    const { data: atual, error: erroLer } = await supabase.from('characters').select('attributes').eq('id', character.id).single();
+    if (erroLer || !atual?.attributes) return { error: erroLer || { message: 'não consegui ler a ficha; nada foi alterado.' } };
+    const attributes = { ...atual.attributes, ...campos };
+    const { error } = rotulo
+      ? await trackedUpdate(character.id, { attributes }, rotulo)
+      : await supabase.from('characters').update({ attributes }).eq('id', character.id);
+    if (error) return { error };
+    setCharacter((current) => ({ ...current, attributes }));
+    setDraft((current) => ({ ...current, attributes: { ...(current.attributes || {}), ...campos } }));
+    return { error: null };
+  };
+
   const saveFigure = async () => {
     if (!character || savingFigure) return;
     setSavingFigure(true);
     setError('');
 
     const figure = figureDraft?.url ? { ...figureDraft, mode: 'figure' } : {};
-    const nextAttributes = { ...(character.attributes || {}), figure };
-
-    const { error: sheetError } = await supabase.from('characters').update({ attributes: nextAttributes }).eq('id', character.id);
+    const { error: sheetError } = await salvarCampos({ figure });
     if (sheetError) {
       setError(`Erro ao salvar a aparência: ${sheetError.message}`);
       setSavingFigure(false);
       return;
     }
-
-    setCharacter((current) => ({ ...current, attributes: nextAttributes }));
-    setDraft((current) => ({ ...current, attributes: { ...(current.attributes || {}), figure } }));
 
     const { error: tokenError } = await supabase.from('map_tokens').update({ sprite: figure }).eq('character_id', character.id);
     if (tokenError) setError(`A ficha foi salva, mas o token não atualizou: ${tokenError.message}`);
@@ -945,11 +958,8 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
   // Versões da skin (canvas/VersoesSkin.js): o token escolhe sozinho; aqui só salva a lista.
   const saveVersoes = async (versoes, fixa) => {
     if (!character) return;
-    const nextAttributes = { ...(character.attributes || {}), figure_versoes: versoes, figure_versao_fixa: fixa };
-    const { error: updateError } = await supabase.from('characters').update({ attributes: nextAttributes }).eq('id', character.id);
+    const { error: updateError } = await salvarCampos({ figure_versoes: versoes, figure_versao_fixa: fixa });
     if (updateError) { setError(`Erro ao salvar as versões: ${updateError.message}`); return; }
-    setCharacter((current) => ({ ...current, attributes: nextAttributes }));
-    setDraft((current) => ({ ...current, attributes: { ...(current.attributes || {}), figure_versoes: versoes, figure_versao_fixa: fixa } }));
     setNotice('Versões da skin salvas!');
   };
 
@@ -961,10 +971,7 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
     if (!character || !kikaichuu) return;
     // −1: marca a perda agora · +1: tira a perda mais antiga
     const perdas = delta < 0 ? [...kikaichuu.perdas, Date.now()] : [...kikaichuu.perdas].sort((a, b) => a - b).slice(1);
-    const nextAttributes = { ...(character.attributes || {}), kikaichuu_perdas: perdas };
-    setCharacter((current) => ({ ...current, attributes: nextAttributes }));
-    setDraft((current) => ({ ...current, attributes: { ...(current.attributes || {}), kikaichuu_perdas: perdas } }));
-    const { error: updateError } = await trackedUpdate(character.id, { attributes: nextAttributes }, `${character.name}: kikaichuu ${delta < 0 ? '−1' : '+1'}`);
+    const { error: updateError } = await salvarCampos({ kikaichuu_perdas: perdas }, `${character.name}: kikaichuu ${delta < 0 ? '−1' : '+1'}`);
     if (updateError) setError(`Erro ao salvar os kikaichuu: ${updateError.message}`);
   };
 
@@ -977,10 +984,7 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
   const alternarAnimKujaku = async () => {
     if (!character) return;
     const off = !kujakuAnimOff;
-    const nextAttributes = { ...(character.attributes || {}), kujaku_animacao_off: off };
-    setCharacter((current) => ({ ...current, attributes: nextAttributes }));
-    setDraft((current) => ({ ...current, attributes: { ...(current.attributes || {}), kujaku_animacao_off: off } }));
-    const { error: updateError } = await trackedUpdate(character.id, { attributes: nextAttributes }, `${character.name}: animação do Kujaku ${off ? 'desligada' : 'ligada'}`);
+    const { error: updateError } = await salvarCampos({ kujaku_animacao_off: off }, `${character.name}: animação do Kujaku ${off ? 'desligada' : 'ligada'}`);
     if (updateError) setError(`Erro ao salvar: ${updateError.message}`);
   };
   const changeSaude = async (delta) => {
@@ -990,10 +994,7 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
     if (delta === 'sono') saude = 10;
     if (saude <= 0) { saude = 10; perdido += 1; alert('10º ponto de Saúde: perde 1 de Vigor para sempre (e 3 de Vitalidade) e fica fatigado depois do combate. Ajuste o Vigor na aba Atributos (Mestre).'); }
     saude = Math.min(10, saude);
-    const nextAttributes = { ...(character.attributes || {}), saude_kujaku: saude, kujaku_vigor_perdido: perdido };
-    setCharacter((current) => ({ ...current, attributes: nextAttributes }));
-    setDraft((current) => ({ ...current, attributes: { ...(current.attributes || {}), saude_kujaku: saude, kujaku_vigor_perdido: perdido } }));
-    const { error: updateError } = await trackedUpdate(character.id, { attributes: nextAttributes }, `${character.name}: Saúde do Kujaku ${saude}/10`);
+    const { error: updateError } = await salvarCampos({ saude_kujaku: saude, kujaku_vigor_perdido: perdido }, `${character.name}: Saúde do Kujaku ${saude}/10`);
     if (updateError) setError(`Erro ao salvar a Saúde: ${updateError.message}`);
   };
 
