@@ -496,11 +496,11 @@ function RulesPanel({ roomId, isGM }) {
 
   useEffect(() => {
     let active = true;
-    const read = (room) => ({ strict: room?.combat_strict ?? true, autoDamage: Boolean(room?.hud_settings?.auto_damage), defenderChoice: room?.hud_settings?.defender_choice !== false, hud: room?.hud_settings || {} });
+    const read = (room) => ({ strict: room?.combat_strict ?? true, defenderChoice: room?.hud_settings?.defender_choice !== false, hud: room?.hud_settings || {} });
     supabase.from('rooms').select('combat_strict, hud_settings').eq('id', roomId).single()
       .then(({ data }) => { if (active) setRules(read(data)); });
     const channel = supabase.channel(`rules_${roomId}_${uid()}`)
-      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'rooms', filter: `id=eq.${roomId}` }, (payload) => setRules((atual) => (payload.new?.hud_settings == null ? { ...read(payload.new), autoDamage: atual?.autoDamage ?? false, defenderChoice: atual?.defenderChoice ?? true, hud: atual?.hud || {} } : read(payload.new))))
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'rooms', filter: `id=eq.${roomId}` }, (payload) => setRules((atual) => (payload.new?.hud_settings == null ? { ...read(payload.new), defenderChoice: atual?.defenderChoice ?? true, hud: atual?.hud || {} } : read(payload.new))))
       .subscribe();
     return () => { active = false; supabase.removeChannel(channel); };
   }, [roomId]);
@@ -511,12 +511,6 @@ function RulesPanel({ roomId, isGM }) {
     setRules({ ...rules, strict: !rules.strict });
     const { error } = await supabase.from('rooms').update({ combat_strict: !rules.strict }).eq('id', roomId);
     if (error) alert('Erro ao salvar: ' + error.message);
-  };
-
-  const toggleAutoDamage = async () => {
-    const { error } = await patchHud(roomId, () => ({ auto_damage: !rules.autoDamage }));
-    if (error) alert('Erro ao salvar: ' + error.message);
-    else setRules((r) => ({ ...r, autoDamage: !rules.autoDamage }));
   };
 
   const toggleDefenderChoice = async () => {
@@ -547,13 +541,6 @@ function RulesPanel({ roomId, isGM }) {
         on={rules.strict}
         onToggle={toggleStrict}
         hint={rules.strict ? 'Cada um age só no próprio turno e dentro das ações e do deslocamento (págs. 255 e 262).' : 'Tudo liberado: o sistema mostra e registra, mas não trava nada.'}
-      />
-      <Row
-        title="Dano dos ataques"
-        value={rules.autoDamage ? 'Automático' : 'Mestre confirma'}
-        on={rules.autoDamage}
-        onToggle={toggleAutoDamage}
-        hint={rules.autoDamage ? 'O dano entra sozinho na Vitalidade do alvo.' : 'O Mestre vê o resultado e pode mudar o valor antes de aplicar.'}
       />
       <Row
         title="Defesa contra ataques"

@@ -406,8 +406,9 @@ export function forecast({ modo, maxGrau = 4, target, defense = 'esquiva' }) {
 
 /**
  * presetDice: dados do ataque já rolados (ataque em área: 1 teste para todos os alvos, pág. 89).
+ * presetDefense: dados da defesa já rolados (o Mestre rerola só o ataque do NPC).
  */
-export function resolveAttack({ modo, maxGrau = 4, target, defense = 'esquiva', presetDice = null }) {
+export function resolveAttack({ modo, maxGrau = 4, target, defense = 'esquiva', presetDice = null, presetDefense = null }) {
   const prec = Number(modo.precisao || 0);
   const crit = Number(modo.critico || 15);
   const def = target.defenses;
@@ -437,7 +438,7 @@ export function resolveAttack({ modo, maxGrau = 4, target, defense = 'esquiva', 
   } else {
     // Teste resistido; empate total rola de novo (o grau vem do último rolamento, pág. 258).
     for (let i = 0; i < 6; i += 1) {
-      const defenseDice = rollDice(2, 8);
+      const defenseDice = presetDefense ? [...presetDefense] : rollDice(2, 8);
       const at = sum + prec;
       const dt = defenseDice[0] + defenseDice[1] + defPrec;
       defenseRolls.push({ dice: defenseDice, total: dt });
@@ -481,6 +482,29 @@ export function resolveAttack({ modo, maxGrau = 4, target, defense = 'esquiva', 
     dano,
     reason,
   };
+}
+
+/** Dano final depois do grau: grau mínimo, Técnica Poderosa e divisão com parceiros. */
+export function danoAjustado(res, { grauMinimo = 0, poderosa = false, divisor = 1 } = {}) {
+  let { dano } = res;
+  if (!res.hit || !dano || !res.grau) return dano;
+  if (grauMinimo && res.grau < grauMinimo) dano = Math.ceil((dano / res.grau) * grauMinimo);
+  if (poderosa) dano = Math.ceil((dano / res.grau) * (res.grau + 0.5));
+  return divisor > 1 ? Math.floor(dano / divisor) : dano;
+}
+
+/** O que precisa ficar guardado para o Mestre rerolar o ataque de um NPC (vai para o sessionStorage: só o essencial). */
+export const dadosParaRerolar = ({ modo, maxGrau, target, defense, ajustes = {} }) => ({
+  modo, maxGrau, defense, ajustes,
+  target: { defenses: target.defenses, autoSucesso: target.autoSucesso, durezaCorpo: target.durezaCorpo },
+});
+
+/** Rola de novo só o ataque; a defesa que o alvo já rolou continua a mesma. */
+export function rerolarAtaque(item) {
+  const { modo, maxGrau, target, defense, ajustes } = item.rerolar;
+  const ultima = item.defenseRolls?.[item.defenseRolls.length - 1];
+  const res = resolveAttack({ modo, maxGrau, target, defense, presetDefense: ultima?.dice || null });
+  return { ...item, ...res, defenseRolls: res.defenseRolls.length ? res.defenseRolls : item.defenseRolls, dano: danoAjustado(res, ajustes), drenar: res.hit ? Number(ajustes.drena || 0) : 0, vezes: (item.vezes || 0) + 1 };
 }
 
 // ---------------------------------------------------------------------

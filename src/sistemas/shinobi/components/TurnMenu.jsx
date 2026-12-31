@@ -4,7 +4,7 @@ import { supabase } from '../../../services/supabase/client';
 import { buildRollRow, rollDice } from '../../../services/Rolls';
 import { ACTION_TYPES, actionsForRound, freeSlots, perdaPorCondicao, slotsFor, passarTurno, useAction as registerAction, acoesDoParceiro, juntarAcoes, semPadraoDe, divisorDoGrupo } from '../services/Combat';
 import { comoSair, condicoesDe, limitesDoTurno, novaCondicao, podeKawarimi } from '../data/Condicoes';
-import { applySituation, combatProfile, damageUpdate, forecast, resolveAttack, vitalityState, cloneDoToken, fichaDoToken, perfilDeClone, fintaVale } from '../services/Attack';
+import { applySituation, combatProfile, damageUpdate, forecast, resolveAttack, vitalityState, cloneDoToken, fichaDoToken, perfilDeClone, fintaVale, dadosParaRerolar, rerolarAtaque } from '../services/Attack';
 import { deslocamentoBlocos, movementBudget } from '../services/Movement';
 import { jutsuList } from '../services/Jutsus';
 import JutsuPanel from './JutsuPanel.jsx';
@@ -54,7 +54,6 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
   const [pending, setPending] = useState([]); // (Mestre) ataques esperando confirmação
   const [esperandoMestre, setEsperandoMestre] = useState(() => lerLista(`vtt_espera_${roomId}`)); // (jogador) danos que o Mestre ainda não resolveu
   const respondidosRef = useRef(new Set()); // defesas que eu já respondi (o pedido se repete)
-  const [autoDamage, setAutoDamage] = useState(false);
   const [defenderChoice, setDefenderChoice] = useState(true); // defensor escolhe a própria defesa
   const [defenseRequests, setDefenseRequests] = useState([]); // pedidos que EU preciso responder
   const [waiting, setWaiting] = useState([]);                 // pedidos que EU fiz e aguardo
@@ -67,7 +66,6 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
   // (Mestre) ataques dos inimigos: rolagem escondida e/ou o Mestre aprova o dano antes de entrar.
   const lerPref = (k, padrao) => { try { const v = localStorage.getItem(k); return v === null ? padrao : v === '1'; } catch { return padrao; } };
   const [segredoMestre, setSegredoMestre] = useState(() => lerPref('vtt_gm_secreto', true));
-  const [aprovarMestre, setAprovarMestre] = useState(() => lerPref('vtt_gm_aprovar', true));
   const mudarPref = (k, set) => (v) => { set(v); try { localStorage.setItem(k, v ? '1' : '0'); } catch { /* ignore */ } };         // invocação (parceiro) agindo agora; null = o titular
   const channelRef = useRef(null);
 
@@ -109,7 +107,7 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
   // Inimigo/NPC na mão do Mestre (não um jogador que ele está controlando).
   const doMestre = Boolean(isGM && actor && !ehDeJogador);
   const secreto = doMestre && segredoMestre;
-  const aprovar = doMestre && aprovarMestre;
+  const aprovar = doMestre; // dano de jogador entra direto; o de NPC o Mestre aplica ou rerola, sem ninguém ver
   // Invocação agindo: quem manda é o dono de quem invocou (pág. 269).
   const donoTitular = agindoId ? engineRef.current?.characters?.[currentCombatant?.character_id]?.owner_id : actor?.owner_id;
   const canAct = Boolean(actor && (combatState.active || livre) && (actor.owner_id === playerId || donoTitular === playerId || (isGM && (!ehDeJogador || controlando))));
@@ -229,18 +227,9 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
   useEffect(() => {
     supabase.from('rooms').select('hud_settings').eq('id', roomId).single()
       .then(({ data }) => {
-        setAutoDamage(Boolean(data?.hud_settings?.auto_damage));
         setDefenderChoice(data?.hud_settings?.defender_choice !== false);
       });
   }, [roomId]);
-
-  const toggleAutoDamage = async () => {
-    const { data } = await supabase.from('rooms').select('hud_settings').eq('id', roomId).single();
-    const next = { ...(data?.hud_settings || {}), auto_damage: !autoDamage };
-    setAutoDamage(!autoDamage);
-    channelRef.current?.send({ type: 'broadcast', event: 'config', payload: { autoDamage: !autoDamage } });
-    await supabase.from('rooms').update({ hud_settings: next }).eq('id', roomId);
-  };
 
   // ---------- Canal ao vivo: pedidos para o Mestre e efeitos no mapa ----------
   const showFx = useCallback(({ tokenId, text, color, blood, genjutsu, selo, kuchiyose, cartao, visual }) => {
@@ -260,11 +249,9 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
     const channel = supabase.channel(`attacks_${roomId}`)
       .on('broadcast', { event: 'fx' }, ({ payload }) => showFx(payload))
       .on('broadcast', { event: 'anim' }, ({ payload }) => engineRef.current?.playAttack(payload))
-      .on('broadcast', { event: 'config' }, ({ payload }) => setAutoDamage(Boolean(payload.autoDamage)))
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'rooms', filter: `id=eq.${roomId}` }, (payload) => {
         // Atualização parcial do Supabase pode vir sem hud_settings: aí não mexe.
         if (payload.new?.hud_settings) {
-          setAutoDamage(Boolean(payload.new.hud_settings.auto_damage));
           setDefenderChoice(payload.new.hud_settings.defender_choice !== false);
         }
       })
@@ -683,7 +670,19 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
       const resto = modos.filter((m) => !(m.condicao === 'fintado' && m.por === actor.id));
       if (resto.length !== modos.length) await supabase.from('characters').update({ active_modes: resto }).eq('id', target.character.id);
     }
-    const playing = playAnim({ from: actorTokenId, to: [target.token.id], ...fxFor({ tipo: attack.modo.tipo, arma: attack.arma }), hit: [res.hit] });
+    const anim = { from: actorTokenId, to: [target.token.id], ...fxFor({ tipo: attack.modo.tipo, arma: attack.arma }) };
+    // Ataque de NPC: nada aparece para os jogadores (nem animação, nem dados) até o Mestre decidir.
+    if (aprovar && !res.kawarimi && !cloneAlvo) {
+      setPending((list) => [...list, {
+        ...res, id: uid(), attackerName: actor.name, targetName: target.character.name, targetCharacterId: target.character.id,
+        targetTokenId: target.token.id, attackerTokenId: actorTokenId, weapon: attack.nome, doMestre: true, secreto, anim,
+        defesaUsada: usedDefense, misericordia: Boolean(opcoes.misericordia && alvoIndefeso),
+        rerolar: dadosParaRerolar({ modo: situation.modo, maxGrau: profile.maxGrau, target: targetProfile, defense: usedDefense === 'kawarimi' ? 'esquiva' : usedDefense, ajustes: { divisor: divisorDano } }),
+      }]);
+      resetFlow();
+      return;
+    }
+    const playing = playAnim({ ...anim, hit: [res.hit] });
     const label = `Ataque: ${attack.nome} → ${target.character.name}`;
     if (!res.kawarimi) {
       const row = buildRollRow({ roomId, playerId, playerName, label, sides: 8, dice: res.attackDice, modifier: situation.modo.precisao, isSecret: secreto });
@@ -718,20 +717,12 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
       broadcastFx({ tokenId: target.token.id, text: res.kawarimi ? 'Kawarimi!' : res.falhaCritica ? 'Falha crítica!' : usedDefense === 'esquiva' ? 'Esquivou!' : usedDefense === 'bloqueio' ? 'Bloqueou!' : 'Antecipou!', color: 0xd4d4d8 });
       await postChat(`${actor.name} atacou ${target.character.name} com ${attack.nome}: ${secreto ? (res.kawarimi ? res.reason : 'errou.') : res.reason}`);
       setResult({ ...full, applied: true });
-    } else if (aprovar) {
-      // O Mestre vê o resultado e decide se o dano entra (pode ajustar ou anular).
-      setPending((list) => [...list, { ...full, doMestre: true, secreto }]);
-      setResult({ ...full, applied: false, aguardandoMestre: true });
-    } else if (autoDamage || isGM) {
+    } else {
+      // Dano de jogador entra direto (o Mestre desfaz em ↩ se precisar).
       await postChat(`${actor.name} atacou ${target.character.name} com ${attack.nome}: ${secreto ? 'acertou' : `${res.reason} Grau ${res.grau}`}.`);
       const update = await applyResult(full);
       if (opcoes.misericordia && alvoIndefeso) await testeMisericordia(target.character);
       setResult({ ...full, applied: Boolean(update), hpAfter: update?.hpAfter });
-    } else {
-      // O Mestre confirma antes de mexer na Vitalidade.
-      await postChat(`${actor.name} atacou ${target.character.name} com ${attack.nome}: ${res.reason} Grau ${res.grau} → ${res.dano} de dano (aguardando o Mestre).`);
-      enviarPendente(full);
-      setResult({ ...full, applied: false });
     }
     setStep('result');
     setBusy(false);
@@ -799,14 +790,48 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
     resolvidos.marcar(item.id);
     setPending((list) => list.filter((p) => p.id !== item.id));
     channelRef.current?.send({ type: 'broadcast', event: 'pending_done', payload: { id: item.id } });
+    if (item.anim) { await revelarNpc(item, dano); return; }
     if (dano === null) {
       await postChat(item.doMestre
-        ? `${item.attackerName} atacou ${item.targetName} com ${item.weapon}: sem efeito.`
+        ? `${item.attackerName} atacou ${item.targetName} com ${item.weapon}: errou.`
         : `O Mestre anulou o dano de ${item.attackerName} em ${item.targetName}.`);
       return;
     }
     if (item.doMestre) await postChat(`${item.attackerName} atacou ${item.targetName} com ${item.weapon}: ${item.secreto ? 'acertou' : `${item.reason} Grau ${item.grau}`}.`);
     await applyResult({ ...item, dano });
+  };
+
+  /** O Mestre rola de novo o ataque do NPC: só ele vê; os jogadores só recebem o resultado final. */
+  const rerolarPendente = (item) => {
+    const novo = rerolarAtaque(item);
+    setPending((list) => list.map((p) => (p.id === item.id ? novo : p)));
+  };
+
+  /** O Mestre decidiu: agora sim a mesa vê a animação, a rolagem e o resultado (sem sinal de rerrolagem). */
+  const revelarNpc = async (item, dano) => {
+    const acertou = Boolean(item.hit && dano !== null);
+    await playAnim({ ...item.anim, hit: [acertou] });
+    if (dano !== null) { // anulado: os dados não combinariam com o "errou"
+      const { modo } = item.rerolar;
+      await supabase.from('room_rolls').insert(buildRollRow({ roomId, playerId, playerName, label: `Ataque: ${item.weapon} → ${item.targetName}`, sides: 8, dice: item.attackDice, modifier: modo.precisao, isSecret: item.secreto }));
+      const ultima = item.defenseRolls?.[item.defenseRolls.length - 1];
+      if (ultima && item.defesaUsada !== 'esquiva') {
+        const def = item.rerolar.target.defenses[item.defesaUsada === 'bloqueio' ? 'bloqueio' : 'antecipar'];
+        await supabase.from('room_rolls').insert(buildRollRow({ roomId, playerId, playerName: item.targetName, label: `Defesa (${item.defesaUsada === 'bloqueio' ? 'Bloquear' : 'Antecipar'}): ${item.targetName}`, sides: 8, dice: ultima.dice, modifier: def.precisao }));
+      }
+    }
+    if (!acertou) {
+      const texto = { esquiva: 'Esquivou!', bloqueio: 'Bloqueou!', antecipar: 'Antecipou!' }[item.defesaUsada] || 'Errou!';
+      broadcastFx({ tokenId: item.targetTokenId, text: dano === null ? 'Errou!' : item.falhaCritica && !item.secreto ? 'Falha crítica!' : texto, color: 0xd4d4d8 });
+      await postChat(`${item.attackerName} atacou ${item.targetName} com ${item.weapon}: ${item.secreto || dano === null ? 'errou.' : item.reason}`);
+      return;
+    }
+    await postChat(`${item.attackerName} atacou ${item.targetName} com ${item.weapon}: ${item.secreto ? 'acertou' : `${item.reason} Grau ${item.grau}`}.`);
+    await applyResult({ ...item, dano });
+    if (item.misericordia) {
+      const { data: alvo } = await supabase.from('characters').select('*').eq('id', item.targetCharacterId).single();
+      if (alvo) await testeMisericordia(alvo);
+    }
   };
 
   // ---------------------------------------------------------------
@@ -818,7 +843,7 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
       {defenseRequests.map((request) => (
         <DefenseRequestCard key={request.id} request={request} onAnswer={answerDefense} />
       ))}
-      {isGM && pending.map((item) => <PendingCard key={item.id} item={item} onResolve={resolvePending} />)}
+      {isGM && pending.map((item) => <PendingCard key={`${item.id}-${item.vezes || 0}`} item={item} onResolve={resolvePending} onRerolar={rerolarPendente} />)}
     </div>
   );
 
@@ -875,15 +900,7 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
                 <>
                   <button type="button" onClick={() => mudarPref('vtt_gm_secreto', setSegredoMestre)(!segredoMestre)} title="Rolagens dos inimigos: escondidas (os jogadores só veem acertou/errou e o dano) ou públicas"
                     className={`ml-1 rounded border px-1.5 py-0.5 text-[9px] font-bold ${segredoMestre ? 'border-amber-700 text-amber-300' : 'border-zinc-700 text-zinc-400'}`}>{segredoMestre ? '🔒 Secreto' : '👁 Público'}</button>
-                  <button type="button" onClick={() => mudarPref('vtt_gm_aprovar', setAprovarMestre)(!aprovarMestre)} title="Dano dos inimigos: você aprova (pode ajustar ou anular) antes de entrar, ou entra direto"
-                    className={`ml-1 rounded border px-1.5 py-0.5 text-[9px] font-bold ${aprovarMestre ? 'border-amber-700 text-amber-300' : 'border-zinc-700 text-zinc-400'}`}>{aprovarMestre ? '✋ Eu aprovo' : '⚡ Direto'}</button>
                 </>
-              )}
-              {isGM && (
-                <button type="button" onClick={toggleAutoDamage} title="Quando um jogador acerta: o dano entra sozinho ou você confirma antes"
-                  className={`ml-1 rounded border px-1.5 py-0.5 text-[9px] font-bold ${autoDamage ? 'border-emerald-700 text-emerald-300' : 'border-amber-700 text-amber-300'}`}>
-                  {autoDamage ? 'Dano automático' : 'Mestre confirma'}
-                </button>
               )}
               {isGM && controlando && (
                 <button type="button" onClick={() => setControlando(false)} title="Devolver o turno para o jogador"
@@ -1019,7 +1036,7 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
                 actionState={actionState}
                 strict={strict}
                 isGM={isGM}
-                autoDamage={livre && !isGM ? false : autoDamage}
+                autoDamage={!livre || isGM}
                 currentCombatant={currentCombatant}
                 onActionsSaved={salvarAcoes}
                 divisorDano={divisorDano}
@@ -1273,21 +1290,28 @@ function Stat({ label, value }) {
   );
 }
 
-/** Card do Mestre: confirmar (ou mudar) o dano que um jogador causou. */
-function PendingCard({ item, onResolve }) {
+/** Card que só o Mestre vê: aplicar, rolar de novo, mudar o valor ou anular. */
+function PendingCard({ item, onResolve, onRerolar }) {
   const [value, setValue] = useState(item.dano);
+  const [mudando, setMudando] = useState(false);
+  const errou = item.anim && !item.hit;
+  const menor = 'rounded border border-zinc-700 px-2 py-1.5 text-zinc-300 hover:text-white';
   return (
-    <div className="rounded-lg border-2 border-amber-600 bg-zinc-950/95 p-3 text-xs text-zinc-100 shadow-2xl">
-      <p className="font-black text-amber-300">Confirmar dano</p>
-      <p><b>{item.attackerName}</b> → <b>{item.targetName}</b> ({item.weapon})</p>
-      <p className="text-zinc-400">Dados [{item.attackDice.join(', ')}] → {item.attackTotal} · Grau {item.grau}{item.critico ? ' · CRÍTICO (sangrando)' : ''}</p>
-      <div className="mt-2 flex items-center gap-2">
-        <label className="text-zinc-400">Dano</label>
-        <input type="number" value={value} onChange={(e) => setValue(Number(e.target.value))}
-          className="w-20 rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-sm font-bold text-white" />
-        <button type="button" onClick={() => onResolve(item, value)} className="flex-1 rounded bg-emerald-700 py-1.5 font-bold text-white hover:bg-emerald-600">Aplicar</button>
-        <button type="button" onClick={() => onResolve(item, null)} className="rounded border border-zinc-700 px-2 py-1.5 text-zinc-300 hover:text-white">Anular</button>
+    <div className="space-y-2 rounded-lg border-2 border-amber-600 bg-zinc-950/95 p-3 text-xs text-zinc-100 shadow-2xl">
+      <p className="text-sm"><b>{item.attackerName}</b> {errou ? 'errou' : 'acertou'} <b>{item.targetName}</b>{errou ? '' : <>: <b className="text-red-300">{item.dano} de dano</b>{item.critico ? ' · CRÍTICO' : ''}</>}</p>
+      {mudando && !errou && (
+        <label className="flex items-center gap-2 text-zinc-400">Novo dano
+          <input type="number" min="0" autoFocus value={value} onChange={(e) => setValue(Math.max(0, Number(e.target.value)))}
+            className="w-20 rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-sm font-bold text-white" />
+        </label>
+      )}
+      <div className="flex flex-wrap gap-1.5">
+        <button type="button" style={{ color: '#fff' }} onClick={() => onResolve(item, errou ? 0 : value)} className="flex-1 rounded bg-emerald-700 py-1.5 font-bold text-white hover:bg-emerald-600">{errou ? 'Deixar assim' : `Aplicar ${value}`}</button>
+        {item.rerolar && <button type="button" onClick={() => onRerolar(item)} title="Rola o ataque de novo. Os jogadores não ficam sabendo." className="flex-1 rounded border border-amber-600 py-1.5 font-bold text-amber-200 hover:bg-amber-900/50">🎲 Rerolar</button>}
+        {!errou && <button type="button" onClick={() => setMudando(!mudando)} className={menor}>Mudar</button>}
+        {!errou && <button type="button" onClick={() => onResolve(item, null)} className={menor}>Anular</button>}
       </div>
+      <p className="text-[10px] text-zinc-500">Só você vê · {item.weapon} · dados {item.attackDice.join(' + ')}{item.hit ? ` · grau ${item.grau}` : ''}{item.vezes ? ` · rolado de novo ${item.vezes}×` : ''}</p>
     </div>
   );
 }

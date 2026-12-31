@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '../../../services/supabase/client';
 import { buildRollRow, rollDice } from '../../../services/Rolls';
 import { ACTION_TYPES, slotsFor, useAction as registerAction } from '../services/Combat';
-import { applySituation, combatProfile, extraHits, forecast, resolveAttack, cloneDoToken, fichaDoToken, perfilDeClone } from '../services/Attack';
+import { applySituation, combatProfile, dadosParaRerolar, extraHits, forecast, resolveAttack, cloneDoToken, fichaDoToken, perfilDeClone } from '../services/Attack';
 import { jutsuDefenses, jutsuList, jutsuMode, jutsuParams } from '../services/Jutsus';
 import { ELEMENTOS, acoesDoEfeito, confrontoElemental, elementoNoTexto } from '../data/Efeitos';
 import { fxFor } from '../../../canvas/AttackFx';
@@ -763,8 +763,13 @@ export default function JutsuPanel({
     const dice = rollDice(2, 8);
     const label = `${jutsu.nome} (Nv ${nivel})`;
     const row = buildRollRow({ roomId, playerId, playerName, label, sides: 8, dice, modifier: modo.precisao, isSecret: secreto });
-    onTriggerRoll?.({ label, formula: row.formula, sides: 8, rolls: dice, finalResult: row.total, playerName: row.player_name });
-    await supabase.from('room_rolls').insert(row);
+    // NPC: ataque simples fica guardado com o Mestre (aplicar ou rerolar) e os jogadores só veem o resultado final.
+    const guardar = Boolean(segurarDano) && !params.testesExtras && !jutsu.efeito.aplica && !jutsu.efeito.explosaoM && !jutsu.efeito.colateral
+      && jutsu.efeito.ataque !== 'cadeia' && !situations.some((s) => cloneDoToken(s.token));
+    if (!guardar) {
+      onTriggerRoll?.({ label, formula: row.formula, sides: 8, rolls: dice, finalResult: row.total, playerName: row.player_name });
+      await supabase.from('room_rolls').insert(row);
+    }
     carimbarCla(jutsu);
     broadcastFx({ tokenId: actorTokenId, text: jutsu.efeito.nome, color: 0x60a5fa });
 
@@ -806,6 +811,21 @@ export default function JutsuPanel({
       }
       outcomes.push({ ...full, extra, defense: s.defense, clone: cloneDoToken(s.token) });
       if (!res.hit && jutsu.efeito.ataque === 'cadeia') break; // Ricochete para no primeiro que se defende
+    }
+
+    if (guardar) {
+      const visual = fxFor({ poderId: jutsu.poderId, efeitoId: jutsu.efeito.regras || jutsu.efeito.id, ataque: jutsu.efeito.ataque, elemento: jutsu.elemento });
+      outcomes.forEach(({ clone: _clone, ...o }, i) => segurarDano({
+        ...o,
+        anim: { from: actorTokenId, to: [o.targetTokenId], ...visual },
+        defesaUsada: o.defense,
+        rerolar: dadosParaRerolar({ modo: situations[i].modo, maxGrau: profile.maxGrau, target: situations[i].targetProfile, defense: o.defense,
+          ajustes: { grauMinimo: jutsu.efeito.grauMinimo || 0, poderosa: metaValida === 'poderosa' || Boolean(jutsu.efeito.tecnicaPoderosa), divisor: divisorDano, drena: params.drena || 0 } }),
+      }));
+      await postChat(`🌀 ${actor.name} usou ${jutsu.nome}${secreto ? '' : ` (Nv ${nivel}, ${params.custo} chakra)`}.`);
+      setBusy(false);
+      onClose?.();
+      return;
     }
 
     // Animação para todos (o jutsu "chega" antes do dano aparecer).
