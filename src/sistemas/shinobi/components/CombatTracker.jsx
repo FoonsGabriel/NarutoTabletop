@@ -5,7 +5,7 @@ import { useTokensOcultos } from '../../../services/Ocultos';
 import {
   ACTION_TYPES,
   actionsForRound,
-  efeitosDoTurno,
+  passarTurno,
   limparMarcasDeCena,
   freeSlots,
   initiativeBonus,
@@ -54,6 +54,7 @@ export default function CombatTracker({ roomId, playerId, isGM = false, onRoll }
 
   useEffect(() => {
     let active = true;
+    let conectouAntes = false;
 
     supabase
       .from('rooms')
@@ -95,7 +96,13 @@ export default function CombatTracker({ roomId, playerId, isGM = false, onRoll }
         const room = payload.new;
         setCombat({ active: room.combat_active, round: room.combat_round, turn: room.combat_turn, strict: room.combat_strict ?? true });
       })
-      .subscribe();
+      .subscribe((status) => {
+        if (status !== 'SUBSCRIBED') return;
+        if (!conectouAntes) { conectouAntes = true; return; }
+        loadCombatants(); // voltou de uma queda: relê a fila e a rodada
+        supabase.from('rooms').select('combat_active, combat_round, combat_turn, combat_strict').eq('id', roomId).single()
+          .then(({ data }) => { if (active && data) setCombat({ active: data.combat_active, round: data.combat_round, turn: data.combat_turn, strict: data.combat_strict ?? true }); });
+      });
 
     return () => {
       active = false;
@@ -167,18 +174,8 @@ export default function CombatTracker({ roomId, playerId, isGM = false, onRoll }
     if (!ordered.length || busy) return;
     setBusy(true);
 
-    // Ainda ninguém agiu: começa pelo primeiro da fila.
-    const isStart = currentIndex < 0;
-    const isLast = currentIndex === ordered.length - 1;
-    const next = isStart ? ordered[0] : ordered[isLast ? 0 : currentIndex + 1];
-
-    const ok = await updateRoomCombat({
-      combat_turn: next.id,
-      combat_round: !isStart && isLast ? combat.round + 1 : combat.round,
-    });
-
-    // Início do turno: modos ativos descontam dreno e duração.
-    if (ok) setTurnLog(await efeitosDoTurno(next.character_id));
+    const log = await passarTurno(roomId, combat.turn);
+    if (log) setTurnLog(log);
     setBusy(false);
   };
 
@@ -269,9 +266,13 @@ export default function CombatTracker({ roomId, playerId, isGM = false, onRoll }
 
   const removeCombatant = async (combatant) => {
     // Se era a vez dele, passa a vez antes de remover.
+    // passarTurno soma a rodada quando ele é o último e roda os efeitos de quem entra.
     if (combatant.id === combat.turn) {
-      const next = ordered[(currentIndex + 1) % ordered.length];
-      await updateRoomCombat({ combat_turn: next && next.id !== combatant.id ? next.id : null });
+      if (ordered.length > 1) {
+        const log = await passarTurno(roomId, combatant.id);
+        if (!log) return; // não passou (sem internet, ou alguém já passou): não tira da fila
+        setTurnLog(log);
+      } else await updateRoomCombat({ combat_turn: null });
     }
     const { error } = await supabase.from('room_combat').delete().eq('id', combatant.id);
     if (error) alert('Erro ao remover: ' + error.message);

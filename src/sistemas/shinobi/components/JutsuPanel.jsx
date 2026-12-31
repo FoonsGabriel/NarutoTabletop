@@ -731,6 +731,18 @@ export default function JutsuPanel({
   const launch = async () => {
     if (busy || !situations.length) return;
     setBusy(true);
+    try {
+      await resolverJutsu();
+    } catch (e) {
+      console.error('Erro no jutsu:', e);
+      alert('O jutsu deu erro: ' + (e?.message || e));
+      setStep('config');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const resolverJutsu = async () => {
     if (!(await pay())) { setBusy(false); return; }
 
     // Cada alvo escolhe a própria defesa (ou a escolha da previsão, se eu controlo o alvo).

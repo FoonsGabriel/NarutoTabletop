@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { CENARIO, spriteDoItem } from '../data/Cenario';
 import { supabase } from '../services/supabase/client';
+import { patchSceneEnv } from '../services/SceneEnv';
 import { getEngine, withActiveMap } from '../canvas/Spawn';
 
 /**
@@ -53,9 +54,7 @@ export default function ItensRapidos({ roomId, busy }) {
   }, [roomId]);
 
   const gravarSets = async (lista) => {
-    const { data } = await supabase.from('rooms').select('scene_env').eq('id', roomId).single();
-    const env = { ...(data?.scene_env || {}), prop_sets: lista };
-    const { error } = await supabase.from('rooms').update({ scene_env: env }).eq('id', roomId);
+    const { error } = await patchSceneEnv(roomId, () => ({ prop_sets: lista }));
     if (error) setMsg('Erro: ' + error.message);
     else setSets(lista);
   };

@@ -5,7 +5,7 @@ import { uploadImage } from '../services/Storage';
 import MapBuilder from './MapBuilder.jsx';
 import ItensRapidos from './ItensRapidos.jsx';
 import { activeMapId, getEngine, lightOnMap, spawnPoints, terrainFor, withActiveMap } from '../canvas/Spawn';
-import { patchSceneEnv } from '../services/SceneEnv';
+import { patchHud, patchSceneEnv } from '../services/SceneEnv';
 
 // Itens de teste que vêm junto com o projeto (pasta public/props).
 
@@ -81,13 +81,10 @@ export default function ScenePanel({ roomId, parts = ALL_PARTS }) {
   }, [roomId]);
 
   const toggleHud = async (key) => {
-    // Lê a sala de novo: as escolhas por personagem (card do token) não podem se perder.
-    const { data } = await supabase.from('rooms').select('hud_settings').eq('id', roomId).single();
-    const atual = { ...(data?.hud_settings || {}), ...hud, por_personagem: data?.hud_settings?.por_personagem || hud.por_personagem };
-    const next = { ...atual, [key]: !hud[key] };
-    setHud(next);
-    const { error } = await supabase.from('rooms').update({ hud_settings: next }).eq('id', roomId);
+    // Grava só a opção clicada: a cópia deste painel pode estar velha.
+    const { hud: next, error } = await patchHud(roomId, () => ({ [key]: !hud[key] }));
     if (error) alert('Erro ao salvar o HUD: ' + error.message);
+    else setHud(next);
   };
 
   // Clima, horário e luzes: aplica na hora no seu mapa e salva; os jogadores recebem pelo Realtime.
@@ -98,25 +95,17 @@ export default function ScenePanel({ roomId, parts = ALL_PARTS }) {
     window.dispatchEvent(new CustomEvent('vtt:scene-env-local', { detail }));
   };
 
+  /** Grava só o que mudou, em cima da sala de agora (a cópia deste painel pode ter música ou clima velhos). */
   const saveEnv = async (changes) => {
-    // A lista de mapas e o mapa em uso são da Biblioteca de mapas: este painel nunca mexe neles.
-    // Névoa, trava do cenário e voz também têm donos próprios (FogPanel, bloco de itens e chat de voz).
-    const { saved_maps: _maps, active_map_id: _active, terrain_maps: _terrains, fog_maps: _fog, props_locked: _lock, scenes: _scenes, voz_mapas: _vozMapas, voz_livre: _vozLivre, ...own } = { ...envRef.current, ...changes };
-    // Lê a sala de novo antes de gravar, para não apagar o que outros painéis guardaram.
-    const { data: fresh } = await supabase.from('rooms').select('scene_env').eq('id', roomId).single();
-    const terrainMaps = changes.terrain_maps ?? fresh?.scene_env?.terrain_maps;
-    // Luzes: mudar clima/horário NÃO regrava a lista (antes a cópia antiga deste navegador apagava
-    // luzes colocadas por outro — 27/11). Mexendo nas luzes, guarda também as que este navegador ainda não viu.
-    const naSala = Array.isArray(fresh?.scene_env?.lights) ? fresh.scene_env.lights : [];
-    let lights = naSala;
-    if (changes.lights) {
-      const conhecidas = new Set((envRef.current?.lights || []).map((l) => l.id));
-      lights = [...changes.lights, ...naSala.filter((l) => !conhecidas.has(l.id) && !changes.lights.some((c) => c.id === l.id))];
-    }
-    applyLocal({ ...own, lights, ...(terrainMaps ? { terrain_maps: terrainMaps } : {}) }, fresh?.scene_env?.active_map_id ?? activeMapId());
-    const merged = { ...(fresh?.scene_env || {}), ...own, lights, ...(terrainMaps ? { terrain_maps: terrainMaps } : {}) };
-    const { error } = await supabase.from('rooms').update({ scene_env: merged }).eq('id', roomId);
+    // Luzes: guarda também as que outro navegador colocou e este ainda não viu (27/11).
+    const conhecidas = new Set((envRef.current?.lights || []).map((l) => l.id));
+    const { env: novo, error } = await patchSceneEnv(roomId, (atual) => {
+      if (!changes.lights) return changes;
+      const naSala = Array.isArray(atual.lights) ? atual.lights : [];
+      return { ...changes, lights: [...changes.lights, ...naSala.filter((l) => !conhecidas.has(l.id) && !changes.lights.some((c) => c.id === l.id))] };
+    });
     setEnvError(error ? error.message : '');
+    if (!error) applyLocal({ ...DEFAULT_ENV, ...novo }, novo.active_map_id ?? activeMapId());
   };
 
   // ---------- Pontos de luz ----------
@@ -195,7 +184,8 @@ export default function ScenePanel({ roomId, parts = ALL_PARTS }) {
   const saveTerrain = async (cells) => {
     const mapId = activeMapId();
     if (!mapId) { saveEnv({ terrain: cells }); return; }
-    const { data: fresh } = await supabase.from('rooms').select('scene_env').eq('id', roomId).single();
+    const { data: fresh, error } = await supabase.from('rooms').select('scene_env').eq('id', roomId).single();
+    if (error) { setEnvError(error.message); return; } // sem ler, apagaria o terreno dos outros mapas
     saveEnv({ terrain_maps: { ...(fresh?.scene_env?.terrain_maps || {}), [mapId]: cells } });
   };
   const terrainCount = terrainFor(env, currentMap).length;

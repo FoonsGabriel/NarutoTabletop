@@ -9,7 +9,7 @@ import { actionsForRound, freeSlots, initiativeBonus, perdaPorCondicao, rollTieb
 import { deslocamentoBlocos, movementBudget, spendMovement } from '../sistemas/shinobi/services/Movement';
 import { condicoesDe, limitesDoTurno } from '../sistemas/shinobi/data/Condicoes';
 import { isNpcInstance } from '../sistemas/shinobi/services/Npc';
-import { patchFog } from '../services/SceneEnv';
+import { patchFog, patchHud } from '../services/SceneEnv';
 import { CanvasEngine } from '../canvas/Engine.js';
 import {
   EditorAparencia as AppearanceEditor,
@@ -132,37 +132,21 @@ export default function Room() {
 
   useEffect(() => {
     let active = true;
+    let conectouAntes = false;
 
     const loadCombatants = async () => {
-      const { data } = await supabase.from('room_combat').select('*').eq('room_id', id);
-      if (active) setCombatants(data || []);
+      const { data, error } = await supabase.from('room_combat').select('*').eq('room_id', id);
+      if (active && !error) setCombatants(data || []);
     };
 
-    supabase
-      .from('rooms')
-      .select('*')
-      .eq('id', id)
-      .single()
-      .then(({ data }) => {
-        if (active && data) salaRef.current = data;
-        if (active && data) setCombatState({ active: data.combat_active, turn: data.combat_turn, round: data.combat_round || 0, strict: data.combat_strict ?? true });
-        if (active) aplicarMusica(data?.scene_env?.musica); // entrou na sala: já cai na música certa
-        if (active) setLiveTodos(Boolean(data?.hud_settings?.live_todos));
-        if (active) setMoverDireto(Boolean(data?.hud_settings?.mover_direto));
-        if (active) setMapaLayout(data?.map_layout || null);
-        if (active) setLayoutSalvo(lerLayoutLive(data?.hud_settings?.live_layout));
-      });
-    loadCombatants();
-
-    const channel = supabase
-      .channel(`room_combat_map_${id}`)
-      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'rooms', filter: `id=eq.${id}` }, (payload) => {
+    /** Aplica o que mudou na sala (aviso ao vivo, ou a sala inteira relida depois de uma queda de internet). */
+    const aplicarSala = (recebida) => {
         // Colunas grandes que não mudaram (scene_env, map_layout…) podem chegar vazias no aviso
         // do Supabase. Antes isso fazia o clima, o horário e a música "resetarem" a cada ação do
         // combate. Agora só vale o que de fato veio, e cada parte só é aplicada se mudou.
         const anterior = salaRef.current || {};
         const GRANDES = ['scene_env', 'map_layout', 'hud_settings'];
-        const veio = Object.fromEntries(Object.entries(payload.new || {})
+        const veio = Object.fromEntries(Object.entries(recebida || {})
           .filter(([k, v]) => v !== undefined && !(v === null && GRANDES.includes(k))));
         const sala = { ...anterior, ...veio };
         salaRef.current = sala;
@@ -193,7 +177,7 @@ export default function Room() {
         // map_layout vazio no aviso pode ser "não mudou" OU "o Mestre trocou para imagem única".
         // Antes valia sempre o primeiro, e a troca de pedaços para imagem continuava mostrando os pedaços.
         // Na dúvida, confere no banco.
-        if (payload.new?.map_layout === null && anterior.map_layout) {
+        if (recebida?.map_layout === null && anterior.map_layout) {
           supabase.from('rooms').select('map_url, map_layout').eq('id', id).single().then(({ data: chao }) => {
             if (!chao || !active) return;
             salaRef.current = { ...salaRef.current, map_url: chao.map_url, map_layout: chao.map_layout };
@@ -202,13 +186,40 @@ export default function Room() {
         } else {
           trocarChao(sala);
         }
-      })
+    };
+
+    supabase
+      .from('rooms')
+      .select('*')
+      .eq('id', id)
+      .single()
+      .then(({ data }) => {
+        if (active && data) salaRef.current = data;
+        if (active && data) setCombatState({ active: data.combat_active, turn: data.combat_turn, round: data.combat_round || 0, strict: data.combat_strict ?? true });
+        if (active) aplicarMusica(data?.scene_env?.musica); // entrou na sala: já cai na música certa
+        if (active) setLiveTodos(Boolean(data?.hud_settings?.live_todos));
+        if (active) setMoverDireto(Boolean(data?.hud_settings?.mover_direto));
+        if (active) setMapaLayout(data?.map_layout || null);
+        if (active) setLayoutSalvo(lerLayoutLive(data?.hud_settings?.live_layout));
+      });
+    loadCombatants();
+
+    const channel = supabase
+      .channel(`room_combat_map_${id}`)
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'rooms', filter: `id=eq.${id}` }, (payload) => aplicarSala(payload.new))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'room_combat', filter: `room_id=eq.${id}` }, loadCombatants)
       // Exclusões chegam só com o id (sem room_id), então o filtro por sala as descartaria.
       .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'room_combat' }, (payload) => {
         setCombatants((list) => list.filter((c) => c.id !== payload.old.id));
       })
-      .subscribe();
+      .subscribe((status) => {
+        // Voltou de uma queda (ou o celular acordou): os avisos perdidos não voltam, então relê tudo.
+        if (status !== 'SUBSCRIBED') return;
+        if (!conectouAntes) { conectouAntes = true; return; }
+        loadCombatants();
+        supabase.from('rooms').select('*').eq('id', id).single()
+          .then(({ data }) => { if (active && data) aplicarSala(data); });
+      });
 
     // Celular: o som só pode tocar depois de um toque na tela.
     window.addEventListener('pointerdown', liberarMusica);
@@ -295,8 +306,9 @@ export default function Room() {
     engine.setTurnHighlight(turnTargetRef.current); // mantém o destaque se o mapa for recriado
     engine.playerId = playerId;
     engine.setHudLocal(hudLocalRef.current);          // o que este aparelho escondeu
-    engine.setHud(roomData.hud_settings, gmMode);     // o que os jogadores veem acima dos tokens
-    groundKeyRef.current = JSON.stringify([roomData.map_url, roomData.map_layout]);
+    const salaAgora = salaRef.current?.id === id ? salaRef.current : roomData; // a versão mais nova que temos
+    engine.setHud(salaAgora.hud_settings, gmMode);     // o que os jogadores veem acima dos tokens
+    groundKeyRef.current = JSON.stringify([salaAgora.map_url, salaAgora.map_layout]);
 
     // Mestre move tudo; jogador só move tokens ligados à própria ficha.
     engine.canMoveToken = (tokenData) => {
@@ -460,6 +472,7 @@ export default function Room() {
     };
 
     const loadInitialData = async () => {
+      const primeira = !engine._initialDataLoaded;
       engine._initialDataLoaded = true; // evita carregamento duplo pelo fallback
       // Fichas primeiro: os tokens vinculados leem o HP delas.
       const [charactersResult, tokensResult] = await Promise.all([
@@ -479,6 +492,12 @@ export default function Room() {
         console.error('Erro ao carregar tokens do mapa:', tokensResult.error);
       } else {
         (tokensResult.data || []).forEach((token) => engine.upsertToken(token));
+        if (!primeira) {
+          // Reconectou: tira o que foi apagado enquanto estava sem internet e não mexe na câmera.
+          const existem = new Set((tokensResult.data || []).map((token) => token.id));
+          Object.keys(engine.tokenRows || engine.tokens || {}).filter((tid) => !existem.has(tid)).forEach((tid) => engine.removeToken(tid));
+          return;
+        }
 
         // A câmera começa no seu personagem (no celular a tela é pequena).
         const mine = (tokensResult.data || []).find((token) => {
@@ -492,7 +511,7 @@ export default function Room() {
 
     const initEngine = async () => {
       try {
-        await engine.init(roomData);
+        await engine.init(salaAgora);
 
         if (!isMounted) return;
 
@@ -617,7 +636,8 @@ export default function Room() {
         engineRef.current = null;
       }
     };
-  }, [roomData, id, playerId]);
+    // Só a mesa e quem é o Mestre: mudar uma opção não pode recriar o mapa com dados velhos.
+  }, [roomData?.id, roomData?.gm_id, id, playerId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Envio de mapa (somente Mestre).
   // Salva as alterações do token.
@@ -659,7 +679,8 @@ export default function Room() {
       return;
     }
 
-    const hp = Math.max(0, Number(editingToken.hp || 0));
+    const vida = Number(editingToken.hp || 0); // na ficha pode ser negativa (inconsciente, morrendo)
+    const hp = Math.max(0, vida);
 
     if (editingToken.character) {
       const character = editingToken.character;
@@ -668,7 +689,7 @@ export default function Room() {
       const { data, error } = await supabase
         .from('characters')
         .update({
-          hp_current: Math.min(hp, character.hp_max),
+          hp_current: Math.min(vida, character.hp_max),
           chakra_current: Math.min(chakra, character.chakra_max),
         })
         .eq('id', character.id)
@@ -1073,8 +1094,8 @@ export default function Room() {
                   <button type="button" onClick={async () => {
                     const next = !moverDireto;
                     setMoverDireto(next);
-                    const { data } = await supabase.from('rooms').select('hud_settings').eq('id', id).single();
-                    await supabase.from('rooms').update({ hud_settings: { ...(data?.hud_settings || {}), mover_direto: next } }).eq('id', id);
+                    const { error } = await patchHud(id, () => ({ mover_direto: next }));
+                    if (error) { setMoverDireto(!next); alert('Não deu para mudar: ' + error.message); }
                   }}
                     title="Ligado: ao soltar o boneco ele aparece direto no destino (para todos), sem andar bloco a bloco"
                     className={`rounded border px-2 py-1 text-[11px] font-bold ${moverDireto ? 'border-emerald-600 bg-emerald-950/70 text-emerald-200' : 'border-zinc-700 bg-zinc-900/70 text-zinc-400 hover:text-white'}`}>

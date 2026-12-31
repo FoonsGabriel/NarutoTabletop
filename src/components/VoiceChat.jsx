@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { voiceCall } from '../services/VoiceCall';
 import { supabase } from '../services/supabase/client';
+import { patchSceneEnv } from '../services/SceneEnv';
 import { activeMapId } from '../canvas/Spawn';
 import { EFEITOS_MAPA, EFEITOS_VOZ } from '../services/VozEfeitos';
 import AparelhosPanel from './AparelhosPanel.jsx';
@@ -53,12 +54,9 @@ export default function VoiceChat({ roomId, playerId, playerName, isGM }) {
 
   /** Mestre: grava a voz da sala/mapa lendo a sala de novo (não apaga o que outros painéis salvaram). */
   const salvarVoz = async (mudar) => {
-    const { data } = await supabase.from('rooms').select('scene_env').eq('id', roomId).single();
-    const atual = data?.scene_env || {};
-    const proximo = { ...atual, ...mudar(atual) };
-    setEnv(proximo);
-    const { error } = await supabase.from('rooms').update({ scene_env: proximo }).eq('id', roomId);
+    const { env: proximo, error } = await patchSceneEnv(roomId, mudar);
     if (error) setErr('Erro ao salvar a voz: ' + error.message);
+    else setEnv(proximo);
   };
   const mapaAtual = mapaId || env?.active_map_id || '';
   const vozMapa = (mapaAtual && env?.voz_mapas?.[mapaAtual]) || { efeito: '', modo: 'todos' };

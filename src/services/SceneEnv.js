@@ -25,3 +25,18 @@ export function patchFog(roomId, key, changes) {
     return { fog_maps: { ...maps, [key]: { on: false, auto: true, vision: 6, cells: [], ...(maps[key] || {}), ...changes } } };
   });
 }
+
+/**
+ * Igual a patchSceneEnv, para as opções da mesa (rooms.hud_settings): lê, muda só o que a função
+ * devolve e grava. Se a leitura falhar (internet caiu), NÃO grava: antes isso apagava as outras opções.
+ *
+ *   patchHud(roomId, (hud) => ({ auto_damage: !hud.auto_damage }))
+ */
+export async function patchHud(roomId, change) {
+  const { data, error: readError } = await supabase.from('rooms').select('hud_settings').eq('id', roomId).single();
+  if (readError) return { hud: null, error: readError };
+  const current = data?.hud_settings || {};
+  const hud = { ...current, ...change(current) };
+  const { error } = await supabase.from('rooms').update({ hud_settings: hud }).eq('id', roomId);
+  return { hud, error };
+}

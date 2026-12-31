@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { voiceCall } from '../services/VoiceCall';
-import { supabase } from '../services/supabase/client';
+import { patchHud } from '../services/SceneEnv';
 import BotaoGravar from './BotaoGravar.jsx';
 import {
   LAYOUT_LIVE_PADRAO, VISUAL_ETAPA, CORTES, ESCORRIDOS, GOTAS, RACHADURAS,
@@ -62,8 +62,8 @@ export default function TelaLive({
   };
 
   const alternarTodos = async () => {
-    const { data } = await supabase.from('rooms').select('hud_settings').eq('id', roomId).single();
-    await supabase.from('rooms').update({ hud_settings: { ...(data?.hud_settings || {}), live_todos: !liveTodos } }).eq('id', roomId);
+    const { error } = await patchHud(roomId, () => ({ live_todos: !liveTodos }));
+    if (error) alert('Não deu para mudar: ' + error.message);
   };
 
   const colunas = colunasLive(personagens.length, layout.personagens);
@@ -114,8 +114,7 @@ export default function TelaLive({
       {arrumando && (
         <EditorLayout raizRef={raizRef} layout={layout} onMudar={(l) => onRascunho?.(l)}
           onSalvar={async () => {
-            const { data } = await supabase.from('rooms').select('hud_settings').eq('id', roomId).single();
-            const { error } = await supabase.from('rooms').update({ hud_settings: { ...(data?.hud_settings || {}), live_layout: layout } }).eq('id', roomId);
+            const { error } = await patchHud(roomId, () => ({ live_layout: layout }));
             if (error) return `Não deu para salvar: ${error.message}`;
             onRascunho?.(null);
             setArrumando(false);

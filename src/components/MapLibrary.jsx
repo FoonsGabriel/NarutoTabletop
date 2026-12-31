@@ -135,7 +135,8 @@ export default function MapLibrary({ roomId }) {
   const save = async ({ next, list }) => {
     setBusy(true);
     setError('');
-    const { data: fresh } = await supabase.from('rooms').select('scene_env').eq('id', roomId).single();
+    const { data: fresh, error: lerErro } = await supabase.from('rooms').select('scene_env').eq('id', roomId).single();
+    if (lerErro) { setError(lerErro.message); setBusy(false); return; } // sem ler a sala, não grava nada por cima
     const sceneEnv = { ...(fresh?.scene_env || {}), saved_maps: list };
     const patch = { scene_env: sceneEnv };
     if (next && next.id !== fresh?.scene_env?.active_map_id) {
@@ -316,7 +317,8 @@ export default function MapLibrary({ roomId }) {
     if (failed) setError(failed.error.message);
 
     // Luzes e terreno antigos vão para o mapa escolhido; e salas antigas ganham o "mapa em uso".
-    const { data: fresh } = await supabase.from('rooms').select('scene_env').eq('id', roomId).single();
+    const { data: fresh, error: lerErro } = await supabase.from('rooms').select('scene_env').eq('id', roomId).single();
+    if (lerErro) { setError(lerErro.message); setBusy(false); return; }
     const env = { ...(fresh?.scene_env || {}) };
     env.lights = (env.lights || []).map((l) => (l.mapId ? l : { ...l, mapId: target }));
     if ((env.terrain || []).length) {

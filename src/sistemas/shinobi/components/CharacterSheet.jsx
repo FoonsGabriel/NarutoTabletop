@@ -1,5 +1,5 @@
 import { TESTES_SOCIAIS, valoresSociais } from '../data/Sociais';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import InvocacoesPanel from './InvocacoesPanel.jsx';
 import FichaComIA from './FichaComIA.jsx';
@@ -44,7 +44,7 @@ import { CLAS_E_HIJUTSUS, GRADUACOES, TODOS_CLAS, VILAS } from '../data/Ficha';
 import { missingPrereqs, requisitosDe } from '../data/PreRequisitos';
 import CatalogoFicha from './CatalogoFicha.jsx';
 import { trackedUpdate } from '../../../services/Undo';
-import { mesclarFicha } from '../../../services/MesclarFicha';
+import { mesclarFicha, mesclarRascunho } from '../../../services/MesclarFicha';
 import { useLiberacoes } from '../../../services/RegrasMesa';
 import { LiberacoesFicha, idsDosClas } from '../../../components/Liberacoes';
 import EnviarFicha from '../../../components/EnviarFicha.jsx';
@@ -375,7 +375,7 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
       });
 
     const channel = supabase
-      .channel(`catalog_${roomId}`)
+      .channel(`catalog_${roomId}_${uid()}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'room_catalog', filter: `room_id=eq.${roomId}` }, (payload) => {
         setCatalogRows((current) => {
           if (payload.eventType === 'DELETE') return current.filter((row) => row.id !== payload.old.id);
@@ -417,6 +417,8 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
   };
 
   const characterId = character?.id;
+  const characterRef = useRef(null); // a ficha do banco de onde o rascunho partiu
+  useEffect(() => { characterRef.current = character; }, [character]);
 
   // Carrega a aparência salva quando a ficha abre (ou muda de personagem).
   useEffect(() => {
@@ -497,34 +499,17 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
     if (!characterId) return undefined;
 
     const channel = supabase
-      .channel(`character_${characterId}`)
+      .channel(`character_${characterId}_${uid()}`)
       .on(
         'postgres_changes',
         { event: 'UPDATE', schema: 'public', table: 'characters', filter: `id=eq.${characterId}` },
         (payload) => {
-          const fresh = payload.new;
-          setCharacter((current) => mesclarFicha(current, fresh));
-          setDraft((current) => {
-            if (!current) return current; // sem rascunho ainda: o carregamento traz a ficha inteira
-            return {
-              ...current,
-              hp_current: fresh.hp_current,
-              hp_max: fresh.hp_max,
-              chakra_current: fresh.chakra_current,
-              chakra_max: fresh.chakra_max,
-              active_modes: fresh.active_modes ?? current.active_modes,
-              xp: fresh.xp ?? current.xp,
-              level: fresh.level ?? current.level,
-              ryo: fresh.ryo ?? current.ryo,
-              attributes: {
-                ...(current.attributes || {}),
-                ...(fresh.attributes?.exp_ganho ? { exp_ganho: fresh.attributes.exp_ganho } : {}),
-                ...(fresh.attributes?.itens_recebidos ? { itens_recebidos: fresh.attributes.itens_recebidos } : {}),
-                ...(fresh.attributes?.inventario ? { inventario: fresh.attributes.inventario } : {}),
-                ...(fresh.attributes?.equipment ? { equipment: fresh.attributes.equipment } : {}),
-              },
-            };
-          });
+          // O que a pessoa não mexeu acompanha o banco; o que ela está editando fica como está.
+          const base = characterRef.current;
+          const fresh = mesclarFicha(base, payload.new);
+          characterRef.current = fresh;
+          setCharacter(fresh);
+          setDraft((current) => (current ? mesclarRascunho(current, base, fresh) : current));
         }
       )
       .subscribe();
@@ -770,6 +755,20 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
     setSaving(true);
     setError('');
     setNotice('');
+    // Confere se alguém mudou a ficha e o aviso não chegou (internet oscilou): junta antes de gravar.
+    if (character) {
+      const { data: agora, error: lerErro } = await supabase.from('characters').select('*').eq('id', character.id).single();
+      if (lerErro || !agora) { setError(`Não salvou: ${lerErro ? formatError(lerErro) : 'ficha não encontrada'}`); setSaving(false); return; }
+      const junto = mesclarRascunho(draft, character, agora);
+      const mudou = ['attributes', 'overrides', 'level', 'xp', 'ryo', 'hp_current', 'chakra_current'].some((k) => JSON.stringify(junto[k]) !== JSON.stringify(draft[k]));
+      if (mudou) {
+        setCharacter(agora);
+        setDraft(junto);
+        setError('A ficha mudou enquanto você editava. Já juntei as mudanças: confira e clique em Salvar de novo.');
+        setSaving(false);
+        return;
+      }
+    }
     const payload = {
       // Fora da mesa: a ficha fica sem mesa (ou continua na mesa onde a original está).
       room_id: foraDaMesa ? (character?.room_id ?? null) : roomId,

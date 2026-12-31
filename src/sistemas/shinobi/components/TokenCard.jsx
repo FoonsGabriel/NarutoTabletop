@@ -5,6 +5,7 @@ import { sizeInfo, sizeOf } from '../data/Tamanhos';
 import { normalizeModes } from '../services/Combat';
 import CondicoesPanel from './CondicoesPanel.jsx';
 import { supabase } from '../../../services/supabase/client';
+import { patchHud } from '../../../services/SceneEnv';
 
 /**
  * Card do personagem selecionado (toque/clique num token), estilo tático.
@@ -152,21 +153,20 @@ function HudDoPersonagem({ engine, roomId, characterId }) {
 
   const alternar = async (key) => {
     // Lê a sala de novo para não apagar escolhas feitas em outro lugar.
-    const { data } = await supabase.from('rooms').select('hud_settings').eq('id', roomId).single();
-    const atual = data?.hud_settings || hud;
-    const padrao = Boolean(atual[key]);
-    const minhas = { ...(atual.por_personagem?.[characterId] || {}) };
-    const agora = minhas[key] ?? padrao;
-    if (!agora === padrao) delete minhas[key];
-    else minhas[key] = !agora;
-    const porPersonagem = { ...(atual.por_personagem || {}) };
-    if (Object.keys(minhas).length) porPersonagem[characterId] = minhas;
-    else delete porPersonagem[characterId];
-    const next = { ...atual, por_personagem: porPersonagem };
-    engine?.setHud(next); // aplica na hora na tela do Mestre
+    const { hud: next, error } = await patchHud(roomId, (atual) => {
+      const padrao = Boolean(atual[key]);
+      const minhas = { ...(atual.por_personagem?.[characterId] || {}) };
+      const agora = minhas[key] ?? padrao;
+      if (!agora === padrao) delete minhas[key];
+      else minhas[key] = !agora;
+      const porPersonagem = { ...(atual.por_personagem || {}) };
+      if (Object.keys(minhas).length) porPersonagem[characterId] = minhas;
+      else delete porPersonagem[characterId];
+      return { por_personagem: porPersonagem };
+    });
+    if (error) { alert('Erro ao salvar: ' + error.message); return; }
+    engine?.setHud(next);
     setTick((n) => n + 1);
-    const { error } = await supabase.from('rooms').update({ hud_settings: next }).eq('id', roomId);
-    if (error) alert('Erro ao salvar: ' + error.message);
   };
 
   return (

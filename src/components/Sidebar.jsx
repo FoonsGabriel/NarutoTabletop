@@ -8,6 +8,9 @@ import {
   itensLiberaveis,
 } from '../sistemas/shinobi/Index.js'; // porta de entrada do sistema
 import { supabase } from '../services/supabase/client';
+import { patchHud } from '../services/SceneEnv';
+import { uid } from '../services/Uid';
+import ProtecaoErro from './ProtecaoErro.jsx';
 import { buildRollRow, formatFormula, rollDice } from '../services/Rolls';
 import DiceHistory from './DiceHistory.jsx';
 import { animar } from '../services/Animacoes';
@@ -394,16 +397,16 @@ export default function Sidebar({
 
       {/* ================= Janelas ================= */}
       <FloatWindow abas={<AbasJanela ativa={abaAtiva} onAbrir={abrirAba} />} open={openWindow === 'ficha'} onClose={() => setOpenWindow(null)}>
-        <CharacterSheet roomId={roomId} playerId={playerId} playerName={playerName} onRoll={performRoll} abaPedida={abaFicha} />
+        <ProtecaoErro nome="a ficha"><CharacterSheet roomId={roomId} playerId={playerId} playerName={playerName} onRoll={performRoll} abaPedida={abaFicha} /></ProtecaoErro>
       </FloatWindow>
 
       <FloatWindow abas={<AbasJanela ativa={abaAtiva} onAbrir={abrirAba} />} open={openWindow === 'pericias'} onClose={() => setOpenWindow(null)}>
         {/* Só monta quando aberta (a ficha completa já fica montada na aba Ficha). */}
-        {openWindow === 'pericias' && <CharacterSheet roomId={roomId} playerId={playerId} playerName={playerName} onRoll={performRoll} modo="pericias" />}
+        {openWindow === 'pericias' && <ProtecaoErro nome="as perícias"><CharacterSheet roomId={roomId} playerId={playerId} playerName={playerName} onRoll={performRoll} modo="pericias" /></ProtecaoErro>}
       </FloatWindow>
 
       <FloatWindow abas={<AbasJanela ativa={abaAtiva} onAbrir={abrirAba} />} open={openWindow === 'combate'} onClose={() => setOpenWindow(null)}>
-        <CombatTracker roomId={roomId} playerId={playerId} isGM={isGM} onRoll={performRoll} />
+        <ProtecaoErro nome="o combate"><CombatTracker roomId={roomId} playerId={playerId} isGM={isGM} onRoll={performRoll} /></ProtecaoErro>
       </FloatWindow>
 
       <FloatWindow abas={<AbasJanela ativa={abaAtiva} onAbrir={abrirAba} />} open={openWindow === 'dados'} onClose={() => setOpenWindow(null)}>
@@ -496,8 +499,8 @@ function RulesPanel({ roomId, isGM }) {
     const read = (room) => ({ strict: room?.combat_strict ?? true, autoDamage: Boolean(room?.hud_settings?.auto_damage), defenderChoice: room?.hud_settings?.defender_choice !== false, hud: room?.hud_settings || {} });
     supabase.from('rooms').select('combat_strict, hud_settings').eq('id', roomId).single()
       .then(({ data }) => { if (active) setRules(read(data)); });
-    const channel = supabase.channel(`rules_${roomId}`)
-      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'rooms', filter: `id=eq.${roomId}` }, (payload) => setRules((atual) => (payload.new?.hud_settings == null ? { ...read(payload.new), autoDamage: atual?.autoDamage ?? false, hud: atual?.hud || {} } : read(payload.new))))
+    const channel = supabase.channel(`rules_${roomId}_${uid()}`)
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'rooms', filter: `id=eq.${roomId}` }, (payload) => setRules((atual) => (payload.new?.hud_settings == null ? { ...read(payload.new), autoDamage: atual?.autoDamage ?? false, defenderChoice: atual?.defenderChoice ?? true, hud: atual?.hud || {} } : read(payload.new))))
       .subscribe();
     return () => { active = false; supabase.removeChannel(channel); };
   }, [roomId]);
@@ -511,19 +514,15 @@ function RulesPanel({ roomId, isGM }) {
   };
 
   const toggleAutoDamage = async () => {
-    const { data } = await supabase.from('rooms').select('hud_settings').eq('id', roomId).single();
-    const next = { ...(data?.hud_settings || {}), auto_damage: !rules.autoDamage };
-    setRules({ ...rules, autoDamage: !rules.autoDamage });
-    const { error } = await supabase.from('rooms').update({ hud_settings: next }).eq('id', roomId);
+    const { error } = await patchHud(roomId, () => ({ auto_damage: !rules.autoDamage }));
     if (error) alert('Erro ao salvar: ' + error.message);
+    else setRules((r) => ({ ...r, autoDamage: !rules.autoDamage }));
   };
 
   const toggleDefenderChoice = async () => {
-    const { data } = await supabase.from('rooms').select('hud_settings').eq('id', roomId).single();
-    const next = { ...(data?.hud_settings || {}), defender_choice: !rules.defenderChoice };
-    setRules({ ...rules, defenderChoice: !rules.defenderChoice });
-    const { error } = await supabase.from('rooms').update({ hud_settings: next }).eq('id', roomId);
+    const { error } = await patchHud(roomId, () => ({ defender_choice: !rules.defenderChoice }));
     if (error) alert('Erro ao salvar: ' + error.message);
+    else setRules((r) => ({ ...r, defenderChoice: !rules.defenderChoice }));
   };
 
   const Row = ({ title, value, on, onToggle, hint }) => (

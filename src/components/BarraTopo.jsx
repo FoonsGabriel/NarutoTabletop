@@ -3,7 +3,7 @@ import { figuraAtualUrl } from '../canvas/VersoesSkin.js';
 import Configuracoes from './Configuracoes';
 import UndoButton from './UndoButton.jsx';
 import BotaoGravar from './BotaoGravar.jsx';
-import { supabase } from '../services/supabase/client';
+import { patchHud } from '../services/SceneEnv';
 import { personagensDaLive } from '../services/Live';
 
 /**
@@ -22,8 +22,7 @@ export default function BarraTopo({
   const liberarGravacao = {
     valor: jogadoresGravam,
     mudar: async (valor) => {
-      const { data } = await supabase.from('rooms').select('hud_settings').eq('id', roomData.id).single();
-      const { error } = await supabase.from('rooms').update({ hud_settings: { ...(data?.hud_settings || {}), jogadores_gravam: valor } }).eq('id', roomData.id);
+      const { error } = await patchHud(roomData.id, () => ({ jogadores_gravam: valor }));
       if (error) alert('Não deu para mudar: ' + error.message);
     },
   };

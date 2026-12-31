@@ -867,16 +867,33 @@ export class Token {
 
   async savePosition(final, points) {
     const path = points.length > 1 ? points.map((p) => [Math.round(p.x), Math.round(p.y)]) : null;
-    let { error } = await supabase
-      .from('map_tokens')
-      .update({ x: final.x, y: final.y, move_path: path })
-      .eq('id', this.data.id);
-
-    // Banco sem a coluna move_path (SQL ainda não rodado): salva só a posição.
-    if (error && /move_path/.test(error.message || '')) {
-      ({ error } = await supabase.from('map_tokens').update({ x: final.x, y: final.y }).eq('id', this.data.id));
+    const gravar = async () => {
+      let { error } = await supabase
+        .from('map_tokens')
+        .update({ x: final.x, y: final.y, move_path: path })
+        .eq('id', this.data.id);
+      // Banco sem a coluna move_path (SQL ainda não rodado): salva só a posição.
+      if (error && /move_path/.test(error.message || '')) {
+        ({ error } = await supabase.from('map_tokens').update({ x: final.x, y: final.y }).eq('id', this.data.id));
+      }
+      return error;
+    };
+    let error = await gravar();
+    for (let i = 0; error && i < 2; i += 1) {
+      await new Promise((r) => setTimeout(r, 1500));
+      if (this.container.destroyed || this.pendingFinal !== final) return; // já andou de novo
+      error = await gravar();
     }
-    if (error) console.error('Erro ao salvar posição do token:', error);
+    if (!error) return;
+    console.error('Erro ao salvar posição do token:', error);
+    if (this.container.destroyed || this.pendingFinal !== final) return;
+    // Não gravou: volta para onde os outros ainda veem o boneco.
+    this.pathQueue = [];
+    this.target = null;
+    this.pendingFinal = null;
+    this.container.position.set(Number(this.data.x || 0), Number(this.data.y || 0));
+    this.updateDepth();
+    this.engine.showFloatingText?.(this.data.id, 'Sem internet: não andou', 0xff4444);
   }
 
   // ---------------------------------------------------------------

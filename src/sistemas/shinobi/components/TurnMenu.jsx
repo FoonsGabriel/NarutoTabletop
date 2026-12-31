@@ -21,6 +21,18 @@ const DEFENSES = [
   { key: 'antecipar', label: 'Antecipar', hint: 'Teste resistido contra 2d8 + LM' },
 ];
 
+const REPETIR_MS = 4000; // de quanto em quanto tempo um pedido sem resposta é repetido
+
+// Listas pequenas que sobrevivem a recarregar a página (só nesta aba).
+const lerLista = (chave) => { try { const v = JSON.parse(sessionStorage.getItem(chave) || '[]'); return Array.isArray(v) ? v : []; } catch { return []; } };
+const guardarLista = (chave, lista) => { try { sessionStorage.setItem(chave, JSON.stringify(lista)); } catch { /* sem sessionStorage */ } };
+// Danos já aplicados ou anulados: o jogador repete o aviso, e o mesmo dano não pode entrar duas vezes.
+const resolvidos = {
+  ids: new Set(lerLista('vtt_resolvidos')),
+  tem(id) { return this.ids.has(id); },
+  marcar(id) { this.ids.add(id); guardarLista('vtt_resolvidos', [...this.ids].slice(-200)); },
+};
+
 const pct = (value) => `${Math.round(value * 100)}%`;
 
 /**
@@ -39,7 +51,9 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
   // Manobras junto do ataque (págs. 261–265): { defensiva, investida, furtivo, misericordia }
   const [opcoes, setOpcoes] = useState({});
   const [result, setResult] = useState(null);
-  const [pending, setPending] = useState([]);         // (Mestre) ataques esperando confirmação
+  const [pending, setPending] = useState([]); // (Mestre) ataques esperando confirmação
+  const [esperandoMestre, setEsperandoMestre] = useState(() => lerLista(`vtt_espera_${roomId}`)); // (jogador) danos que o Mestre ainda não resolveu
+  const respondidosRef = useRef(new Set()); // defesas que eu já respondi (o pedido se repete)
   const [autoDamage, setAutoDamage] = useState(false);
   const [defenderChoice, setDefenderChoice] = useState(true); // defensor escolhe a própria defesa
   const [defenseRequests, setDefenseRequests] = useState([]); // pedidos que EU preciso responder
@@ -257,13 +271,24 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
       // Defensor escolhe a defesa: pedido (para quem controla o alvo) e resposta (para quem ataca).
       .on('broadcast', { event: 'defense_request' }, ({ payload }) => {
         const mine = payload.decider === 'gm' ? isGM : payload.decider === playerId;
-        if (mine) setDefenseRequests((list) => [...list.filter((r) => r.id !== payload.id), payload]);
+        if (mine && !respondidosRef.current.has(payload.id)) setDefenseRequests((list) => [...list.filter((r) => r.id !== payload.id), { ...payload, visto: Date.now() }]);
+      })
+      .on('broadcast', { event: 'defense_cancel' }, ({ payload }) => {
+        setDefenseRequests((list) => list.filter((r) => r.id !== payload.id));
       })
       .on('broadcast', { event: 'defense_reply' }, ({ payload }) => {
         resolversRef.current.get(payload.id)?.(payload.defense);
       })
       .on('broadcast', { event: 'pending' }, ({ payload }) => {
-        if (isGM) setPending((list) => [...list.filter((p) => p.id !== payload.id), payload]);
+        if (!isGM) return;
+        // Já resolvido (o jogador ainda não soube): avisa de novo em vez de mostrar o dano outra vez.
+        if (resolvidos.tem(payload.id)) { channelRef.current?.send({ type: 'broadcast', event: 'pending_done', payload: { id: payload.id } }); return; }
+        setPending((list) => (list.some((p) => p.id === payload.id) ? list : [...list, payload]));
+      })
+      .on('broadcast', { event: 'pending_done' }, ({ payload }) => {
+        resolvidos.marcar(payload.id);
+        setPending((list) => list.filter((p) => p.id !== payload.id)); // Mestre em dois aparelhos: some nos dois
+        setEsperandoMestre((list) => list.filter((p) => p.id !== payload.id));
       })
       .subscribe();
     channelRef.current = channel;
@@ -287,19 +312,21 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
 
     const id = uid();
     return new Promise((resolve) => {
+      const payload = { id, decider, attackerName, attackName, targetName: targetCharacter.name, options };
+      const enviar = () => channelRef.current?.send({ type: 'broadcast', event: 'defense_request', payload });
+      // Repete o pedido: se o defensor recarregou a página ou perdeu a internet, o cartão volta para ele.
+      const repetir = setInterval(enviar, REPETIR_MS);
       const finish = (defense) => {
         if (!resolversRef.current.has(id)) return;
+        clearInterval(repetir);
         resolversRef.current.delete(id);
+        channelRef.current?.send({ type: 'broadcast', event: 'defense_cancel', payload: { id } }); // some o cartão de quem defende
         setWaiting((list) => list.filter((w) => w.id !== id));
         resolve(possible.some((o) => o.key === defense) ? defense : best);
       };
       resolversRef.current.set(id, finish);
       setWaiting((list) => [...list, { id, targetName: targetCharacter.name, best }]);
-      channelRef.current?.send({
-        type: 'broadcast',
-        event: 'defense_request',
-        payload: { id, decider, attackerName, attackName, targetName: targetCharacter.name, options },
-      });
+      enviar();
     });
   }, [defenderChoice, isGM, playerId]);
 
@@ -312,10 +339,57 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
     return decider === 'gm' ? 'o Mestre' : `o dono de ${targetCharacter.name}`;
   }, [defenderChoice, isGM, playerId]);
 
+  // O atacante repete o pedido a cada poucos segundos; se parou, ele saiu: o cartão não fica preso.
+  useEffect(() => {
+    if (!defenseRequests.length) return undefined;
+    const limpar = setInterval(() => setDefenseRequests((list) => {
+      const vivos = list.filter((r) => Date.now() - (r.visto || 0) < REPETIR_MS * 4);
+      return vivos.length === list.length ? list : vivos;
+    }), REPETIR_MS);
+    return () => clearInterval(limpar);
+  }, [defenseRequests.length]);
+
+  // Mudou o turno com um ataque ainda esperando defesa: resolve com a melhor defesa e segue o jogo.
+  useEffect(() => () => {
+    [...resolversRef.current.values()].forEach((terminar) => terminar());
+  }, [currentCombatant?.id, combatState.active]);
+
+  // Dano esperando o Mestre: guardado neste navegador e reenviado até ele resolver (recarregar não perde).
+  useEffect(() => { guardarLista(`vtt_espera_${roomId}`, esperandoMestre); }, [roomId, esperandoMestre]);
+  // A mesa demora a dizer quem é o Mestre: só lê (e só então passa a guardar) quando já se sabe.
+  const leuPendentes = useRef(false);
+  useEffect(() => {
+    if (!isGM) return;
+    if (!leuPendentes.current) {
+      leuPendentes.current = true;
+      const guardados = lerLista(`vtt_pendente_${roomId}`).filter((p) => !resolvidos.tem(p.id));
+      if (guardados.length) { setPending((list) => [...guardados.filter((g) => !list.some((p) => p.id === g.id)), ...list]); return; }
+    }
+    guardarLista(`vtt_pendente_${roomId}`, pending);
+  }, [isGM, roomId, pending]);
+  useEffect(() => {
+    if (!esperandoMestre.length) return undefined;
+    const enviar = () => esperandoMestre.forEach((payload) => channelRef.current?.send({ type: 'broadcast', event: 'pending', payload }));
+    enviar();
+    const repetir = setInterval(enviar, REPETIR_MS);
+    return () => clearInterval(repetir);
+  }, [esperandoMestre]);
+  const enviarPendente = (full) => setEsperandoMestre((list) => [...list, full]);
+
   const answerDefense = (request, defense) => {
+    respondidosRef.current.add(request.id);
     setDefenseRequests((list) => list.filter((r) => r.id !== request.id));
     channelRef.current?.send({ type: 'broadcast', event: 'defense_reply', payload: { id: request.id, defense } });
   };
+
+  // Depois de 20 s sem resposta, quem ataca também pode seguir (com a melhor defesa do alvo).
+  const [demorou, setDemorou] = useState(false);
+  useEffect(() => {
+    setDemorou(false);
+    if (!waiting.length) return undefined;
+    const t = setTimeout(() => setDemorou(true), 20_000);
+    return () => clearTimeout(t);
+  }, [waiting.length]);
 
   const skipWaiting = () => {
     waiting.forEach((w) => resolversRef.current.get(w.id)?.(w.best));
@@ -484,16 +558,29 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
   }, [situation, profile, divisorDano]);
 
   const applyResult = async (res) => {
-    const { data: fresh } = await supabase.from('characters').select('*').eq('id', res.targetCharacterId).single();
-    if (!fresh) return null;
-    const update = damageUpdate(fresh, res.dano, { critico: res.critico });
-    // Kikai Ninpou / Kikaichuu: drena chakra do alvo (pode ficar abaixo de zero, pág. 144).
     const drenar = Number(res.drenar || 0);
-    const chakraBefore = Number(fresh.chakra_current ?? 0);
-    if (drenar) update.patch.chakra_current = chakraBefore - drenar;
     const what = [res.dano ? `−${res.dano} VIT` : null, drenar ? `−${drenar} CK` : null].filter(Boolean).join(' ') || 'sem dano';
-    const { error } = await trackedUpdate(fresh.id, update.patch, `${fresh.name}: ${what}`);
-    if (error) { alert('Erro ao aplicar o dano: ' + error.message); return null; }
+    let fresh = null;
+    let update = null;
+    let chakraBefore = 0;
+    // Outro dano pode entrar no mesmo instante: se a vida mudou entre ler e gravar, relê e tenta de novo.
+    for (let tentativa = 0; ; tentativa += 1) {
+      const { data, error: lerErro } = await supabase.from('characters').select('*').eq('id', res.targetCharacterId).single();
+      if (lerErro || !data) { alert('Não consegui ler a ficha do alvo; o dano não entrou. ' + (lerErro?.message || '')); return null; }
+      fresh = data;
+      update = damageUpdate(fresh, res.dano, { critico: res.critico });
+      const patch = { hp_current: update.patch.hp_current };
+      if (update.absorbed) patch.attributes = update.patch.attributes; // só a armadura mexe na ficha
+      if (update.patch.active_modes.length !== (Array.isArray(fresh.active_modes) ? fresh.active_modes.length : 0)) patch.active_modes = update.patch.active_modes;
+      // Kikai Ninpou / Kikaichuu: drena chakra do alvo (pode ficar abaixo de zero, pág. 144).
+      chakraBefore = Number(fresh.chakra_current ?? 0);
+      if (drenar) patch.chakra_current = chakraBefore - drenar;
+      const { error, conflito } = await trackedUpdate(fresh.id, patch, `${fresh.name}: ${what}`, { seVidaFor: fresh.hp_current });
+      if (error) { alert('Erro ao aplicar o dano: ' + error.message); return null; }
+      if (!conflito) break;
+      if (tentativa >= 7) { alert(`O dano em ${fresh.name} não entrou (muita coisa ao mesmo tempo). Aplique de novo.`); return null; }
+      await new Promise((r) => setTimeout(r, 40 + Math.random() * 120));
+    }
     const state = vitalityState(update.hpAfter);
     const parts = [];
     if (res.dano) parts.push(`${res.critico ? 'CRÍTICO ' : ''}−${res.dano}`);
@@ -517,6 +604,18 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
   const doAttack = async () => {
     if (!attack || !target || !profile || !targetProfile || busy) return;
     setBusy(true);
+    try {
+      await resolverAtaque();
+    } catch (e) {
+      console.error('Erro no ataque:', e);
+      alert('O ataque deu erro: ' + (e?.message || e));
+      setStep('menu');
+    } finally {
+      setBusy(false); // nunca deixa o menu travado
+    }
+  };
+
+  const resolverAtaque = async () => {
 
     // Golpear e Lançar Projétil são ações Padrão (págs. 263–264).
     // Investida e Golpe de Misericórdia são ações Completas (Padrão + Movimento).
@@ -631,7 +730,7 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
     } else {
       // O Mestre confirma antes de mexer na Vitalidade.
       await postChat(`${actor.name} atacou ${target.character.name} com ${attack.nome}: ${res.reason} Grau ${res.grau} → ${res.dano} de dano (aguardando o Mestre).`);
-      channelRef.current?.send({ type: 'broadcast', event: 'pending', payload: full });
+      enviarPendente(full);
       setResult({ ...full, applied: false });
     }
     setStep('result');
@@ -696,7 +795,10 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
 
   // ---------- Mestre: confirmar ataques dos jogadores ----------
   const resolvePending = async (item, dano) => {
+    if (resolvidos.tem(item.id)) return; // clique duplo
+    resolvidos.marcar(item.id);
     setPending((list) => list.filter((p) => p.id !== item.id));
+    channelRef.current?.send({ type: 'broadcast', event: 'pending_done', payload: { id: item.id } });
     if (dano === null) {
       await postChat(item.doMestre
         ? `${item.attackerName} atacou ${item.targetName} com ${item.weapon}: sem efeito.`
@@ -828,8 +930,8 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
             {waiting.length > 0 && (
               <div className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-amber-700 bg-amber-950/40 p-2 text-xs">
                 <span>🛡️ Esperando {waiting.map((w) => w.targetName).join(', ')} escolher a defesa…</span>
-                {isGM && (
-                  <button type="button" onClick={skipWaiting} title="Jogador ausente? Usa a defesa com menor chance de ser acertado"
+                {(isGM || demorou) && (
+                  <button type="button" onClick={skipWaiting} title="Quem defende não respondeu? Usa a melhor defesa dele"
                     className="shrink-0 rounded border border-amber-600 px-2 py-1 font-bold text-amber-200 hover:bg-amber-900/50">Usar a melhor</button>
                 )}
               </div>
@@ -927,7 +1029,7 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
                 applyResult={applyResult}
                 postChat={postChat}
                 broadcastFx={broadcastFx}
-                sendPending={(full) => channelRef.current?.send({ type: 'broadcast', event: 'pending', payload: full })}
+                sendPending={enviarPendente}
                 isFlanked={isFlanked}
                 askDefense={askDefense}
                 quemDefende={quemDefende}

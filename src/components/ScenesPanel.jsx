@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { supabase } from '../services/supabase/client';
+import { patchSceneEnv } from '../services/SceneEnv';
 import { getEngine } from '../canvas/Spawn';
 import { fogKey } from '../canvas/Fog';
 import { uid } from '../services/Uid';
@@ -24,8 +25,7 @@ export default function ScenesPanel({ roomId }) {
 
   /** Grava a lista de cenas lendo a sala de novo (não apaga o que outro painel salvou). */
   const saveList = async (list) => {
-    const { data: fresh } = await supabase.from('rooms').select('scene_env').eq('id', roomId).single();
-    const { error: saveError } = await supabase.from('rooms').update({ scene_env: { ...(fresh?.scene_env || {}), scenes: list } }).eq('id', roomId);
+    const { error: saveError } = await patchSceneEnv(roomId, () => ({ scenes: list }));
     if (saveError) { setError(saveError.message); return false; }
     setScenes(list);
     return true;
@@ -38,7 +38,8 @@ export default function ScenesPanel({ roomId }) {
     if (!name?.trim()) return;
     setBusy('salvar');
     setError('');
-    const { data: fresh } = await supabase.from('rooms').select('scene_env').eq('id', roomId).single();
+    const { data: fresh, error: lerErro } = await supabase.from('rooms').select('scene_env').eq('id', roomId).single();
+    if (lerErro) { setError(lerErro.message); setBusy(''); return; }
     const env = fresh?.scene_env || {};
     const mapId = engine.activeMapId || null;
     const npcIds = new Set(Object.values(engine.characters).filter((c) => c.is_npc).map((c) => c.id));
@@ -67,7 +68,8 @@ export default function ScenesPanel({ roomId }) {
     if (!window.confirm(`Carregar "${scene.name}"? Os itens de cenário e os NPCs que estão agora no mapa "${scene.mapName}" serão trocados pelos da cena. Personagens dos jogadores não mudam.`)) return;
     setBusy(scene.id);
     setError('');
-    const { data: fresh } = await supabase.from('rooms').select('scene_env, map_url, map_layout').eq('id', roomId).single();
+    const { data: fresh, error: lerErro } = await supabase.from('rooms').select('scene_env, map_url, map_layout').eq('id', roomId).single();
+    if (lerErro) { setError(lerErro.message); setBusy(''); return; } // sem ler a sala, não grava nada por cima
     const env = { ...(fresh?.scene_env || {}) };
     const map = (env.saved_maps || []).find((m) => m.id === scene.mapId);
     const mapId = scene.mapId || null;
@@ -89,8 +91,9 @@ export default function ScenesPanel({ roomId }) {
     if (roomError) { setError(roomError.message); setBusy(''); return; }
 
     // 2) Tira os itens e NPCs atuais desse mapa e coloca os da cena.
-    const { data: rows } = await supabase.from('map_tokens').select('id, sprite, character_id').eq('room_id', roomId);
-    const { data: chars } = await supabase.from('characters').select('id, is_npc').eq('room_id', roomId);
+    const { data: rows, error: e1 } = await supabase.from('map_tokens').select('id, sprite, character_id').eq('room_id', roomId);
+    const { data: chars, error: e2 } = await supabase.from('characters').select('id, is_npc').eq('room_id', roomId);
+    if (e1 || e2) { setError((e1 || e2).message); setBusy(''); return; }
     const npc = new Set((chars || []).filter((c) => c.is_npc).map((c) => c.id));
     const exists = new Set((chars || []).map((c) => c.id));
     const old = (rows || []).filter((r) => (r.sprite?.mapId || null) === mapId && (r.sprite?.mode === 'prop' || npc.has(r.character_id)));

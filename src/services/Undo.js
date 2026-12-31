@@ -53,11 +53,15 @@ export function initUndo(roomId) {
  * Atualiza um personagem guardando o "antes" para poder desfazer.
  * label: texto curto do que aconteceu ("Dano em Ninja de Kiri: −12").
  */
-export async function trackedUpdate(characterId, patch, label) {
+export async function trackedUpdate(characterId, patch, label, { seVidaFor } = {}) {
   const keys = Object.keys(patch);
   const { data: read } = await supabase.from('characters').select(['id', 'name', ...keys].join(', ')).eq('id', characterId).single();
   const before = read ? JSON.parse(JSON.stringify(read)) : null; // cópia: o "antes" não pode mudar junto
-  const result = await supabase.from('characters').update(patch).eq('id', characterId);
+  // seVidaFor: só grava se a vida ainda for essa (dois danos juntos: o segundo relê e soma, em vez de apagar o primeiro).
+  const result = seVidaFor == null
+    ? await supabase.from('characters').update(patch).eq('id', characterId)
+    : await supabase.from('characters').update(patch).eq('id', characterId).eq('hp_current', seVidaFor).select('id');
+  if (seVidaFor != null && !result.error && !result.data?.length) return { ...result, conflito: true };
   if (!result.error && before) {
     const entry = {
       id: uid(),

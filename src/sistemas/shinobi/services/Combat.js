@@ -9,7 +9,8 @@ export function sortCombatants(list) {
     (a, b) =>
       b.initiative - a.initiative ||
       (b.init_bonus ?? 0) - (a.init_bonus ?? 0) ||
-      (b.tiebreak ?? 0) - (a.tiebreak ?? 0)
+      (b.tiebreak ?? 0) - (a.tiebreak ?? 0) ||
+      String(a.id).localeCompare(String(b.id)) // empate em tudo: ordem fixa, igual para todos
   );
 }
 

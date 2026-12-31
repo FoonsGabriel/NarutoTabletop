@@ -2,6 +2,7 @@ import { lazy, Suspense } from 'react';
 import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import Login from './pages/Login.jsx';
 import { aplicarTema } from './services/Tema';
+import ProtecaoErro from './components/ProtecaoErro.jsx';
 import DicaPergaminho from './components/DicaPergaminho.jsx';
 
 // Tema claro/escuro escolhido (guardado no navegador) vale desde a primeira tela.
@@ -26,6 +27,7 @@ function Carregando() {
 function App() {
   return (
     <BrowserRouter>
+      <ProtecaoErro nome="esta página">
       <Suspense fallback={<Carregando />}>
         <Routes>
           <Route path="/" element={<Login />} />
@@ -38,6 +40,7 @@ function App() {
           <Route path="/fichas/:sistema/:fichaId" element={<EditarFicha />} />
         </Routes>
       </Suspense>
+      </ProtecaoErro>
       {/* Dica de pergaminho (tooltip do Canva) em todas as telas, só com mouse. */}
       <DicaPergaminho />
     </BrowserRouter>

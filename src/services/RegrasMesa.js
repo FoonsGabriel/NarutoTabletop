@@ -21,6 +21,7 @@
 // =====================================================================
 import { useEffect, useState } from 'react';
 import { supabase } from './supabase/client';
+import { uid } from './Uid';
 
 const TABELA = 'regras_mesa';
 
@@ -155,7 +156,7 @@ export function useLiberacoes(roomId, characterId) {
     carregar();
     // Pedido criado/aprovado na própria ficha: recarrega sem esperar o tempo real.
     window.addEventListener('vtt:liberacoes', carregar);
-    const canal = supabase.channel(`liberacoes_${roomId}_${characterId || 'novo'}`)
+    const canal = supabase.channel(`liberacoes_${roomId}_${characterId || 'novo'}_${uid()}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: TABELA }, carregar)
       .subscribe();
     return () => { ativo = false; window.removeEventListener('vtt:liberacoes', carregar); supabase.removeChannel(canal); };

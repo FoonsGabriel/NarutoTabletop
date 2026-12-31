@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { supabase } from '../../../services/supabase/client';
+import ProtecaoErro from '../../../components/ProtecaoErro.jsx';
 import {
   ATTRIBUTE_KEYS,
   ATTRIBUTE_LABELS,
@@ -399,8 +400,8 @@ export default function NpcPanel({ roomId, playerId, playerName, onRoll }) {
         {fichaAberta && createPortal((
           <div className="fixed inset-0 z-[70] overflow-y-auto bg-black/85 p-2 sm:p-6">
             <div className="mx-auto max-w-4xl">
-              <CharacterSheet foraDaMesa fichaId={fichaAberta} roomId={roomId} playerId={playerId} playerName={playerName} onRoll={onRoll}
-                onFechar={() => { setFichaAberta(null); loadNpcs(); }} onSalvo={() => loadNpcs()} />
+              <ProtecaoErro nome="a ficha"><CharacterSheet foraDaMesa fichaId={fichaAberta} roomId={roomId} playerId={playerId} playerName={playerName} onRoll={onRoll}
+                onFechar={() => { setFichaAberta(null); loadNpcs(); }} onSalvo={() => loadNpcs()} /></ProtecaoErro>
             </div>
           </div>
         ), document.body)}

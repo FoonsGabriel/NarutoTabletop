@@ -23,14 +23,19 @@ export default function MapBuilder({ roomId }) {
       });
   }, [roomId]);
 
-  const save = async (next) => {
+  /** Muda o mapa que está na mesa AGORA (a cópia deste painel pode ser de um mapa antigo). */
+  const save = async (mudar) => {
+    const { data, error: lerErro } = await supabase.from('rooms').select('map_layout').eq('id', roomId).single();
+    if (lerErro) { alert('Sem conexão: o mapa não foi alterado. ' + lerErro.message); return; }
+    const next = mudar(data?.map_layout || EMPTY_LAYOUT);
     setLayout(next);
     const { error } = await supabase.from('rooms').update({ map_layout: next }).eq('id', roomId);
     if (error) alert('Erro ao salvar o mapa: ' + error.message);
   };
 
   const setOption = (field, value) => {
-    const next = { ...layout, [field]: Number(value) };
+    save((atual) => {
+    const next = { ...atual, [field]: Number(value) };
     // Tirar colunas/linhas remove os pedaços que ficaram de fora.
     next.tiles = Object.fromEntries(
       Object.entries(next.tiles || {}).filter(([key]) => {
@@ -38,14 +43,15 @@ export default function MapBuilder({ roomId }) {
         return col < next.cols && row < next.rows;
       })
     );
-    save(next);
+    return next;
+    });
   };
 
   const uploadTile = async (key, file) => {
     setBusyKey(key);
     try {
       const url = await uploadImage(file, 'maps');
-      await save({ ...layout, tiles: { ...layout.tiles, [key]: url } });
+      await save((atual) => ({ ...atual, tiles: { ...atual.tiles, [key]: url } }));
     } catch (error) {
       alert('Erro ao enviar o pedaço: ' + error.message);
     }
@@ -63,12 +69,12 @@ export default function MapBuilder({ roomId }) {
     }
 
     setBusyKey('many');
-    let tiles = { ...layout.tiles };
+    let novos = {};
     try {
       for (let i = 0; i < Math.min(files.length, emptyKeys.length); i += 1) {
-        tiles = { ...tiles, [emptyKeys[i]]: await uploadImage(files[i], 'maps') };
+        novos = { ...novos, [emptyKeys[i]]: await uploadImage(files[i], 'maps') };
       }
-      await save({ ...layout, tiles });
+      await save((atual) => ({ ...atual, tiles: { ...novos, ...atual.tiles } }));
     } catch (error) {
       alert('Erro ao enviar os pedaços: ' + error.message);
     }
@@ -76,9 +82,11 @@ export default function MapBuilder({ roomId }) {
   };
 
   const removeTile = (key) => {
-    const tiles = { ...layout.tiles };
-    delete tiles[key];
-    save({ ...layout, tiles });
+    save((atual) => {
+      const tiles = { ...atual.tiles };
+      delete tiles[key];
+      return { ...atual, tiles };
+    });
   };
 
   if (layout === undefined) return null;
@@ -88,7 +96,7 @@ export default function MapBuilder({ roomId }) {
       <section className="rounded-lg border border-zinc-800 bg-zinc-950 p-3">
         <p className="mb-1 text-[10px] font-bold uppercase tracking-wider text-zinc-500">Mapa por pedaços</p>
         <p className="mb-2 text-[11px] text-zinc-500">Monte um mapa grande juntando várias imagens, como um quebra-cabeça.</p>
-        <button onClick={() => save(EMPTY_LAYOUT)} className="w-full rounded bg-zinc-800 py-2 text-xs font-bold hover:bg-zinc-700">
+        <button onClick={() => save(() => EMPTY_LAYOUT)} className="w-full rounded bg-zinc-800 py-2 text-xs font-bold hover:bg-zinc-700">
           Começar mapa por pedaços
         </button>
       </section>

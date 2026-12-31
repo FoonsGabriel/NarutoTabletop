@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { supabase } from '../services/supabase/client';
+import { uid } from '../services/Uid';
 import { enviarFicha, envioPendente, erroDeBanco, jogadoresDaMesa } from '../services/Fichas';
 
 /**
@@ -22,7 +23,7 @@ export default function EnviarFicha({ ficha, roomId }) {
   useEffect(() => {
     if (!ficha?.id) return undefined;
     carregarPendente();
-    const canal = supabase.channel(`envio_${ficha.id}`)
+    const canal = supabase.channel(`envio_${ficha.id}_${uid()}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'pedidos_ficha', filter: `character_id=eq.${ficha.id}` }, () => carregarPendente())
       .subscribe();
     return () => { supabase.removeChannel(canal); };
