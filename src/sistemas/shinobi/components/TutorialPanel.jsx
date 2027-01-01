@@ -220,9 +220,10 @@ const GUIA = [
     pagina: 'sistema',
     linhas: [
       'Toque no seu personagem para ver a ficha resumida; arraste para andar.',
-      'No seu turno aparece o menu embaixo: Atacar, Mover, Jutsus e Manobras.',
+      'No seu turno aparece o menu embaixo: Atacar, Mover, Defender e Mais (derrubar, fintar, trocar arma…).',
+      'Para atacar: toque em Atacar, toque no alvo e confirme. O site já escolhe a melhor arma para a distância.',
       '🌀 Jutsus: separados em abas (⚔️ Ataque, 🛡️ Defesa, 💚 Cura, ✨ Apoio), com uma linha dizendo o que cada um faz. Toque em um para ver custo, alcance e a regra completa.',
-      'A defesa é escolhida por quem é atacado (aparece um aviso na tela).',
+      'Quando te atacam, aparece um cartão com a sua melhor defesa em destaque.',
       '📍 Marcar: toque no mapa para chamar atenção, arraste para desenhar uma seta.',
       '⚙️ Configurações (em cima): som, voz, vídeo, tela e gravação, um assunto por aba.',
       '☠️ Perigo (barra da esquerda): mostra onde os inimigos conseguem atacar.',

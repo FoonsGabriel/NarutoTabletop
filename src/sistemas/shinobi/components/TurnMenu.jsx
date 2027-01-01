@@ -16,10 +16,17 @@ import { uid } from '../../../services/Uid';
 import { trackedUpdate } from '../../../services/Undo';
 
 const DEFENSES = [
-  { key: 'esquiva', label: 'Esquiva', hint: 'Sem teste: precisa tirar 9 + ESQ do alvo' },
-  { key: 'bloqueio', label: 'Bloquear', hint: 'Teste resistido contra 2d8 + CC' },
-  { key: 'antecipar', label: 'Antecipar', hint: 'Teste resistido contra 2d8 + LM' },
+  { key: 'esquiva', label: 'Esquiva', verbo: 'Esquivar', icone: '💨', hint: 'Sem teste: quem ataca precisa tirar 9 + ESQ do alvo' },
+  { key: 'bloqueio', label: 'Bloquear', verbo: 'Bloquear', icone: '🛡️', hint: 'Teste contra teste: 2d8 + CC' },
+  { key: 'antecipar', label: 'Antecipar', verbo: 'Antecipar', icone: '👁️', hint: 'Teste contra teste: 2d8 + LM' },
 ];
+
+/** Dano médio de um golpe que acertou (o médio geral conta também os erros). */
+const danoMedio = (f) => (f.hit > 0 ? Math.round(f.expected / f.hit) : 0);
+/** A defesa em que o alvo tem mais chance de escapar (previsoes = { esquiva, bloqueio, antecipar }). */
+const melhorDefesa = (previsoes, podeBloquear) => DEFENSES.map((d) => d.key)
+  .filter((k) => k !== 'bloqueio' || podeBloquear)
+  .sort((a, b) => previsoes[a].hit - previsoes[b].hit)[0];
 
 const REPETIR_MS = 4000; // de quanto em quanto tempo um pedido sem resposta é repetido
 
@@ -39,15 +46,21 @@ const pct = (value) => `${Math.round(value * 100)}%`;
  * Menu de turno (estilo Pokémon / Fire Emblem), por cima do mapa.
  * Aparece para quem está no turno (e para o Mestre, que também age pelos NPCs).
  *
- *   Atacar → escolhe a arma → mira no mapa (alcance em vermelho) → previsão
- *   (chance de acertar, crítico, dano) → rola → o Mestre confirma (ou aplica sozinho).
+ *   Atacar → toca no alvo no mapa (o site pega a melhor arma para a distância) → ATACAR!
+ *   Trocar arma, opções do golpe e as contas ficam recolhidas.
  */
 export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef, combatState, currentCombatant, onActionsSaved, onTriggerRoll }) {
   const [actor, setActor] = useState(null);           // ficha de quem está no turno
-  const [step, setStep] = useState('menu');           // menu | attacks | targeting | forecast | waiting | result
+  const [step, setStep] = useState('menu');           // menu | movendo | targeting | forecast | waiting | result | manobras | jutsus
   const [attack, setAttack] = useState(null);         // { key, nome, modo }
   const [target, setTarget] = useState(null);         // { token, character }
-  const [defense, setDefense] = useState('esquiva');
+  const [defense, setDefense] = useState(null); // null = a melhor do alvo; o Mestre pode trocar nos NPCs dele
+  const [aviso, setAviso] = useState('');       // resultado curto no menu (some sozinho)
+  useEffect(() => {
+    if (!aviso) return undefined;
+    const t = setTimeout(() => setAviso(''), 7000);
+    return () => clearTimeout(t);
+  }, [aviso]);
   // Manobras junto do ataque (págs. 261–265): { defensiva, investida, furtivo, misericordia }
   const [opcoes, setOpcoes] = useState({});
   const [result, setResult] = useState(null);
@@ -55,6 +68,7 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
   const [esperandoMestre, setEsperandoMestre] = useState(() => lerLista(`vtt_espera_${roomId}`)); // (jogador) danos que o Mestre ainda não resolveu
   const respondidosRef = useRef(new Set()); // defesas que eu já respondi (o pedido se repete)
   const [defenderChoice, setDefenderChoice] = useState(true); // defensor escolhe a própria defesa
+  const [npcAuto, setNpcAuto] = useState(false);              // NPCs usam a melhor defesa sozinhos
   const [defenseRequests, setDefenseRequests] = useState([]); // pedidos que EU preciso responder
   const [waiting, setWaiting] = useState([]);                 // pedidos que EU fiz e aguardo
   const resolversRef = useRef(new Map());
@@ -84,6 +98,7 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
     setTarget(null);
     setAttack(null);
     setOpcoes({});
+    setAviso('');
     engineRef.current?.cancelTargeting();
     if (!combatState.active || !currentCombatant?.character_id) {
       setActor(null);
@@ -195,13 +210,18 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
 
   // Botão "Usar" dos Jutsus conhecidos (ficha compacta): na vez deste personagem, abre o jutsu aqui.
   const [jutsuPedido, setJutsuPedido] = useState(null);
+  /** { key } = jutsu da ficha · { basico } = jutsu básico (andar na parede, Henge…), que já usa na hora. */
+  const abrirDaFicha = ({ key, basico }) => {
+    if (basico) { abrirManobra(basico, true); return; }
+    setJutsuPedido({ key, n: Date.now() });
+    setStep('jutsus');
+  };
   useEffect(() => {
     const ouvir = (e) => {
       if (!actor || !canAct || e.detail?.characterId !== actor.id) return;
       e.detail.aceito = true; // a ficha fica sabendo que o menu do turno atendeu
       setMinimized(false);
-      setJutsuPedido({ key: e.detail.key, n: Date.now() });
-      setStep('jutsus');
+      abrirDaFicha(e.detail);
     };
     window.addEventListener('vtt:usar-jutsu', ouvir);
     return () => window.removeEventListener('vtt:usar-jutsu', ouvir);
@@ -219,8 +239,7 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
       setActor(data);
       setLivre(true);
       setMinimized(false);
-      setJutsuPedido({ key: e.detail.key, n: Date.now() });
-      setStep('jutsus');
+      abrirDaFicha(e.detail);
     };
     window.addEventListener('vtt:usar-jutsu', ouvir);
     return () => window.removeEventListener('vtt:usar-jutsu', ouvir);
@@ -232,6 +251,7 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
     supabase.from('rooms').select('hud_settings').eq('id', roomId).single()
       .then(({ data }) => {
         setDefenderChoice(data?.hud_settings?.defender_choice !== false);
+        setNpcAuto(Boolean(data?.hud_settings?.npc_defesa_auto));
       });
   }, [roomId]);
 
@@ -257,6 +277,7 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
         // Atualização parcial do Supabase pode vir sem hud_settings: aí não mexe.
         if (payload.new?.hud_settings) {
           setDefenderChoice(payload.new.hud_settings.defender_choice !== false);
+          setNpcAuto(Boolean(payload.new.hud_settings.npc_defesa_auto));
         }
       })
       // Defensor escolhe a defesa: pedido (para quem controla o alvo) e resposta (para quem ataca).
@@ -299,7 +320,7 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
     const decider = targetCharacter.is_npc ? 'gm' : targetCharacter.owner_id;
     const controlo = !decider || (decider === 'gm' ? isGM : decider === playerId);
     if (controlo) return Promise.resolve(chosen || best);
-    if (!defenderChoice) return Promise.resolve(best);
+    if (!defenderChoice || (decider === 'gm' && npcAuto)) return Promise.resolve(best);
 
     const id = uid();
     return new Promise((resolve) => {
@@ -319,16 +340,16 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
       setWaiting((list) => [...list, { id, targetName: targetCharacter.name, best }]);
       enviar();
     });
-  }, [defenderChoice, isGM, playerId]);
+  }, [defenderChoice, npcAuto, isGM, playerId]);
 
   /** Quem escolhe a defesa deste alvo, se não for eu (para a tela mostrar só as chances). */
   const quemDefende = useCallback((targetCharacter) => {
     if (!targetCharacter) return null;
     const decider = targetCharacter.is_npc ? 'gm' : targetCharacter.owner_id;
     if (!decider || (decider === 'gm' ? isGM : decider === playerId)) return null;
-    if (!defenderChoice) return 'o sistema (usa a melhor defesa do alvo)';
+    if (!defenderChoice || (decider === 'gm' && npcAuto)) return 'o site (usa a melhor defesa do alvo)';
     return decider === 'gm' ? 'o Mestre' : `o dono de ${targetCharacter.name}`;
-  }, [defenderChoice, isGM, playerId]);
+  }, [defenderChoice, npcAuto, isGM, playerId]);
 
   // O atacante repete o pedido a cada poucos segundos; se parou, ele saiu: o cartão não fica preso.
   useEffect(() => {
@@ -480,44 +501,50 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
     });
   };
 
-  // Arma guardada (regras do livro): sacar gasta a Parcial (pág. 266) e já segue para o ataque.
-  const parcialLivre = !strict || slotsFor('parcial', actionState) !== null;
-  const sacarEAtacar = async (option) => {
+  // ---------- Qual arma usar ----------
+  /** Arma guardada (regras do livro): sacar gasta a Parcial (pág. 266) e entra junto no ataque. */
+  const estaGuardada = (option) => strict && Boolean(option.uid) && !option.naMao; // capanga/criatura: ataque sem arma da ficha
+  const motivoSemArma = (option) => {
+    if (!estaGuardada(option)) return '';
     const motivo = motivoNaoSaca(actor, option.uid);
-    if (motivo) { alert(motivo); return; }
-    const next = registerAction('parcial', actionState, strict);
-    if (!next) { alert('Sem ação Parcial sobrando para sacar a arma.'); return; }
-    setBusy(true);
-    try {
-      await salvarAcoes(currentCombatant, next);
-      await sacar(actor.id, option.uid);
-      await postChat(`${actor.name} sacou ${option.nome} (ação Parcial).`);
-    } finally {
-      setBusy(false);
-    }
-    chooseAttack({ ...option, naMao: true });
+    if (motivo) return motivo;
+    const sacou = registerAction('parcial', actionState, true);
+    return sacou && registerAction('padrao', sacou, true) ? '' : 'sem ação para sacar';
   };
 
-  const chooseAttack = (option) => {
-    if (!actorTokenId) {
-      alert('O token deste personagem não está no mapa.');
+  /** Atacar: um toque no alvo; as armas que alcançam são comparadas e a melhor já vem escolhida. */
+  const atacar = () => {
+    const engine = engineRef.current;
+    const usaveis = profile.attacks.filter((o) => !motivoSemArma(o));
+    if (!usaveis.length) { setAviso('Nenhum ataque na ficha. Adicione armas na aba Equipamento.'); return; }
+    setAviso('');
+    const ok = engine?.startTargeting({
+      attackerTokenId: actorTokenId,
+      rangeBlocks: Math.max(...usaveis.map((o) => Number(o.modo.alcanceBlocos) || 1)),
+      isValid: (tokenData) => Boolean(fichaDoToken(tokenData)) && tokenData.id !== actorTokenId,
+      onPick: escolherAlvo,
+      onCancel: () => setStep('menu'),
+    });
+    if (!ok) { setAviso(`${actor.name} não está no mapa.`); return; }
+    if (!Object.values(engine.tokens).some((t) => engine.targeting.isValid(t))) {
+      engine.cancelTargeting();
+      setAviso('Ninguém ao alcance: chegue mais perto.');
       return;
     }
-    setAttack(option);
     setStep('targeting');
-    engineRef.current?.startTargeting({
-      attackerTokenId: actorTokenId,
-      rangeBlocks: option.modo.alcanceBlocos || 1,
-      isValid: (tokenData) => Boolean(fichaDoToken(tokenData)) && tokenData.id !== actorTokenId,
-      onPick: async (tokenData) => {
-        const { data } = await supabase.from('characters').select('*').eq('id', fichaDoToken(tokenData)).single();
-        if (!data) { setStep('attacks'); return; }
-        setTarget({ token: tokenData, character: data, flanked: isFlanked(tokenData.id), colado: temInimigoColado() });
-        setDefense('esquiva');
-        setStep('forecast');
-      },
-      onCancel: () => setStep('attacks'),
-    });
+  };
+
+  const escolherAlvo = async (tokenData) => {
+    const { data } = await supabase.from('characters').select('*').eq('id', fichaDoToken(tokenData)).single();
+    if (!data) { setStep('menu'); setAviso('Não consegui ler a ficha do alvo. Tente de novo.'); return; }
+    const engine = engineRef.current;
+    const distancia = engine.targeting.distanceBlocks(engine.tokens[actorTokenId], engine.tokens[tokenData.id]);
+    const alvo = { token: tokenData, character: data, flanked: isFlanked(tokenData.id), colado: temInimigoColado(), distancia };
+    setTarget(alvo);
+    setDefense(null);
+    setOpcoes({});
+    setAttack(armasContra(alvo).find((a) => !a.motivo)?.option || null);
+    setStep('forecast');
   };
 
   // Ficha do alvo já com tamanho e flanquear aplicados.
@@ -525,6 +552,20 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
     const sheet = actor?.attributes || {};
     return [...(sheet.aptidoes_gratuitas_list || []), ...(sheet.aptidoes_extra_list || [])].map((a) => a?.id);
   }, [actor]);
+  /** Todas as armas contra este alvo, da melhor para a pior: [{ option, hit, dano, motivo }]. */
+  const armasContra = (alvo) => {
+    const ficha = combatProfile(alvo.character);
+    const perfilAlvo = cloneDoToken(alvo.token)?.tipo === 'solido' ? perfilDeClone(ficha) : ficha;
+    return profile.attacks.map((option) => {
+      const sit = applySituation(profile, option.modo, perfilAlvo, { flanked: alvo.flanked, inimigoColado: alvo.colado });
+      const prev = Object.fromEntries(DEFENSES.map((d) => [d.key, forecast({ modo: sit.modo, maxGrau: profile.maxGrau, target: sit.target, defense: d.key })]));
+      const f = prev[melhorDefesa(prev, sit.target.defenses.bloqueio.possivel && !option.modo.semBloqueio)];
+      const longe = alvo.distancia > (Number(option.modo.alcanceBlocos) || 1);
+      // Empate (ou quase): fica com a que já está na mão, para não gastar a Parcial à toa.
+      return { option, hit: f.hit, dano: danoMedio(f), peso: f.expected * (estaGuardada(option) ? 0.85 : 1), motivo: longe ? 'não alcança' : motivoSemArma(option) };
+    }).sort((a, b) => Number(Boolean(a.motivo)) - Number(Boolean(b.motivo)) || b.peso - a.peso);
+  };
+
   const alvoIndefeso = Boolean(target && limitesDoTurno(condicoesDe(target.character)).autoSucesso);
   const situation = useMemo(() => {
     if (!attack || !target || !profile) return null;
@@ -547,6 +588,8 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
     const dividir = (f) => (divisorDano > 1 ? { ...f, likelyDamage: Math.floor(f.likelyDamage / divisorDano), expected: f.expected / divisorDano } : f);
     return Object.fromEntries(DEFENSES.map((d) => [d.key, dividir(forecast({ modo: situation.modo, maxGrau: profile.maxGrau, target: situation.target, defense: d.key }))]));
   }, [situation, profile, divisorDano]);
+
+  const defesaPrevista = forecasts ? (defense || melhorDefesa(forecasts, situation.target.defenses.bloqueio.possivel && !attack.modo.semBloqueio)) : 'esquiva';
 
   const applyResult = async (res) => {
     const drenar = Number(res.drenar || 0);
@@ -611,11 +654,14 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
     // Golpear e Lançar Projétil são ações Padrão (págs. 263–264).
     // Investida e Golpe de Misericórdia são ações Completas (Padrão + Movimento).
     const completa = (opcoes.investida && attack.modo.tipo === 'cc') || (opcoes.misericordia && alvoIndefeso);
-    let nextActions = registerAction('padrao', actionState, strict);
+    const guardada = estaGuardada(attack);
+    if (guardada && motivoSemArma(attack)) { alert(`${attack.nome}: ${motivoSemArma(attack)}.`); return; }
+    const estado = guardada ? registerAction('parcial', actionState, strict) : actionState;
+    let nextActions = registerAction('padrao', estado, strict);
     if (nextActions && completa && freeSlots(nextActions).includes('movimento')) {
       // Investida: a corrida até o alvo usa o Movimento (se ainda não andou).
       nextActions = { ...nextActions, log: [...nextActions.log, { type: 'movimento', slots: ['movimento'], blocks: 0 }] };
-    } else if (nextActions && opcoes.misericordia && alvoIndefeso && strict && !freeSlots(actionState).includes('movimento')) {
+    } else if (nextActions && opcoes.misericordia && alvoIndefeso && strict && !freeSlots(estado).includes('movimento')) {
       alert('Golpe de misericórdia é uma ação Completa: precisa da Padrão e do Movimento livres.');
       setBusy(false);
       return;
@@ -626,6 +672,10 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
       return;
     }
     await salvarAcoes(currentCombatant, nextActions);
+    if (guardada) {
+      await sacar(actor.id, attack.uid);
+      await postChat(`${actor.name} sacou ${attack.nome} (ação Parcial).`);
+    }
     await aplicarPosturas();
     // Clone ilusório (Bunshin, pág. 123): é só imagem — some ao ser tocado, sem teste.
     const cloneAlvo = cloneDoToken(target.token);
@@ -646,17 +696,12 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
     }
 
     setStep('waiting');
-    // Kawarimi gasta a ação de Movimento de quem defende: sem ela, nem aparece como opção.
-    let kawarimiOk = !cloneAlvo && podeKawarimi(target.character).ok && !opcoes.misericordia;
-    if (kawarimiOk && strict) {
-      const { data: linha } = await supabase.from('room_combat').select('actions').eq('room_id', roomId).eq('character_id', target.character.id).maybeSingle();
-      if (linha) kawarimiOk = Boolean(registerAction('movimento', actionsForRound(linha.actions, combatState.round), true));
-    }
+    const kawarimiOk = !cloneAlvo && !opcoes.misericordia && await podeUsarKawarimi(target.character);
     const usedDefense = await askDefense({
       targetCharacter: target.character,
       attackerName: actor.name,
       attackName: attack.nome,
-      chosen: defense,
+      chosen: defesaPrevista,
       options: [
         ...DEFENSES.map((d) => ({ key: d.key, label: d.label, possivel: d.key !== 'bloqueio' || (targetProfile.defenses.bloqueio.possivel && !attack.modo.semBloqueio), hit: forecasts[d.key].hit })),
         { key: 'kawarimi', label: 'Kawarimi', possivel: kawarimiOk, hit: 0 },
@@ -738,6 +783,14 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
     setBusy(false);
   };
 
+  /** Kawarimi gasta a ação de Movimento de quem defende: sem ela (ou sem chakra, fintado, preso…), nem aparece. */
+  async function podeUsarKawarimi(defensor) {
+    if (!podeKawarimi(defensor).ok) return false;
+    if (!strict) return true;
+    const { data: linha } = await supabase.from('room_combat').select('actions').eq('room_id', roomId).eq('character_id', defensor.id).maybeSingle();
+    return !linha || Boolean(registerAction('movimento', actionsForRound(linha.actions, combatState.round), true));
+  }
+
   /** Kawarimi: 1 de chakra e a ação de Movimento do defensor nesta rodada; marca o uso na cena. */
   async function gastarKawarimi(defensor) {
     const { data: fresh } = await supabase.from('characters').select('chakra_current, active_modes, name').eq('id', defensor.id).single();
@@ -785,6 +838,24 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
     await postChat(`Golpe de misericórdia: ${alvo.name} testa Vigor ${dados.join('+')} + ${vigor} = ${soma + vigor} contra 10 → ${ok ? 'resistiu' : `falhou: morre ou desmaia, à escolha de ${actor.name}`}.`);
   }
 
+  /** Mover: centraliza no boneco e mostra até onde ele chega; dois toques no destino (ou arrastar) e ele vai. */
+  const mover = () => {
+    const engine = engineRef.current;
+    const t = engine?.tokens?.[actorTokenId];
+    if (!t) { setAviso(`${actor.name} não está no mapa.`); return; }
+    engine.centerOn(t.container.x, t.container.y);
+    if (engine.planejarMovimento(actorTokenId)) { setAviso(''); setStep('movendo'); }
+  };
+  // Andou (a ação entrou no registro): volta para o menu.
+  useEffect(() => { setStep((atual) => (atual === 'movendo' ? 'menu' : atual)); }, [currentCombatant?.actions]);
+
+  const encerrarTurno = async () => {
+    if (canStandard && !window.confirm('Você ainda pode atacar neste turno. Encerrar mesmo assim?')) return;
+    setBusy(true);
+    await passarTurno(roomId, currentCombatant.id);
+    setBusy(false);
+  };
+
   const resetFlow = () => {
     setOpcoes({});
     engineRef.current?.cancelTargeting();
@@ -793,6 +864,13 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
     setTarget(null);
     setResult(null);
   };
+
+  // O resultado some sozinho (tocar nele também fecha).
+  useEffect(() => {
+    if (step !== 'result') return undefined;
+    const t = setTimeout(() => resetFlow(), 4500);
+    return () => clearTimeout(t);
+  }, [step]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---------- Mestre: confirmar ataques dos jogadores ----------
   const resolvePending = async (item, dano) => {
@@ -960,20 +1038,20 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
             )}
             {step === 'menu' && condicoes.length > 0 && (
               <div className="mb-2 space-y-1.5 rounded-lg border border-red-800/70 bg-red-950/40 p-2 text-[11px] text-red-100">
-                {/* Cada efeito: o que faz, como sair e (quando dá) o botão que tira. */}
+                {/* Uma linha por efeito, com o botão que tira; a regra abre no nome. */}
                 {condicoes.map((c) => (
-                  <div key={c.id} className="rounded border border-red-900/60 bg-black/20 p-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="text-xs font-black">{c.icone} {c.nome}</p>
-                      {c.acao && !agindoClone && (
-                        <button type="button" disabled={busy} onClick={() => abrirManobra(c.acao, true)}
-                          className="shrink-0 rounded bg-amber-500 px-2 py-1 text-[11px] font-black text-black hover:bg-amber-400 disabled:opacity-40">
-                          {c.acao === 'levantar' ? '🧍 Levantar' : c.acao === 'soltar_se' ? '⛓️ Soltar-se' : '✋ Soltar'}
-                        </button>
-                      )}
-                    </div>
-                    <p className="text-red-100/90">{c.resumo}</p>
-                    <p className="text-amber-200">➜ Como sair: {comoSair(c)}</p>
+                  <div key={c.id} className="flex items-start justify-between gap-2">
+                    <details className="min-w-0 flex-1">
+                      <summary className="cursor-pointer text-xs font-black">{c.icone} {c.nome}</summary>
+                      <p className="text-red-100/90">{c.resumo}</p>
+                      <p className="text-amber-200">➜ Como sair: {comoSair(c)}</p>
+                    </details>
+                    {c.acao && !agindoClone && (
+                      <button type="button" disabled={busy} onClick={() => abrirManobra(c.acao, true)}
+                        className="shrink-0 rounded bg-amber-500 px-2 py-1 text-[11px] font-black text-black hover:bg-amber-400 disabled:opacity-40">
+                        {c.acao === 'levantar' ? '🧍 Levantar' : c.acao === 'soltar_se' ? '⛓️ Soltar-se' : '✋ Soltar'}
+                      </button>
+                    )}
                   </div>
                 ))}
                 {limites.semAcoes && <p>Sem ações neste turno (só reações, como Esquivar).</p>}
@@ -981,29 +1059,21 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
                 {limites.semAtaque && <p>Não pode atacar.</p>}
                 {limites.deslocamento === 0 && <p>Não pode sair do lugar.</p>}
                 {limites.deslocamento > 0 && limites.deslocamento < 1 && <p>Anda metade do deslocamento.</p>}
-                <p className="text-red-200/60">Penalidades já entram nos testes (máx. −3 por teste).</p>
               </div>
             )}
+            {step === 'menu' && aviso && <p role="status" className="mb-2 rounded border border-amber-700 bg-zinc-950 p-2 text-xs text-zinc-200">{aviso}</p>}
             {step === 'menu' && (
               <div className="grid grid-cols-2 gap-2">
-                <BigButton icon="⚔️" label="Atacar" sub={agindoIlusorio ? 'Bunshin é só imagem: não ataca' : limites.semAtaque && strict ? `${limites.motivo}: não ataca` : canStandard ? 'Ação Padrão' : 'Sem ação Padrão'} disabled={!canStandard || agindoIlusorio} onClick={() => setStep('attacks')} />
-                <BigButton icon="👣" label="Mover" sub={strict ? `Até ${moveLeft} blocos` : `${deslocBlocks} bl. por Movimento`}
-                  onClick={() => alert(`Arraste ${actor.name} no mapa, ou toque nele e marque o caminho bloco a bloco.\n\nDeslocamento: ${deslocBlocks} blocos por ação de Movimento${strict ? ` · restam ${moveLeft} nesta rodada.` : '.'}`)} />
-                <BigButton icon="🌀" label="Jutsus" sub={agindoClone ? 'Clones não usam técnicas' : `${jutsuCount} na ficha · Chakra ${actor.chakra_current ?? 0}`} disabled={!jutsuCount || agindoClone} onClick={() => setStep('jutsus')} />
-                <BigButton icon="🛡️" label="Defender" sub={agindoIlusorio ? 'Bunshin só se move' : 'Defesa total: +3 até sua vez'} disabled={agindoIlusorio || !canStandard} onClick={() => abrirManobra('defesa_total')} />
-                <div className="col-span-2">
-                  <BigButton icon="🥷" label="Mais ações" sub={agindoIlusorio ? 'Bunshin só se move' : 'Derrubar, fintar, sacar arma, Bunshin, Kawarimi…'} disabled={agindoIlusorio} onClick={() => abrirManobra(null)} />
-                </div>
+                <BigButton icon="⚔️" label="Atacar" sub={agindoIlusorio ? 'Bunshin é só imagem' : limites.semAtaque && strict ? `${limites.motivo}: não ataca` : canStandard ? 'Toque no alvo' : 'Você já agiu'} disabled={!canStandard || agindoIlusorio} onClick={atacar} />
+                <BigButton icon="👣" label="Mover" sub={strict ? (moveLeft ? `Até ${moveLeft} blocos` : 'Sem movimento') : `${deslocBlocks} blocos`} disabled={strict && !moveLeft} onClick={mover} />
+                <BigButton icon="🛡️" label="Defender" sub="+3 na defesa até sua vez" disabled={agindoIlusorio || !canStandard} onClick={() => abrirManobra('defesa_total', true)} />
+                <BigButton icon="🥷" label="Mais" sub="Derrubar, fintar, Bunshin…" disabled={agindoIlusorio} onClick={() => abrirManobra(null)} />
+                {jutsuCount > 0 && !agindoClone && (
+                  <div className="col-span-2"><BigButton icon="🌀" label="Jutsus" sub={`${jutsuCount} na ficha · ${actor.chakra_current ?? 0} de chakra`} onClick={() => setStep('jutsus')} /></div>
+                )}
                 {/* Celular (design do Canva): botão grande aqui. No PC ele fica na ordem de turnos, embaixo. */}
                 {currentCombatant && !isGM && (
-                  <button type="button" disabled={busy}
-                    onClick={async () => {
-                      if (!window.confirm('Encerrar o turno? A vez passa para o próximo da fila.')) return;
-                      setBusy(true);
-                      await passarTurno(roomId, currentCombatant.id);
-                      setBusy(false);
-                    }}
-                    title="Terminei: passar a vez para o próximo da fila"
+                  <button type="button" disabled={busy} onClick={encerrarTurno} title="Terminei: passar a vez para o próximo da fila"
                     className="col-span-2 rounded-xl bg-red-700 py-3 text-base font-black uppercase md:hidden tracking-wide text-white shadow-[0_3px_0_#7d1a14] hover:bg-red-600 disabled:opacity-50">
                     ⏭ Encerrar turno
                   </button>
@@ -1025,7 +1095,9 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
                 broadcastFx={broadcastFx}
                 semJutsus={agindoClone}
                 pedido={manobraPedida}
-                onBack={resetFlow}
+                livre={livre}
+                onFeito={(texto) => { resetFlow(); setAviso(texto); }}
+                onBack={livre ? sairLivre : resetFlow}
               />
             )}
 
@@ -1055,6 +1127,8 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
                 sendPending={enviarPendente}
                 isFlanked={isFlanked}
                 askDefense={askDefense}
+                podeUsarKawarimi={podeUsarKawarimi}
+                gastarKawarimi={gastarKawarimi}
                 quemDefende={quemDefende}
                 playAnim={playAnim}
                 onClose={async () => {
@@ -1068,82 +1142,54 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
               />
             )}
 
-            {step === 'attacks' && (
-              <div className="space-y-1">
-                <BackButton onClick={resetFlow} />
-                {profile.attacks.map((option) => {
-                  const guardada = strict && Boolean(option.uid) && !option.naMao; // capanga/criatura: ataque sem arma da ficha
-                  const bloqueio = guardada ? (motivoNaoSaca(actor, option.uid) || (parcialLivre ? '' : 'Sem ação Parcial para sacar')) : '';
-                  return (
-                    <button key={option.key} type="button" disabled={busy || Boolean(bloqueio)} onClick={() => (guardada ? sacarEAtacar(option) : chooseAttack(option))}
-                      title={guardada ? 'Arma guardada: sacar gasta a ação Parcial (pág. 266) e depois você ataca' : undefined}
-                      className={`flex w-full items-center gap-2 rounded-lg border px-2 py-1.5 text-left hover:border-red-600 disabled:opacity-45 ${guardada ? 'border-dashed border-zinc-600 bg-zinc-950' : 'border-zinc-700 bg-zinc-900'}`}>
-                      <span className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-md border ${option.naMao && option.uid && option.uid !== 'desarmado' ? 'border-red-700 bg-red-950/40' : 'border-zinc-700 bg-zinc-950'}`}>
-                        <ArteArma arma={option.arma} tamanho={42} />
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block text-sm font-bold">{option.nome}{option.naMao && option.uid && option.uid !== 'desarmado' ? <span className="ml-1 text-[10px] font-bold text-red-300">✋ na mão</span> : null}</span>
-                        <span className="block truncate text-[11px] text-zinc-400">{option.modo.rotulo} · alcance {option.modo.alcanceBlocos} bl.{option.modo.avisos?.length ? ` · ⚠ ${option.modo.avisos[0]}` : ''}</span>
-                        {guardada && <span className="block text-[11px] font-bold text-amber-400">{bloqueio ? `🎒 Guardada · ${bloqueio}` : '🎒 Guardada · sacar (Parcial) e atacar'}</span>}
-                      </span>
-                      <span className="shrink-0 text-right">
-                        <span className="block text-sm font-black text-red-300">2d8+{option.modo.precisao}</span>
-                        <span className="block text-[11px] text-zinc-400">dano base {option.modo.danoBase}</span>
-                      </span>
-                    </button>
-                  );
-                })}
-                {!profile.attacks.length && <p className="text-xs text-zinc-500">Nenhum ataque na ficha. Adicione armas na aba Equipamento.</p>}
+            {step === 'movendo' && (
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-sm"><b className="text-amber-300">👣 Toque no destino e toque de novo para ir.</b> <span className="text-zinc-400">Também dá para arrastar o boneco.</span></p>
+                <button type="button" onClick={() => { engineRef.current?.planner?.cancel(); setStep('menu'); }} className="shrink-0 rounded border border-zinc-700 px-2 py-1 text-xs text-zinc-300 hover:text-white">Cancelar</button>
               </div>
             )}
 
             {step === 'targeting' && (
               <div className="flex items-center justify-between gap-2">
-                <p className="text-sm"><b className="text-amber-300">Escolha o alvo no mapa.</b> <span className="text-zinc-400">Blocos vermelhos = alcance de {attack?.nome} ({attack?.modo.alcanceBlocos} bl.).</span></p>
-                <button type="button" onClick={() => { engineRef.current?.cancelTargeting(); setStep('attacks'); }} className="shrink-0 rounded border border-zinc-700 px-2 py-1 text-xs text-zinc-300 hover:text-white">Cancelar</button>
+                <p className="text-sm"><b className="text-amber-300">⚔️ Toque no alvo no mapa.</b> <span className="text-zinc-400">Em amarelo, quem dá para acertar.</span></p>
+                <button type="button" onClick={() => { engineRef.current?.cancelTargeting(); setStep('menu'); }} className="shrink-0 rounded border border-zinc-700 px-2 py-1 text-xs text-zinc-300 hover:text-white">Cancelar</button>
               </div>
             )}
 
             {step === 'forecast' && forecasts && (
-              <>
-              <OpcoesAtaque
-                opcoes={opcoes}
-                onChange={setOpcoes}
-                cc={attack.modo.tipo === 'cc'}
-                alvoIndefeso={alvoIndefeso}
-                movimentoLivre={freeSlots(actionState).includes('movimento')}
-                combateDefensivo={aptIds.includes('combate_defensivo')}
-              />
-              <Forecast
-                attackerName={actor.name}
-                attack={{ ...attack, modo: situation.modo }}
-                notes={situation.notes}
+              <Previsao
+                attack={attack}
+                situation={situation}
                 target={target}
-                targetProfile={targetProfile}
+                armas={armasContra(target)}
+                onArma={(option) => { setAttack(option); setDefense(null); setOpcoes({}); }}
+                guardada={estaGuardada(attack)}
                 forecasts={forecasts}
-                defense={defense}
+                defense={defesaPrevista}
                 onDefense={setDefense}
                 quemDefende={quemDefende(target?.character)}
                 busy={busy}
                 onConfirm={doAttack}
-                onBack={() => chooseAttack(attack)}
-              />
-              </>
+                onBack={atacar}
+              >
+                <OpcoesAtaque
+                  opcoes={opcoes}
+                  onChange={setOpcoes}
+                  cc={attack.modo.tipo === 'cc'}
+                  alvoIndefeso={alvoIndefeso}
+                  movimentoLivre={freeSlots(actionState).includes('movimento')}
+                  combateDefensivo={aptIds.includes('combate_defensivo')}
+                />
+              </Previsao>
             )}
 
             {step === 'waiting' && !waiting.length && <p className="text-center text-xs text-zinc-400">Rolando o ataque…</p>}
 
             {step === 'result' && result && (
-              <div className="space-y-2">
-                <div className={`rounded-lg border p-3 ${result.critico ? 'border-amber-600 bg-amber-950/40' : result.hit ? 'border-red-800 bg-red-950/30' : 'border-zinc-700 bg-zinc-900'}`}>
-                  {!result.kawarimi && <p className="text-xs text-zinc-400">Dados [{result.attackDice.join(', ')}] → {result.attackTotal}</p>}
-                  <p className="text-sm font-bold">{result.reason}</p>
-                  {result.hit && <p className="mt-1 text-lg">Grau {result.grau}: <b className="text-red-300">{result.dano}</b> de dano</p>}
-                  {result.hit && !result.applied && <p className="text-xs text-amber-300">{result.aguardandoMestre ? 'Confirme ou anule o dano no cartão laranja (canto de cima).' : 'Aguardando o Mestre confirmar o dano.'}</p>}
-                  {result.hit && result.applied && result.hpAfter != null && <p className="text-xs text-zinc-400">{result.targetName} ficou com {result.hpAfter} de Vitalidade.</p>}
-                </div>
-                <button type="button" onClick={resetFlow} className="w-full rounded-lg bg-zinc-800 py-2 text-sm font-bold hover:bg-zinc-700">OK</button>
-              </div>
+              <button type="button" onClick={resetFlow} title="Fechar" className={`block w-full rounded-lg border p-3 text-left ${result.critico ? 'border-amber-600 bg-amber-950/40' : result.hit ? 'border-red-800 bg-red-950/30' : 'border-zinc-700 bg-zinc-900'}`}>
+                <span className="block text-lg font-black">{result.hit ? <>{result.critico ? 'CRÍTICO! ' : 'Acertou! '}<b className="text-red-300">{result.dano} de dano</b></> : result.kawarimi ? 'Kawarimi!' : 'Errou!'}</span>
+                <span className="block text-xs text-zinc-400">{result.reason}{result.hit && result.applied && result.hpAfter != null ? ` ${result.targetName} ficou com ${result.hpAfter} de Vida.` : ''}</span>
+              </button>
             )}
           </div>}
         </div>
@@ -1162,8 +1208,7 @@ function OpcoesAtaque({ opcoes, onChange, cc, alvoIndefeso, movimentoLivre, comb
     alvoIndefeso && { key: 'misericordia', label: 'Golpe de misericórdia', dica: 'Ação Completa contra alvo indefeso: crítico automático; depois ele testa Vigor 10 ou morre/desmaia' },
   ].filter(Boolean);
   return (
-    <div className="mb-2 space-y-1 rounded-lg border border-zinc-800 bg-zinc-900/70 p-2 text-[11px]">
-      <p className="font-bold text-zinc-400">Manobras (opcional)</p>
+    <div className="space-y-1 pt-1 text-[11px]">
       {itens.map((item) => (
         <label key={item.key} className="flex cursor-pointer items-start gap-2">
           <input type="checkbox" className="mt-0.5 accent-orange-500" checked={Boolean(opcoes[item.key])}
@@ -1175,22 +1220,42 @@ function OpcoesAtaque({ opcoes, onChange, cc, alvoIndefeso, movimentoLivre, comb
   );
 }
 
-/** Card para quem controla o alvo escolher a defesa. */
+/** Card para quem controla o alvo escolher a defesa: a melhor em botão grande; as outras, recolhidas. */
 function DefenseRequestCard({ request, onAnswer }) {
+  const opcoes = request.options.filter((o) => o.possivel);
+  const comuns = opcoes.filter((o) => o.key !== 'kawarimi').sort((a, b) => a.hit - b.hit);
+  const kawarimi = opcoes.find((o) => o.key === 'kawarimi');
+  const info = (o) => DEFENSES.find((d) => d.key === o.key) || { verbo: o.label, icone: '🛡️' };
+  const [melhor, ...outras] = comuns;
+  const responder = (o) => () => onAnswer(request, o.key);
   return (
-    <div className="rounded-xl border-2 border-amber-500 bg-zinc-950/95 p-3 text-zinc-100 shadow-2xl">
-      <p className="text-[10px] font-bold uppercase tracking-wider text-amber-400">🛡️ Defenda-se!</p>
-      <p className="text-sm"><b>{request.attackerName}</b> ataca <b>{request.targetName}</b> com {request.attackName}.</p>
-      <div className="mt-2 grid grid-cols-2 gap-1 sm:grid-cols-4">
-        {request.options.filter((o) => o.possivel).map((o) => (
-          <button key={o.key} type="button" onClick={() => onAnswer(request, o.key)}
-            title={`Chance de ser acertado: ${pct(o.hit)}`}
-            className="rounded-lg border border-zinc-700 bg-zinc-900 px-1 py-1.5 text-center hover:border-amber-500">
-            <span className="block text-xs font-black">{o.label}</span>
-            <span className="block text-[10px] text-zinc-400">{`acerta ${pct(o.hit)}`}</span>
-          </button>
-        ))}
-      </div>
+    <div className="space-y-1.5 rounded-xl border-2 border-amber-500 bg-zinc-950/95 p-3 text-zinc-100 shadow-2xl">
+      <p className="text-sm"><b>{request.attackerName}</b> ataca <b>{request.targetName}</b> com {request.attackName}!</p>
+      {melhor && (
+        <button type="button" onClick={responder(melhor)} title={info(melhor).hint} className="w-full rounded-lg bg-red-700 px-3 py-2.5 text-left text-white hover:bg-red-600">
+          <span className="block text-base font-black">{info(melhor).icone} {info(melhor).verbo}</span>
+          <span className="block text-xs">{pct(1 - melhor.hit)} de escapar · sua melhor defesa</span>
+        </button>
+      )}
+      {kawarimi && (
+        <button type="button" onClick={responder(kawarimi)} title="Troca com um tronco: o ataque erra com certeza e você ainda anda. Uma vez por cena." className="w-full rounded-lg border border-zinc-600 bg-zinc-900 px-3 py-2 text-left hover:border-amber-500">
+          <span className="block text-sm font-black">🪵 Kawarimi</span>
+          <span className="block text-xs text-zinc-400">Escapa com certeza · 1 de chakra e o Movimento</span>
+        </button>
+      )}
+      {outras.length > 0 && (
+        <details>
+          <summary className="cursor-pointer text-xs font-bold text-zinc-400">Outra defesa</summary>
+          <div className="mt-1 grid grid-cols-2 gap-1">
+            {outras.map((o) => (
+              <button key={o.key} type="button" onClick={responder(o)} title={info(o).hint} className="rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1.5 text-left hover:border-amber-500">
+                <span className="block text-xs font-black">{info(o).icone} {info(o).verbo}</span>
+                <span className="block text-[11px] text-zinc-400">{pct(1 - o.hit)} de escapar</span>
+              </button>
+            ))}
+          </div>
+        </details>
+      )}
     </div>
   );
 }
@@ -1208,90 +1273,71 @@ function BigButton({ icon, label, sub, disabled = false, onClick }) {
   );
 }
 
-function BackButton({ onClick }) {
-  return <button type="button" onClick={onClick} className="mb-1 text-xs font-bold text-zinc-400 hover:text-white">← Voltar</button>;
-}
-
-/** Previsão do ataque, lado a lado (atacante × alvo). */
-function Forecast({ attackerName, attack, notes = [], target, targetProfile, forecasts, defense, onDefense, quemDefende, busy, onConfirm, onBack }) {
+/**
+ * Previsão do ataque: a chance (já contando a melhor defesa do alvo), o dano e o botão.
+ * Trocar arma, opções do golpe (children) e a conta completa ficam recolhidas.
+ */
+function Previsao({ attack, situation, target, armas, onArma, guardada, forecasts, defense, onDefense, quemDefende, busy, onConfirm, onBack, children }) {
   const f = forecasts[defense];
-  const hp = Number(target.character.hp_current ?? target.character.hp_max ?? 0);
-  const hpMax = Number(target.character.hp_max || hp || 1);
-  const after = hp - f.likelyDamage;
-  const canBlock = targetProfile.defenses.bloqueio.possivel && !attack?.modo.semBloqueio;
-
+  const { modo, notes = [], target: alvo } = situation;
+  const podeBloquear = alvo.defenses.bloqueio.possivel && !attack.modo.semBloqueio;
+  const avisos = notes.filter((n) => n.startsWith('⚠️'));
+  const dobra = 'rounded-lg border border-zinc-800 px-2 py-1.5';
+  const titulo = 'cursor-pointer text-xs font-bold text-zinc-400';
   return (
     <div className="space-y-2">
-      <div className="grid grid-cols-2 gap-2 text-xs">
-        <div className="rounded-lg border border-sky-800 bg-sky-950/40 p-2">
-          <p className="truncate font-black text-sky-200">{attackerName}</p>
-          <p className="text-zinc-400">{attack.nome} · {attack.modo.rotulo}</p>
-          <p>Precisão <b>2d8+{attack.modo.precisao}</b></p>
-          <p>Dano base <b>{attack.modo.danoBase}</b></p>
-        </div>
-        <div className="rounded-lg border border-red-800 bg-red-950/40 p-2">
-          <p className="truncate font-black text-red-200">{target.character.name}</p>
-          <p className="text-zinc-400">Vitalidade {hp}/{hpMax}</p>
-          <div className="mt-1 h-2 overflow-hidden rounded bg-zinc-800">
-            <div className="h-full bg-emerald-500" style={{ width: `${Math.max(0, Math.min(100, (Math.max(0, after) / hpMax) * 100))}%` }} />
-          </div>
-          <p className="mt-0.5">Se acertar (grau {f.likelyGrade}): <b>{hp} → {after}</b></p>
+      <div className="flex items-center gap-3">
+        <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-md border border-zinc-700 bg-zinc-950"><ArteArma arma={attack.arma} tamanho={42} /></span>
+        <div className="min-w-0">
+          <p className="truncate text-sm"><b>{attack.nome}</b> em <b>{target.character.name}</b></p>
+          <p className="text-xl font-black leading-tight">{pct(f.hit)} <span className="text-sm font-bold text-zinc-300">de acertar · cerca de {danoMedio(f)} de dano</span></p>
+          {guardada && <p className="text-[11px] text-amber-300">🎒 Guardada: saca (ação Parcial) e ataca.</p>}
+          {avisos.map((n) => <p key={n} className="text-[11px] text-amber-300">{n}</p>)}
         </div>
       </div>
-
-      {notes.length > 0 && (
-        <div className="space-y-0.5">
-          <p className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">O que muda neste ataque</p>
-          {notes.map((note) => (
-            <p key={note} className={`rounded px-1.5 py-0.5 text-[11px] font-bold ${note.startsWith('✅') ? 'bg-emerald-950/60 text-emerald-200' : note.startsWith('⚠️') ? 'bg-amber-950/60 text-amber-200' : 'bg-violet-950/60 text-violet-200'}`}>{note}</p>
-          ))}
-        </div>
-      )}
-
-      <div>
-        <p className="mb-1 text-[10px] font-bold uppercase tracking-wider text-zinc-500">Defesa do alvo</p>
-        {quemDefende && (
-          <p className="mb-1 rounded bg-sky-950/50 px-2 py-1 text-[11px] text-sky-200">🛡️ Quem escolhe a defesa é <b>{quemDefende}</b>. Aqui você só vê a chance de acerto contra cada uma.</p>
-        )}
-        <div className="grid grid-cols-3 gap-1">
-          {DEFENSES.map((d) => {
-            const disabled = d.key === 'bloqueio' && !canBlock;
-            return (
-              <button key={d.key} type="button" disabled={disabled || Boolean(quemDefende)} title={disabled ? 'Precisa de arma ou manopla para bloquear' : d.hint} onClick={() => onDefense(d.key)}
-                className={`rounded border px-1 py-1.5 text-center text-xs ${!quemDefende && defense === d.key ? 'border-amber-500 bg-amber-950/50 text-amber-100' : 'border-zinc-700 text-zinc-300 hover:border-zinc-500'} ${disabled ? 'disabled:opacity-30' : 'disabled:cursor-default'}`}>
-                <span className="block font-bold">{d.label}</span>
-                <span className="block text-[10px] text-zinc-400">{d.key === 'esquiva' ? `Dif ${targetProfile.defenses.esquiva.dificuldade}` : `2d8+${d.key === 'bloqueio' ? targetProfile.defenses.bloqueio.precisao : targetProfile.defenses.antecipar.precisao}`}</span>
-                <span className="block font-black">{pct(forecasts[d.key].hit)}</span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      <div className="grid grid-cols-3 gap-1 text-center text-xs">
-        <Stat label="Acertar" value={pct(f.hit)} />
-        <Stat label="Crítico" value={pct(f.crit)} />
-        <Stat label="Dano médio" value={f.expected.toFixed(1)} />
-      </div>
-      <p className="text-[10px] text-zinc-500">
-        Dano por grau: {[1, 2, 3, 4].map((g) => `${g}×=${f.damageOf(g)}`).join(' · ')}. Falha crítica (2 ou 3 nos dados): {pct(f.fumble)}.
-      </p>
 
       <div className="flex gap-2">
-        <button type="button" onClick={onBack} className="rounded-lg border border-zinc-700 px-3 text-sm text-zinc-300 hover:text-white">← Outro alvo</button>
-        <button type="button" onClick={onConfirm} disabled={busy} className="flex-1 rounded-lg bg-red-700 py-2.5 text-base font-black text-white hover:bg-red-600 disabled:opacity-50">
-          {busy ? 'Rolando…' : '⚔️ Atacar!'}
-        </button>
+        <button type="button" onClick={onConfirm} disabled={busy} className="flex-1 rounded-lg bg-red-700 py-3 text-base font-black text-white hover:bg-red-600 disabled:opacity-50">{busy ? 'Rolando…' : '⚔️ Atacar!'}</button>
+        <button type="button" onClick={onBack} className="rounded-lg border border-zinc-700 px-3 text-xs font-bold text-zinc-300 hover:text-white">Outro alvo</button>
       </div>
-    </div>
-  );
-}
 
-function Stat({ label, value }) {
-  return (
-    <div className="rounded border border-zinc-800 bg-zinc-900 py-1">
-      <p className="text-[10px] text-zinc-500">{label}</p>
-      <p className="font-black">{value}</p>
+      {armas.length > 1 && (
+        <details className={dobra}>
+          <summary className={titulo}>Trocar arma</summary>
+          <div className="mt-1 space-y-1">
+            {armas.map(({ option, hit, dano, motivo }) => (
+              <button key={option.key} type="button" disabled={Boolean(motivo)} onClick={() => onArma(option)}
+                className={`flex w-full items-center gap-2 rounded border px-2 py-1 text-left text-xs disabled:opacity-40 ${option.key === attack.key ? 'border-red-600 bg-red-950/40' : 'border-zinc-700 bg-zinc-900 hover:border-red-600'}`}>
+                <ArteArma arma={option.arma} tamanho={26} />
+                <span className="min-w-0 flex-1 truncate"><b>{option.nome}</b> <span className="text-zinc-400">{option.modo.tipo === 'cc' ? 'de perto' : 'de longe'}</span></span>
+                <span className="shrink-0 text-zinc-300">{motivo || `${pct(hit)} · ${dano} de dano`}</span>
+              </button>
+            ))}
+          </div>
+        </details>
+      )}
+      <details className={dobra} open={alvo.autoSucesso || undefined}>
+        <summary className={titulo}>Opções do golpe</summary>
+        {children}
+      </details>
+      <details className={dobra}>
+        <summary className={titulo}>Ver conta</summary>
+        <div className="mt-1 space-y-2 text-xs">
+          <p>Ataque <b>2d8+{modo.precisao}</b> · dano base <b>{modo.danoBase}</b> × grau ({[1, 2, 3, 4].map((g) => f.damageOf(g)).join(' / ')})</p>
+          <p>Crítico {pct(f.crit)} · falha crítica {pct(f.fumble)} · dano médio {f.expected.toFixed(1)}</p>
+          {notes.filter((n) => !n.startsWith('⚠️')).map((n) => <p key={n}>{n}</p>)}
+          <p className="text-zinc-400">{quemDefende ? `Quem escolhe a defesa é ${quemDefende}. A chance acima já conta a melhor.` : 'Você controla o alvo: escolha a defesa dele.'}</p>
+          <div className="grid grid-cols-3 gap-1">
+            {DEFENSES.map((d) => (
+              <button key={d.key} type="button" disabled={(d.key === 'bloqueio' && !podeBloquear) || Boolean(quemDefende)} title={d.hint} onClick={() => onDefense(d.key)}
+                className={`rounded border px-1 py-1 text-center ${defense === d.key ? 'border-amber-500 bg-amber-950/50 text-amber-100' : 'border-zinc-700 text-zinc-300'} ${d.key === 'bloqueio' && !podeBloquear ? 'opacity-30' : ''}`}>
+                <b className="block">{d.label}</b>
+                <span className="block text-[11px]">{d.key === 'bloqueio' && !podeBloquear ? 'sem arma' : `acerta ${pct(forecasts[d.key].hit)}`}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      </details>
     </div>
   );
 }
@@ -1351,7 +1397,7 @@ function NasMaos({ actor }) {
   if (!armas.length) return null; // sem armas na ficha (capanga, criatura): nada a mostrar
   const naMao = armas.filter((x) => x.naMao);
   return (
-    <span className="mt-0.5 flex items-center gap-1 text-[10px] text-zinc-400" title="Armas nas mãos (sacar ou guardar: Manobras → Sacar arma, ação Parcial)">
+    <span className="mt-0.5 flex items-center gap-1 text-[10px] text-zinc-400" title="Armas nas mãos (sacar ou guardar: Mais → Trocar arma, ação Parcial)">
       <span className="font-black">✋</span>
       {naMao.length
         ? naMao.map((x) => <span key={x.uid} className="flex items-center gap-0.5 font-bold text-zinc-200"><ArteArma arma={x.arma} tamanho={18} />{x.arma.nome}</span>)

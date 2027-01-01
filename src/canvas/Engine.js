@@ -484,6 +484,18 @@ export class CanvasEngine {
     this.targeting?.clear();
   }
 
+  /** Botão "Mover": abre o modo caminho (tocar nos blocos) sem precisar tocar no boneco. */
+  planejarMovimento(tokenId) {
+    const token = this.tokens[tokenId];
+    if (!token || !this.planner || !this.canMoveToken(token.data)) return false;
+    this.planner.cancel();
+    token.moveOrigin = { x: token.container.x, y: token.container.y };
+    if (!this.planner.start(token)) return false;
+    this.planner.plan.tapMode = true;
+    this.planner.draw();
+    return true;
+  }
+
   /** Texto que sobe em cima do token e some (ex.: "−9", "Esquivou!"). */
   /**
    * Genjutsu pegou no alvo: ondas roxas em volta dele para todos; se o alvo é o personagem

@@ -39,10 +39,8 @@ const MANOBRAS = [
     texto: 'Larga a pessoa agarrada.' },
   { id: 'preparar', nome: 'Preparar ação', icone: '⏳', acao: 'padrao', pagina: 265,
     texto: 'Diga o que vai fazer e quando. A ação acontece como reação antes do seu próximo turno.' },
-  { id: 'sacar', nome: 'Sacar arma ou objeto', icone: '🎒', acao: 'parcial', pagina: 266,
+  { id: 'sacar', nome: 'Trocar arma', icone: '🎒', acao: 'parcial', pagina: 266,
     texto: 'Sacar ou guardar arma, kunais (3 por mão), explosivos ou munição. Escolha a arma abaixo. Com "📖 regras do livro", só ataca com a arma que está na mão.' },
-  { id: 'ajudar', nome: 'Ajudar aliado', icone: '🤝', acao: 'padrao', pagina: 267,
-    texto: 'Teste de LM: segurar quem cai, entrar na frente de um ataque… O Mestre decide o resultado.' },
 ];
 
 // Jutsus básicos (págs. 123–125): todo genin sabe, de graça. Kawarimi fica na defesa.
@@ -65,18 +63,25 @@ const JUTSUS_BASICOS = [
     texto: 'Recupera chakra = metade do Espírito. Depois de 1 hora: 1 pílula = fatigado, 2 = exausto, 3 = inconsciente. Mais de 3: intoxicação.' },
 ];
 
-// As que aparecem primeiro (o resto fica em "Outras ações").
-const MAIS_USADAS = ['defesa_total', 'fintar', 'derrubar', 'sacar', 'bunshin', 'agarrar'];
+// Menu "Mais": as de sempre, as que só aparecem quando servem e as raras.
+// Andar na parede ou na água, Henge e Shunshin ficam na ficha ("Jutsus básicos"): não mudam nada na luta.
+const PRINCIPAIS = ['fintar', 'derrubar', 'agarrar', 'desarmar', 'bunshin', 'sacar'];
+const RARAS = ['empurrar', 'bunshin_finta', 'preparar'];
 /** Primeira frase do texto: o "pra que serve" em uma linha. */
 const fraseCurta = (t) => String(t || '').split(/(?<=\.)\s/)[0];
 // O "pra que serve" das mais usadas, em palavras simples (resumo do texto do livro de cada uma).
 const SIMPLES = {
-  defesa_total: 'Só se defende: +3 na Esquiva e no Antecipar até a sua próxima vez.',
-  fintar: 'Engana o alvo: se der certo, −2 na defesa dele contra o seu próximo golpe.',
-  agarrar: 'Segura o alvo: se der certo, ele fica preso no lugar.',
-  derrubar: 'Joga o alvo no chão: se der certo, ele fica caído.',
-  sacar: 'Pega ou guarda uma arma ou item.',
-  bunshin: 'Cria 1 ou 2 cópias falsas suas para confundir (somem quando tocadas).',
+  fintar: 'Engana: −2 na defesa dele no seu próximo golpe.',
+  agarrar: 'Segura: ele fica preso no lugar.',
+  derrubar: 'Joga no chão: ele fica caído.',
+  desarmar: 'Derruba a arma dele.',
+  sacar: 'Saca ou guarda uma arma.',
+  bunshin: 'Cria 2 cópias falsas para confundir.',
+  empurrar: 'Empurra e você avança junto.',
+  bunshin_finta: 'Finta com clones: vale para arremesso também.',
+  preparar: 'Guarda a ação para reagir depois.',
+  pilula: 'Recupera chakra; cobra o cansaço depois.',
+  kai: 'Solta alguém de um genjutsu.',
 };
 
 const ACAO_LABEL = { padrao: 'Padrão', movimento: 'Movimento', parcial: 'Parcial', livre: 'Livre' };
@@ -141,7 +146,7 @@ async function empurrarNoMapa(atacanteId, alvoId, blocos) {
   return r1.error ? 0 : n;
 }
 
-export default function ManobrasPanel({ actor, profile, engineRef, actorTokenId = null, actionState, strict, currentCombatant, onActionsSaved, postChat, onBack, broadcastFx, semJutsus = false, pedido = null }) {
+export default function ManobrasPanel({ actor, profile, engineRef, actorTokenId = null, actionState, strict, currentCombatant, onActionsSaved, postChat, onBack, broadcastFx, semJutsus = false, pedido = null, livre = false, onFeito = null }) {
   // Token de quem age (para as animações dos jutsus básicos).
   const meuTokenId = () => actorTokenId || Object.values(engineRef.current?.tokens || {}).find((t) => t.data.character_id === actor.id && !t.data.is_clone)?.data.id || null;
   const animar = (visual) => { const id = meuTokenId(); if (id) broadcastFx?.({ tokenId: id, visual }); };
@@ -248,7 +253,11 @@ export default function ManobrasPanel({ actor, profile, engineRef, actorTokenId 
     }
     setMirando(true);
   };
-  const escolher = (m) => { setEscolha(m); setResultado(''); if (m?.alvo) mirar(m); };
+  // Sem nada para escolher (Bunshin, Preparar, Levantar…): o toque já usa. Trocar arma abre a lista; com alvo, abre a mira.
+  const escolher = (m) => {
+    setResultado('');
+    if (m.alvo) { setEscolha(m); mirar(m); } else if (m.id === 'sacar') setEscolha(m); else executar(m);
+  };
   const pararMira = () => { engineRef.current?.cancelTargeting(); setMirando(false); setEscolha(null); };
   // Fechou o painel no meio da mira: solta o mapa.
   const mirandoRef = useRef(false);
@@ -394,6 +403,7 @@ export default function ManobrasPanel({ actor, profile, engineRef, actorTokenId 
       } else {
         texto = `${actor.name}: ${m.nome}.`;
       }
+      if (onFeito && !livre) onFeito(texto); // volta para o menu do turno com o resultado
       setResultado(texto);
       setEscolha(null); // volta para a lista: um segundo toque em "Usar" não gasta de novo
       await postChat(texto);
@@ -418,11 +428,16 @@ export default function ManobrasPanel({ actor, profile, engineRef, actorTokenId 
   });
 
   const podeJutsuBasico = !(semJutsus || actor?.attributes?.criatura || actor?.attributes?.npc?.type === 'criatura');
-  const visiveis = [...MANOBRAS, ...(podeJutsuBasico ? JUTSUS_BASICOS : [])]
-    .filter((m) => !m.requer || minhas.includes(m.requer) || minhasPosturas.includes(m.requer));
-  const urgentes = visiveis.filter((m) => m.requer);
-  const principais = visiveis.filter((m) => !m.requer && MAIS_USADAS.includes(m.id));
-  const outras = visiveis.filter((m) => !m.requer && !MAIS_USADAS.includes(m.id));
+  const todas = [...MANOBRAS, ...(podeJutsuBasico ? JUTSUS_BASICOS : [])];
+  const pegar = (ids) => ids.map((id) => todas.find((m) => m.id === id)).filter(Boolean);
+  const urgentes = todas.filter((m) => m.requer && (minhas.includes(m.requer) || minhasPosturas.includes(m.requer)));
+  // Só quando serve: pílula com menos da metade do chakra; Kai se alguém está num genjutsu.
+  const quandoServe = [
+    ...(chakra < Number(actor.chakra_max || 0) / 2 ? ['pilula'] : []),
+    ...(Object.values(engineRef.current?.characters || {}).some((c) => (c.active_modes || []).some((x) => x.genjutsu)) ? ['kai'] : []),
+  ];
+  const principais = pegar([...PRINCIPAIS, ...quandoServe]);
+  const raras = pegar(RARAS);
   const cartao = (m) => {
     const ok = disponivel(m);
     const motivo = !ok ? (m.custo && chakra < m.custo ? 'sem chakra' : 'sem ação sobrando') : '';
@@ -448,23 +463,21 @@ export default function ManobrasPanel({ actor, profile, engineRef, actorTokenId 
   return (
     <div className="space-y-2">
       {resultado && <p className="rounded border border-amber-700 bg-zinc-950 p-2 text-xs text-zinc-200">{resultado}</p>}
-      {!escolha && <>
+      {!escolha && !livre && <>
         {urgentes.length > 0 && <>
           <p className="text-[10px] font-bold uppercase tracking-wider text-amber-400">⚠️ Para agora</p>
           <div className="grid grid-cols-2 gap-1.5">{urgentes.map(cartao)}</div>
         </>}
-        <p className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">⭐ Mais usadas</p>
         <div className="grid grid-cols-2 gap-1.5">{principais.map(cartao)}</div>
         <details className="rounded-lg border border-zinc-800">
-          <summary className="cursor-pointer px-2 py-1.5 text-[11px] font-bold text-zinc-300">➕ Outras ações ({outras.length})</summary>
-          <div className="grid grid-cols-2 gap-1.5 p-1.5">{outras.map(cartao)}</div>
+          <summary className="cursor-pointer px-2 py-1.5 text-xs font-bold text-zinc-400">Raras</summary>
+          <div className="grid grid-cols-2 gap-1.5 p-1.5">{raras.map(cartao)}</div>
         </details>
-        <p className="text-[10px] text-zinc-500">Kawarimi aparece sozinho como defesa quando você é atacado (1× por cena).</p>
       </>}
 
       {escolha && (
         <div className="space-y-1.5 rounded-lg border border-zinc-700 bg-zinc-900/80 p-2 text-xs">
-          <button type="button" onClick={() => { setEscolha(null); setResultado(''); }} className="text-[11px] font-bold text-zinc-400 hover:text-white">← Ver todas as ações</button>
+          <button type="button" onClick={() => { setEscolha(null); setResultado(''); }} className={livre ? 'hidden' : 'text-[11px] font-bold text-zinc-400 hover:text-white'}>← Ver todas as ações</button>
           <p><b>{escolha.icone} {escolha.nome}</b> <span className="text-zinc-500">(ação {ACAO_LABEL[escolha.acao]}{escolha.custo ? `, ${escolha.custo} de chakra` : ''}, pág. {escolha.pagina})</span></p>
           <p className="text-zinc-300">{escolha.texto}</p>
           {escolha.id === 'sacar' && <EscolherArma actor={actor} valor={armaUid} onEscolher={setArmaUid} />}
@@ -476,7 +489,7 @@ export default function ManobrasPanel({ actor, profile, engineRef, actorTokenId 
           </button>
         </div>
       )}
-      <button type="button" onClick={onBack} className="w-full rounded-lg bg-zinc-800 py-1.5 text-xs font-bold hover:bg-zinc-700">← Voltar</button>
+      <button type="button" onClick={onBack} className="w-full rounded-lg bg-zinc-800 py-1.5 text-xs font-bold hover:bg-zinc-700">{livre ? 'Fechar' : '← Voltar'}</button>
     </div>
   );
 }

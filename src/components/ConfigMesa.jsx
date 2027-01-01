@@ -30,9 +30,14 @@ export function ConfigCombate({ mesa }) {
       <Linha titulo="Ações e movimento" explica={mesa.strict ? 'Cada um age só no próprio turno e dentro das ações dele.' : 'Tudo liberado: o site registra, mas não trava nada.'}>
         <Escolha rotulo="Ações e movimento" opcoes={[[true, 'Regras do livro'], [false, 'Narrativo']]} valor={mesa.strict} onChange={isGM ? mudarStrict : null} />
       </Linha>
-      <Linha titulo="Quem escolhe a defesa" explica={hud.defender_choice !== false ? 'Sem resposta em 30 s, entra a melhor defesa.' : 'Mais rápido: quem ataca já escolhe a defesa do alvo.'}>
-        <Escolha rotulo="Quem escolhe a defesa" opcoes={[[true, 'Quem defende'], [false, 'Quem ataca']]} valor={hud.defender_choice !== false} onChange={isGM ? (v) => salvarHud(mesa, { defender_choice: v }) : null} />
+      <Linha titulo="Quem escolhe a defesa" explica={hud.defender_choice !== false ? 'Se a pessoa demorar 20 s, dá para seguir com a melhor defesa dela.' : 'Mais rápido: o site usa a melhor defesa de cada um.'}>
+        <Escolha rotulo="Quem escolhe a defesa" opcoes={[[true, 'Quem defende'], [false, 'O site']]} valor={hud.defender_choice !== false} onChange={isGM ? (v) => salvarHud(mesa, { defender_choice: v }) : null} />
       </Linha>
+      {isGM && hud.defender_choice !== false && (
+        <Linha titulo="Defesa dos NPCs" explica={hud.npc_defesa_auto ? 'O site usa a melhor defesa deles na hora.' : 'Você escolhe a cada ataque.'}>
+          <Escolha rotulo="Defesa dos NPCs" opcoes={[[false, 'Eu escolho'], [true, 'Automática']]} valor={Boolean(hud.npc_defesa_auto)} onChange={(v) => salvarHud(mesa, { npc_defesa_auto: v })} />
+        </Linha>
+      )}
       {isGM && (
         <Linha titulo="Rolagens dos inimigos" explica="Secretas: os jogadores só veem se acertou e o dano.">
           <Escolha rotulo="Rolagens dos inimigos" opcoes={[[true, 'Secretas'], [false, 'Públicas']]} valor={secreto}

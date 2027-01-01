@@ -40,7 +40,7 @@ const FICA_ATIVO = new Set(['energizar', 'criar_arma', 'afiar', 'arma_eletrica',
 export default function JutsuPanel({
   inicial = null, // { key }: jutsu escolhido no "Usar" da ficha → já abre nele
   roomId, playerId, playerName, actor, profile, engineRef, actorTokenId, actionState, strict, isGM, autoDamage,
-  currentCombatant, onActionsSaved, divisorDano = 1, secreto = false, segurarDano = null, onTriggerRoll, applyResult, postChat, broadcastFx, sendPending, isFlanked, askDefense, quemDefende, playAnim, onClose,
+  currentCombatant, onActionsSaved, divisorDano = 1, secreto = false, segurarDano = null, onTriggerRoll, applyResult, postChat, broadcastFx, sendPending, isFlanked, askDefense, podeUsarKawarimi, gastarKawarimi, quemDefende, playAnim, onClose,
 }) {
   const jutsus = useMemo(() => jutsuList(actor), [actor]);
   // Técnica de clã: o selo do clã aparece em cima de quem usou (todos veem).
@@ -747,26 +747,34 @@ export default function JutsuPanel({
 
     // Cada alvo escolhe a própria defesa (ou a escolha da previsão, se eu controlo o alvo).
     setStep('waiting');
+    // Kawarimi também escapa de técnica de projétil ou de toque, mas não de área (pág. 125).
+    const kawarimis = await Promise.all(situations.map((s) => (jutsu.efeito.ataque === 'area' || cloneDoToken(s.token) || !podeUsarKawarimi ? false : podeUsarKawarimi(s.character))));
     // Clone ilusório não se defende: é só imagem e some ao ser tocado (pág. 123).
-    const chosen = await Promise.all(situations.map((s) => (cloneDoToken(s.token)?.tipo === 'ilusorio' ? Promise.resolve('esquiva') : askDefense({
+    const chosen = await Promise.all(situations.map((s, i) => (cloneDoToken(s.token)?.tipo === 'ilusorio' ? Promise.resolve('esquiva') : askDefense({
       targetCharacter: s.character,
       attackerName: actor.name,
       attackName: jutsu.nome,
       chosen: s.defense,
-      options: DEFENSES.map((d) => {
+      options: [...DEFENSES.map((d) => {
         const possivel = d.key !== 'bloqueio' || s.targetProfile.defenses.bloqueio.possivel;
         const f = possivel ? forecast({ modo: s.modo, maxGrau: profile.maxGrau, target: s.targetProfile, defense: d.key }) : null;
         return { key: d.key, label: d.label, possivel, hit: f ? f.hit : 1 };
-      }),
+      }), { key: 'kawarimi', label: 'Kawarimi', possivel: kawarimis[i], hit: 0 }],
     }))));
+    for (let i = 0; i < chosen.length; i += 1) {
+      if (chosen[i] !== 'kawarimi') continue;
+      if (await gastarKawarimi(situations[i].character)) broadcastFx({ tokenId: situations[i].token.id, visual: { tipo: 'fumaca', variante: 'tronco' } });
+      else chosen[i] = 'esquiva';
+    }
+    const soKawarimi = chosen.every((d) => d === 'kawarimi');
 
     const dice = rollDice(2, 8);
     const label = `${jutsu.nome} (Nv ${nivel})`;
     const row = buildRollRow({ roomId, playerId, playerName, label, sides: 8, dice, modifier: modo.precisao, isSecret: secreto });
     // NPC: ataque simples fica guardado com o Mestre (aplicar ou rerolar) e os jogadores só veem o resultado final.
-    const guardar = Boolean(segurarDano) && !params.testesExtras && !jutsu.efeito.aplica && !jutsu.efeito.explosaoM && !jutsu.efeito.colateral
+    const guardar = Boolean(segurarDano) && !chosen.includes('kawarimi') && !params.testesExtras && !jutsu.efeito.aplica && !jutsu.efeito.explosaoM && !jutsu.efeito.colateral
       && jutsu.efeito.ataque !== 'cadeia' && !situations.some((s) => cloneDoToken(s.token));
-    if (!guardar) {
+    if (!guardar && !soKawarimi) { // só Kawarimi: ninguém rola
       onTriggerRoll?.({ label, formula: row.formula, sides: 8, rolls: dice, finalResult: row.total, playerName: row.player_name });
       await supabase.from('room_rolls').insert(row);
     }
@@ -779,7 +787,9 @@ export default function JutsuPanel({
       const s = { ...situations[i], defense: chosen[i] };
       const bonusCadeia = ricochete9 ? Math.min(5, i) : 0;
       const mode = bonusCadeia ? { ...s.modo, danoBase: s.modo.danoBase + bonusCadeia } : s.modo;
-      const res = resolveAttack({ modo: mode, maxGrau: profile.maxGrau, target: s.targetProfile, defense: s.defense, presetDice: dice });
+      const res = s.defense === 'kawarimi'
+        ? { attackDice: dice, attackTotal: 0, defenseRolls: [], defenseTotal: null, hit: false, critico: false, falhaCritica: false, grau: 0, dano: 0, kawarimi: true, reason: 'Kawarimi! Trocou de lugar com um tronco e pode andar.' }
+        : resolveAttack({ modo: mode, maxGrau: profile.maxGrau, target: s.targetProfile, defense: s.defense, presetDice: dice });
       let dano = res.dano;
       let extra = '';
       if (res.hit && params.testesExtras) {
@@ -847,7 +857,7 @@ export default function JutsuPanel({
         continue;
       }
       if (!o.hit) {
-        broadcastFx({ tokenId: o.targetTokenId, text: o.falhaCritica ? 'Falha crítica!' : o.defense === 'esquiva' ? 'Esquivou!' : o.defense === 'bloqueio' ? 'Bloqueou!' : 'Antecipou!', color: 0xd4d4d8 });
+        broadcastFx({ tokenId: o.targetTokenId, text: o.kawarimi ? 'Kawarimi!' : o.falhaCritica ? 'Falha crítica!' : o.defense === 'esquiva' ? 'Esquivou!' : o.defense === 'bloqueio' ? 'Bloqueou!' : 'Antecipou!', color: 0xd4d4d8 });
       } else if (segurarDano) {
         segurarDano(o); // o Mestre aprova (ou anula) o dano no cartão laranja
         o.applied = false;
@@ -899,7 +909,7 @@ export default function JutsuPanel({
     }
 
     const resumo = secreto
-      ? outcomes.map((o) => `${o.targetName}: ${o.hit ? 'acertou' : 'errou'}${o.clone ? ' (era um clone)' : ''}`).join(' | ')
+      ? outcomes.map((o) => `${o.targetName}: ${o.kawarimi ? 'escapou com Kawarimi' : o.hit ? 'acertou' : 'errou'}${o.clone ? ' (era um clone)' : ''}`).join(' | ')
       : outcomes.map((o) => `${o.targetName}: ${o.hit ? `${o.reason}${o.dano ? ` Grau ${o.grau} → ${o.dano}` : ''}${o.drenar ? ` · drena ${o.drenar} de chakra` : ''}${o.extra}` : o.reason}`).join(' | ');
     const comboTxt = comboJutsu ? ` Combo com ${comboJutsu.nome}: soma o efeito dele (${comboJutsu.efeito.resumo || comboJutsu.efeito.nome}); resistências separadas.` : '';
     await postChat(`🌀 ${actor.name} usou ${jutsu.nome}${comboJutsu ? ` + ${comboJutsu.efeito.nome}` : ''} (Nv ${nivel}, ${params.custo} chakra)${secreto ? '' : `: [${dice.join(', ')}]+${modo.precisao}`}. ${resumo}${comboTxt}${!autoDamage && !isGM && outcomes.some((o) => o.hit) ? ' (aguardando o Mestre)' : ''}${explosao}`);

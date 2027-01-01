@@ -704,6 +704,7 @@ export class Token {
       // Mira de ataque aberta: o clique escolhe o alvo (não move nada).
       if (this.engine.targeting?.isActive) {
         event.stopPropagation();
+        this.tapStart = null; // este toque é da mira: não abre o cartão do personagem
         this.engine.targeting.clickToken(this);
         return;
       }

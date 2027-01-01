@@ -1972,7 +1972,7 @@ const ITEM_FAZ = {
   tarja_especial_selos: 'Tarja de papel para selos.',
   saco_de_dormir: 'Para dormir fora. Grande: ocupa 2 compartimentos.',
   racao_de_viagem_por_dia: 'Comida para 1 dia de viagem.',
-  pilulas_do_soldado_frasco_com_10: 'Toma em Manobras → Pílula: recupera metade do Espírito em chakra. Depois de 1 hora cobra o preço: 1ª pílula (até descansar) deixa Fatigado, 2ª Exausto, 3ª Inconsciente; a 4ª não dá chakra e intoxica.',
+  pilulas_do_soldado_frasco_com_10: 'Toma no seu turno, em Mais (aparece com pouco chakra): recupera metade do Espírito em chakra. Depois de 1 hora cobra o preço: 1ª pílula (até descansar) deixa Fatigado, 2ª Exausto, 3ª Inconsciente; a 4ª não dá chakra e intoxica.',
   kunai: 'Munição: kunais para arremessar (a arma Kunai mostra o dano).',
   shuriken: 'Munição: shurikens para arremessar (a arma Shuriken mostra o dano).',
   senbon: 'Munição: agulhas para arremessar (a arma Senbon mostra o dano).',
@@ -2600,15 +2600,28 @@ function AjusteRapido({ rotulo, onAdjust, soTirar = false }) {
  */
 function JutsusConhecidos({ character, onFora }) {
   const lista = useMemo(() => jutsuList(character), [character]);
-  if (!lista.length) return null;
+  const temBasicos = !character?.attributes?.criatura;
+  if (!lista.length && !temBasicos) return null;
   const usar = (item) => {
-    const detail = { characterId: character.id, key: item.key, aceito: false };
+    const detail = { characterId: character.id, key: item.key, basico: item.basico, aceito: false };
     window.dispatchEvent(new CustomEvent('vtt:usar-jutsu', { detail }));
     if (!detail.aceito) onFora();
   };
   return (
-    <div>
-      <p className="mb-1 text-[10px] font-bold uppercase tracking-wider text-zinc-500">Jutsus conhecidos ({lista.length})</p>
+    <div className="space-y-2">
+      {temBasicos && (
+        <div>
+          <p className="mb-1 text-xs font-bold text-zinc-400">Jutsus básicos (1 de chakra cada)</p>
+          <div className="grid grid-cols-2 gap-1">
+            {[['kinobori', '🌳 Andar na parede', 'Kinobori: paredes, árvores e teto, a cena toda'], ['tadayou', '🌊 Andar na água', 'Tadayou'],
+              ['henge', '🎭 Transformar', 'Henge: vira outra pessoa, animal ou objeto do seu tamanho'], ['shunshin', '💨 Aparecer rápido', 'Shunshin: some e aparece numa nuvem de folhas']].map(([basico, nome, dica]) => (
+              <button key={basico} type="button" title={dica} onClick={() => usar({ basico })}
+                className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1.5 text-left text-xs font-bold text-zinc-200 hover:border-red-600">{nome}</button>
+            ))}
+          </div>
+        </div>
+      )}
+      {lista.length > 0 && <p className="mb-1 text-[10px] font-bold uppercase tracking-wider text-zinc-500">Jutsus conhecidos ({lista.length})</p>}
       <div className="max-h-56 space-y-1 overflow-y-auto pr-0.5">
         {lista.map((item) => (
           <div key={item.key} className="flex items-center gap-2 rounded border border-zinc-800 bg-zinc-900 px-2 py-1">

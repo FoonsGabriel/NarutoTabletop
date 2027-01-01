@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { passarTurno, sortCombatants } from '../services/Combat';
+import { actionsForRound, passarTurno, slotsFor, sortCombatants } from '../services/Combat';
 import AvisoTurno from '../../../components/AvisoTurno';
 import { useTokensOcultos } from '../../../services/Ocultos';
 import { definirExigirMaos } from '../services/Maos';
@@ -84,7 +84,9 @@ export default function InitiativeBar({ combatants, combatState, engineRef, room
 
   const passar = async () => {
     if (passando) return;
-    if (minhaVez && !window.confirm('Encerrar o seu turno? A vez passa para o próximo da fila.')) return;
+    // Só pergunta se ainda dá para atacar (clique sem querer); já agiu, passa direto.
+    const podeAtacar = slotsFor('padrao', actionsForRound(atual?.actions, combatState.round)) !== null && Number(fichaAtual?.hp_current ?? 1) > 0;
+    if (minhaVez && podeAtacar && !window.confirm('Você ainda pode atacar neste turno. Encerrar mesmo assim?')) return;
     setPassando(true);
     const log = await passarTurno(roomId, combatState.turn ?? null);
     if (isGM && log?.length) setRegistro(log);
