@@ -174,7 +174,6 @@ export function limitesDoTurno(lista) {
   };
 }
 
-/** Cria a entrada em active_modes. */
 /** Kawarimi no Jutsu (pág. 125): 1×/cena, 1 de chakra, não vale desprevenido, fintado, agarrado ou impedido. */
 export function podeKawarimi(character) {
   const modes = Array.isArray(character?.active_modes) ? character.active_modes : [];
@@ -185,7 +184,18 @@ export function podeKawarimi(character) {
   return { ok: true, motivo: '' };
 }
 
+/**
+ * Cria a entrada em active_modes.
+ * Condição que OUTRA pessoa causou leva `recebida: true`: ela vale por `turns` turnos inteiros de quem
+ * sofreu (sem isso, "1 turno" acabava no começo do turno da vítima, sem servir para nada).
+ */
 export const novaCondicao = (id, turns = null, uid) => {
   const c = BY_ID[id];
   return { id: uid(), name: c.nome, turns, drain: { chakra: 0, hp: 0 }, condicao: id };
 };
+
+/** Modos depois que a Vitalidade mudou: acima de −10 ninguém está mais "Morrendo" nem "Estável" (pág. 259). */
+export function modosComVida(modes, hp) {
+  const lista = Array.isArray(modes) ? modes : [];
+  return Number(hp) > -11 ? lista.filter((m) => m.condicao !== 'estavel' && !/^morrendo/i.test(m.name || '')) : lista;
+}

@@ -1,7 +1,8 @@
 // Regras de combate compartilhadas (fila de turnos, iniciativa e modos ativos).
 import { supabase } from '../../../services/supabase/client';
 import { trackedUpdate } from '../../../services/Undo';
-import { condicoesDe, penalidadeIniciativa } from '../data/Condicoes';
+import { uid } from '../../../services/Uid';
+import { condicoesDe, modosComVida, penalidadeIniciativa } from '../data/Condicoes';
 
 /** Ordem da fila: iniciativa ↓, bônus ↓ (maior precisão), desempate ↓ (pág. 253). */
 export function sortCombatants(list) {
@@ -35,7 +36,8 @@ export const rollTiebreak = () => Math.floor(Math.random() * 8) + 1;
 //   { id, name, turns, drain: { chakra, hp } }
 //   turns = turnos restantes CONTANDO o atual; null = sem limite
 // A contagem segue os turnos de quem tem o efeito (pág. 253): o turno em que
-// o modo é ativado já conta como o 1º.
+// o modo é ativado já conta como o 1º. Com `recebida: true` (condição causada por outra pessoa),
+// a contagem só começa a descer depois do 1º turno inteiro de quem sofreu.
 // ---------------------------------------------------------------------
 
 export function normalizeModes(value) {
@@ -57,8 +59,10 @@ export async function applyTurnStartEffects(characterId) {
 
   if (error || !character) return [];
 
-  let modes = normalizeModes(character.active_modes);
-  if (!modes.length) return [];
+  let modes = modosComVida(character.active_modes, character.hp_current ?? 1);
+  const sobrou = normalizeModes(character.active_modes).length !== modes.length;
+  if (!modes.length && !sobrou) return [];
+  if (Number(character.hp_current ?? 1) <= -21) return []; // morto: nada mais conta
 
   // Regeneração (Senju/Uzumaki, pág. 193): cura 1 nível de sangramento por turno, sem teste.
   const regenLog = [];
@@ -88,7 +92,8 @@ export async function applyTurnStartEffects(characterId) {
   const log = [...regenLog];
 
   modes.forEach((mode) => {
-    const turnsLeft = mode.turns == null ? null : Number(mode.turns) - 1;
+    const { recebida, ...resto } = mode;
+    const turnsLeft = mode.turns == null ? null : Number(mode.turns) - (recebida ? 0 : 1);
 
     if (turnsLeft !== null && turnsLeft <= 0) {
       log.push(`${character.name}: ${mode.name} terminou.`);
@@ -106,8 +111,14 @@ export async function applyTurnStartEffects(characterId) {
     const duration = turnsLeft === null ? '' : ` (${turnsLeft} turno${turnsLeft > 1 ? 's' : ''} restante${turnsLeft > 1 ? 's' : ''})`;
     if (parts.length || duration) log.push(`${character.name}: ${mode.name} ${parts.join(', ')}${duration}`.trim());
 
-    remaining.push({ ...mode, turns: turnsLeft });
+    remaining.push({ ...resto, turns: turnsLeft });
   });
+
+  // Sangrou até −11: passa a estar morrendo (pág. 259), como no dano comum.
+  if (hp <= -11 && hp > -21 && !remaining.some((m) => m.condicao === 'estavel' || /^morrendo/i.test(m.name || ''))) {
+    remaining.push({ id: uid(), name: 'Morrendo (sangrando, até estabilizar)', turns: null, drain: { chakra: 0, hp: 2 } });
+    log.push(`⚠ ${character.name} está morrendo.`);
+  }
 
   const { error: updateError } = await trackedUpdate(character.id, {
     // Dano por turno (sangramento etc.) pode passar de zero: ferimentos e morte, pág. 259.
@@ -239,7 +250,15 @@ export async function passarTurno(roomId, turnoEsperado) {
     return null;
   }
   // Início do turno: modos ativos descontam dreno e duração (também das invocações dele).
-  return efeitosDoTurno(proximo.character_id);
+  // Uma vez só por rodada: "◀ Voltar" e depois "Próximo" não cobra sangramento nem duração de novo.
+  const novaRodada = !comeco && ultimo ? rodada + 1 : rodada;
+  const acoes = proximo.actions?.round === novaRodada ? proximo.actions : { round: novaRodada, log: [] };
+  if (acoes.efeitos) return [];
+  const [log] = await Promise.all([
+    efeitosDoTurno(proximo.character_id),
+    supabase.from('room_combat').update({ actions: { ...acoes, efeitos: true } }).eq('id', proximo.id),
+  ]);
+  return log;
 }
 
 /**
@@ -296,20 +315,33 @@ export function divisorDoGrupo(actions, round, titularId, parceiroIds) {
 }
 
 // ---------------------------------------------------------------------
-// Fim da cena: técnicas "uma vez por cena" (Kuchiyose, Kawarimi, Kinobori…) voltam a valer.
-// Acontece ao encerrar o combate ou quando o Mestre clica em "Nova cena".
+// Fim da cena: acontece ao encerrar o combate, em "Nova cena" e em "Fim de cena". Um filtro só para os três.
+// Sai: "uma vez por cena" (Kawarimi, Kuchiyose…), posturas, quem estava preso ou caído, genjutsu, sangramento
+// e tudo que conta em turnos (fora do combate ninguém conta turno, então ficaria para sempre).
+// Fica: o que dura mais que a cena (fatigado, amputado, pílulas…) e "Morrendo", até alguém tratar.
 // ---------------------------------------------------------------------
-const ehMarcaDeCena = (m) => Boolean(m?.cena || m?.kawarimi || /\(cena\)|nesta cena/i.test(m?.name || ''));
+const SO_NA_CENA = ['defensiva', 'defensiva_apt', 'defesa_total', 'investida', 'fintado', 'agarrado', 'segurando', 'caido'];
 
+export const ehDaCena = (m) => Boolean(
+  m?.cena || m?.kawarimi || m?.genjutsu || m?.turns != null || SO_NA_CENA.includes(m?.condicao)
+  || /\(cena\)|nesta cena|^(Kinobori|Tadayou|Bunshin|Henge|Ação preparada|Sangrando)/i.test(m?.name || ''),
+);
+
+/** Encerra a cena para todas as fichas da mesa. Devolve quantas fichas mudaram. */
 export async function limparMarcasDeCena(roomId) {
-  const { data: fichas } = await supabase.from('characters').select('id, active_modes').eq('room_id', roomId);
+  const { data: fichas } = await supabase.from('characters').select('id, hp_current, active_modes').eq('room_id', roomId);
   let total = 0;
   for (const f of fichas || []) {
     const modos = normalizeModes(f.active_modes);
-    const resto = modos.filter((m) => !ehMarcaDeCena(m));
+    const resto = modosComVida(modos, f.hp_current ?? 1).filter((m) => !ehDaCena(m));
     if (resto.length === modos.length) continue;
-    total += modos.length - resto.length;
+    total += 1;
     await supabase.from('characters').update({ active_modes: resto }).eq('id', f.id);
   }
+  // Bunshin (pág. 123) só vale na cena: os clones ilusórios somem do mapa.
+  // (Kage Bunshin fica: ele só some quando o dono desfaz ou quando leva dano.)
+  const { error } = await supabase.from('map_tokens').delete()
+    .eq('room_id', roomId).eq('is_clone', true).eq('sprite->clone->>tipo', 'ilusorio');
+  if (error) console.warn('Fim da cena: clones do Bunshin não sumiram', error);
   return total;
 }

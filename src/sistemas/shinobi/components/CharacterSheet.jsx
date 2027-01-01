@@ -7,6 +7,7 @@ import VersoesFicha from './VersoesFicha.jsx';
 import { ehCriatura } from '../services/Invocacao';
 import { supabase } from '../../../services/supabase/client';
 import { normalizeModes } from '../services/Combat';
+import { modosComVida } from '../data/Condicoes';
 import AppearanceEditor from './AppearanceEditor.jsx';
 import {
   PODERES_COMUNS,
@@ -901,14 +902,16 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
     if (delta > 0 && !podeSubirRecursos) { setError('Só o Mestre aumenta Vida e Chakra. Cura, descanso e pílula do soldado já sobem sozinhos.'); return; }
 
     const max = Number(character[maxField] ?? 0);
-    const next = Math.max(0, Math.min(max, Number(character[field] ?? 0) + delta));
+    // A Vitalidade pode ficar negativa (inconsciente, morrendo). Travar em 0 curava quem estava caído.
+    const atual = Number(character[field] ?? 0);
+    const next = Math.max(field === 'hp_current' ? Math.min(-21, atual) : 0, Math.min(max, atual + delta));
     if (next === character[field]) return;
 
     setCharacter((current) => ({ ...current, [field]: next }));
     setDraft((current) => ({ ...current, [field]: next }));
 
     const sigla = field === 'hp_current' ? 'VIT' : field === 'chakra_current' ? 'CK' : field;
-    const { error: updateError } = await trackedUpdate(character.id, { [field]: next }, `${character.name}: ${sigla} ${Number(character[field] ?? 0)} → ${next} (ficha)`);
+    const { error: updateError } = await trackedUpdate(character.id, { [field]: next, ...(field === 'hp_current' ? { active_modes: modosComVida(character.active_modes, next) } : {}) }, `${character.name}: ${sigla} ${Number(character[field] ?? 0)} → ${next} (ficha)`);
     if (updateError) setError(`Erro ao atualizar recurso: ${updateError.message}`);
   };
 

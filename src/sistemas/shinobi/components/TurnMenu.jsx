@@ -646,6 +646,12 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
     }
 
     setStep('waiting');
+    // Kawarimi gasta a ação de Movimento de quem defende: sem ela, nem aparece como opção.
+    let kawarimiOk = !cloneAlvo && podeKawarimi(target.character).ok && !opcoes.misericordia;
+    if (kawarimiOk && strict) {
+      const { data: linha } = await supabase.from('room_combat').select('actions').eq('room_id', roomId).eq('character_id', target.character.id).maybeSingle();
+      if (linha) kawarimiOk = Boolean(registerAction('movimento', actionsForRound(linha.actions, combatState.round), true));
+    }
     const usedDefense = await askDefense({
       targetCharacter: target.character,
       attackerName: actor.name,
@@ -653,7 +659,7 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
       chosen: defense,
       options: [
         ...DEFENSES.map((d) => ({ key: d.key, label: d.label, possivel: d.key !== 'bloqueio' || (targetProfile.defenses.bloqueio.possivel && !attack.modo.semBloqueio), hit: forecasts[d.key].hit })),
-        { key: 'kawarimi', label: 'Kawarimi', possivel: !cloneAlvo && podeKawarimi(target.character).ok && !opcoes.misericordia, hit: 0 },
+        { key: 'kawarimi', label: 'Kawarimi', possivel: kawarimiOk, hit: 0 },
       ],
     });
 
@@ -661,7 +667,7 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
     let res;
     if (usedDefense === 'kawarimi' && await gastarKawarimi(target.character)) {
       broadcastFx({ tokenId: target.token.id, visual: { tipo: 'fumaca', variante: 'tronco' } }); // puff + tronco no lugar
-      res = { attackDice: [0, 0], attackTotal: 0, defenseRolls: [], defenseTotal: null, hit: false, critico: false, falhaCritica: false, grau: 0, dano: 0, reason: `Kawarimi! ${target.character.name} trocou de lugar com um tronco e pode andar até o deslocamento dele.`, kawarimi: true };
+      res = { attackDice: [0, 0], attackTotal: 0, defenseRolls: [], defenseTotal: null, hit: false, critico: false, falhaCritica: false, grau: 0, dano: 0, reason: `Kawarimi! ${target.character.name} trocou de lugar com um tronco. Agora pode andar: arraste o boneco antes do próximo turno.`, kawarimi: true };
     } else {
       res = resolveAttack({ modo: situation.modo, maxGrau: profile.maxGrau, target: targetProfile, defense: usedDefense === 'kawarimi' ? 'esquiva' : usedDefense });
       // Comandar Parceiro (pág. 269): dano dividido pelas ações Padrão usadas na rodada.
@@ -748,7 +754,7 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
     const modes = Array.isArray(fresh.active_modes) ? fresh.active_modes : [];
     await trackedUpdate(defensor.id, {
       chakra_current: Number(fresh.chakra_current) - 1,
-      active_modes: [...modes, { id: uid(), name: 'Kawarimi usado (cena)', turns: null, drain: { chakra: 0, hp: 0 }, kawarimi: true }],
+      active_modes: [...modes, { id: uid(), name: 'Kawarimi usado (cena)', turns: null, drain: { chakra: 0, hp: 0 }, kawarimi: true, mover: { turno: combatState.turn, rodada: combatState.round } }],
     }, `${fresh.name}: Kawarimi`);
     return true;
   }
@@ -843,7 +849,8 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
   // ---------------------------------------------------------------
 
   const gmPending = (defenseRequests.length > 0 || (isGM && pending.length > 0)) && (
-    <div className="pointer-events-auto absolute right-16 top-2 z-30 w-72 max-w-[calc(100%-5rem)] space-y-2 md:right-[5.25rem]">
+    // Por cima de qualquer janela aberta (z-40): são pedidos que travam o combate se ninguém vir.
+    <div className="pointer-events-auto absolute right-16 top-2 z-40 w-72 max-w-[calc(100%-5rem)] space-y-2 md:right-[5.25rem]">
       {defenseRequests.map((request) => (
         <DefenseRequestCard key={request.id} request={request} onAnswer={answerDefense} />
       ))}
@@ -1009,6 +1016,7 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
                 actor={actor}
                 profile={profile}
                 engineRef={engineRef}
+                actorTokenId={actorTokenId}
                 actionState={actionState}
                 strict={strict}
                 currentCombatant={currentCombatant}
@@ -1174,12 +1182,12 @@ function DefenseRequestCard({ request, onAnswer }) {
       <p className="text-[10px] font-bold uppercase tracking-wider text-amber-400">🛡️ Defenda-se!</p>
       <p className="text-sm"><b>{request.attackerName}</b> ataca <b>{request.targetName}</b> com {request.attackName}.</p>
       <div className="mt-2 grid grid-cols-2 gap-1 sm:grid-cols-4">
-        {request.options.map((o) => (
-          <button key={o.key} type="button" disabled={!o.possivel} onClick={() => onAnswer(request, o.key)}
-            title={o.possivel ? `Chance de ser acertado: ${pct(o.hit)}` : 'Não dá para usar contra este ataque'}
-            className="rounded-lg border border-zinc-700 bg-zinc-900 px-1 py-1.5 text-center hover:border-amber-500 disabled:opacity-30">
+        {request.options.filter((o) => o.possivel).map((o) => (
+          <button key={o.key} type="button" onClick={() => onAnswer(request, o.key)}
+            title={`Chance de ser acertado: ${pct(o.hit)}`}
+            className="rounded-lg border border-zinc-700 bg-zinc-900 px-1 py-1.5 text-center hover:border-amber-500">
             <span className="block text-xs font-black">{o.label}</span>
-            <span className="block text-[10px] text-zinc-400">{o.possivel ? `acerta ${pct(o.hit)}` : '—'}</span>
+            <span className="block text-[10px] text-zinc-400">{`acerta ${pct(o.hit)}`}</span>
           </button>
         ))}
       </div>

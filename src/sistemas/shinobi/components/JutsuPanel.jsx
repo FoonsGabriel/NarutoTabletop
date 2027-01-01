@@ -14,7 +14,7 @@ import { figureFor } from '../data/Aparencias';
 import { pontosPerto, withActiveMap } from '../../../canvas/Spawn';
 import { trackedUpdate } from '../../../services/Undo';
 import { playSound } from '../../../services/Sfx';
-import { findCondicao, novaCondicao } from '../data/Condicoes';
+import { findCondicao, novaCondicao, modosComVida } from '../data/Condicoes';
 import { PODERES_CLAS } from '../data/Clas';
 import { explicarMudanca } from '../services/ExplicaModo';
 import { visualDoJutsu } from '../services/VisualJutsu';
@@ -507,7 +507,7 @@ export default function JutsuPanel({
       const before = Number(target?.hp_current ?? 0);
       const after = Math.min(Number(target?.hp_max ?? before + amount), before + amount);
       const modes = Array.isArray(target?.active_modes) ? target.active_modes : [];
-      const stillBleeding = modes.filter((m) => !/^sangrando/i.test(m.name || ''));
+      const stillBleeding = modosComVida(modes, after).filter((m) => !/^sangrando/i.test(m.name || ''));
       const curouSangue = stillBleeding.length !== modes.length;
       await trackedUpdate(patient.characterId, { hp_current: after, active_modes: stillBleeding }, `${target?.name || patient.name}: cura +${after - before} VIT`);
       broadcastFx({ tokenId: patient.tokenId, text: `+${after - before}`, color: 0x4ade80 });
@@ -650,8 +650,8 @@ export default function JutsuPanel({
       const atuais = Array.isArray(alvo.active_modes) ? alvo.active_modes : [];
       // Sobreposição (pág. 235): um genjutsu novo cancela o anterior na mesma vítima.
       const semAnterior = atuais.filter((m) => !m.genjutsu);
-      const novos = conds.map((id) => ({ ...novaCondicao(id, turnos, uid), name: `${findCondicao(id).nome} (${jutsu.nome})`, genjutsu: ef.genjutsu, difGenjutsu: dif }));
-      if (ef.adormecer) novos.push({ id: uid(), name: `Adormecendo (${jutsu.nome}): inconsciente ao fim`, turns: turnos, drain: { chakra: 0, hp: 0 }, genjutsu: ef.genjutsu });
+      const novos = conds.map((id) => ({ ...novaCondicao(id, turnos, uid), recebida: true, name: `${findCondicao(id).nome} (${jutsu.nome})`, genjutsu: ef.genjutsu, difGenjutsu: dif }));
+      if (ef.adormecer) novos.push({ id: uid(), name: `Adormecendo (${jutsu.nome}): inconsciente ao fim`, turns: turnos, recebida: true, drain: { chakra: 0, hp: 0 }, genjutsu: ef.genjutsu });
       if (novos.length) await trackedUpdate(alvo.id, { active_modes: [...semAnterior, ...novos] }, `${alvo.name}: ${jutsu.nome}`);
       const nomes = conds.map((id) => findCondicao(id).nome.toLowerCase()).join(' e ');
       const duracao = turnos ? ` por ${turnos} turno(s)` : ef.genjutsu === 'compulsao' ? ' até se libertar' : '';
@@ -869,7 +869,7 @@ export default function JutsuPanel({
       for (const o of outcomes.filter((x) => x.hit && !x.clone)) {
         const { data: alvo } = await supabase.from('characters').select('active_modes, name').eq('id', o.targetCharacterId).single();
         const atuais = Array.isArray(alvo?.active_modes) ? alvo.active_modes : [];
-        await trackedUpdate(o.targetCharacterId, { active_modes: [...atuais, { ...novaCondicao(jutsu.efeito.aplica, turnos, uid), name: `${findCondicao(jutsu.efeito.aplica).nome} (${jutsu.nome})` }] }, `${o.targetName}: ${jutsu.nome}`);
+        await trackedUpdate(o.targetCharacterId, { active_modes: [...atuais, { ...novaCondicao(jutsu.efeito.aplica, turnos, uid), recebida: true, name: `${findCondicao(jutsu.efeito.aplica).nome} (${jutsu.nome})` }] }, `${o.targetName}: ${jutsu.nome}`);
         o.extra = `${o.extra || ''} · ${findCondicao(jutsu.efeito.aplica).nome.toLowerCase()}${turnos ? ` por ${turnos} turno(s)` : ''}`;
       }
     }

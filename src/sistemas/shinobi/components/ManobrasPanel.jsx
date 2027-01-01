@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { supabase } from '../../../services/supabase/client';
 import { trackedUpdate } from '../../../services/Undo';
 import { rollDice } from '../../../services/Rolls';
@@ -7,8 +7,9 @@ import { slotsFor, useAction as registerAction } from '../services/Combat';
 import { applySituation, combatProfile, forecast, resolveAttack } from '../services/Attack';
 import { condicoesDe, novaCondicao } from '../data/Condicoes';
 import { sizeAttackBonus, sizeInfo, sizeOf } from '../data/Tamanhos';
+import { areaDoToken, celulasDaArea } from '../../../canvas/Footprint';
 import ArteArma from './ArteArma.jsx';
-import { pontosPerto } from '../../../canvas/Spawn';
+import { getEngine, pontosPerto } from '../../../canvas/Spawn';
 import { armasDaFicha, guardar, maosLivres, motivoNaoSaca, sacar, salvarMaos } from '../services/Maos';
 
 // =====================================================================
@@ -95,9 +96,53 @@ function resistido(precA, precB) {
   return { a: [0, 0], b: [0, 0], ta: 0, tb: 0, venceu: false };
 }
 
-export default function ManobrasPanel({ actor, profile, engineRef, actionState, strict, currentCombatant, onActionsSaved, postChat, onBack, broadcastFx, semJutsus = false, pedido = null }) {
+/** Alcance em blocos: manobras de contato usam o do golpe desarmado (o tamanho do corpo já entra na conta). */
+const alcanceDe = (m, profile) => {
+  if (m.id === 'bunshin_finta') return 15; // ilusão: funciona de longe
+  const ccs = (profile?.attacks || []).filter((a) => a.modo.tipo === 'cc');
+  const mao = ccs.find((a) => /desarmado/i.test(a.nome || '')) || ccs[0];
+  return Math.max(1, Number(mao?.modo.alcanceBlocos) || 1);
+};
+
+/**
+ * Empurrar: anda os dois no mapa, na direção do golpe, até `blocos` ou até bater em alguém.
+ * Devolve quantos blocos o alvo andou de verdade.
+ */
+async function empurrarNoMapa(atacanteId, alvoId, blocos) {
+  const engine = getEngine();
+  const a = engine?.tokens?.[atacanteId];
+  const b = engine?.tokens?.[alvoId];
+  if (!a || !b) return 0;
+  const g = engine.gridSize;
+  const A = areaDoToken(a, g, engine.characters);
+  const B = areaDoToken(b, g, engine.characters);
+  const lado = (menor, maior, menor2, maior2) => (menor2 > maior ? 1 : maior2 < menor ? -1 : 0);
+  const dx = lado(A.c0, A.c1, B.c0, B.c1);
+  const dy = lado(A.r0, A.r1, B.r0, B.r1);
+  if (!dx && !dy) return 0;
+  const ocupadas = new Set(Object.values(engine.tokens)
+    .filter((t) => t !== a && t !== b && t.mode !== 'prop')
+    .flatMap((t) => celulasDaArea(areaDoToken(t, g, engine.characters)).map((c) => `${c.col},${c.row}`)));
+  const livre = (n) => celulasDaArea({ c0: B.c0 + dx * n, c1: B.c1 + dx * n, r0: B.r0 + dy * n, r1: B.r1 + dy * n })
+    .every((c) => c.col >= 0 && c.row >= 0 && !ocupadas.has(`${c.col},${c.row}`));
+  let n = 0;
+  while (n < blocos && livre(n + 1)) n += 1;
+  if (!n) return 0;
+  const mover = (t) => {
+    const col = Math.floor(t.container.x / g);
+    const row = Math.floor(t.container.y / g);
+    const pontos = Array.from({ length: n }, (_, i) => [(col + dx * (i + 1)) * g + g / 2, (row + dy * (i + 1)) * g + g / 2]);
+    const [x, y] = pontos[n - 1];
+    return supabase.from('map_tokens').update({ x, y, move_path: pontos }).eq('id', t.data.id);
+  };
+  const [r1, r2] = await Promise.all([mover(b), mover(a)]); // o alvo sai e quem empurrou avança junto
+  if (r1.error || r2.error) console.error('Empurrar: não moveu', r1.error || r2.error);
+  return r1.error ? 0 : n;
+}
+
+export default function ManobrasPanel({ actor, profile, engineRef, actorTokenId = null, actionState, strict, currentCombatant, onActionsSaved, postChat, onBack, broadcastFx, semJutsus = false, pedido = null }) {
   // Token de quem age (para as animações dos jutsus básicos).
-  const meuTokenId = () => Object.values(engineRef.current?.tokens || {}).find((t) => t.data.character_id === actor.id && !t.data.is_clone)?.data.id || null;
+  const meuTokenId = () => actorTokenId || Object.values(engineRef.current?.tokens || {}).find((t) => t.data.character_id === actor.id && !t.data.is_clone)?.data.id || null;
   const animar = (visual) => { const id = meuTokenId(); if (id) broadcastFx?.({ tokenId: id, visual }); };
   /** Bunshin (pág. 123): 1 ou 2 clones ilusórios — tokens iguais ao seu, ao lado, saindo da fumaça. */
   const clonesIlusorios = async (qtd) => {
@@ -113,7 +158,7 @@ export default function ManobrasPanel({ actor, profile, engineRef, actionState, 
     })));
   };
   const [escolha, setEscolha] = useState(null);
-  const [alvoId, setAlvoId] = useState('');
+  const [mirando, setMirando] = useState(false); // esperando o toque no alvo, no mapa
   const [busy, setBusy] = useState(false);
   const [resultado, setResultado] = useState('');
   const [armaUid, setArmaUid] = useState(''); // Sacar: qual arma sacar ou guardar
@@ -121,12 +166,6 @@ export default function ManobrasPanel({ actor, profile, engineRef, actionState, 
   const minhas = condicoesDe(actor).map((c) => c.id);
   const modes = Array.isArray(actor.active_modes) ? actor.active_modes : [];
   const minhasPosturas = modes.map((m) => m.condicao);
-
-  // Alvos: fichas no mapa (menos a própria).
-  const alvos = useMemo(() => Object.values(engineRef.current?.tokens || {})
-    .filter((t) => t.data.character_id && t.data.character_id !== actor.id && t.mode !== 'prop')
-    .map((t) => ({ tokenId: t.data.id, character: engineRef.current.characters[t.data.character_id] }))
-    .filter((t) => t.character), [engineRef, actor.id]);
 
   const chakra = Number(actor.chakra_current ?? 0);
   const disponivel = (m) => {
@@ -178,15 +217,46 @@ export default function ManobrasPanel({ actor, profile, engineRef, actionState, 
     const opcoes = ['esquiva', 'antecipar', ...(target.defenses.bloqueio.possivel ? ['bloqueio'] : [])];
     const defesa = opcoes.sort((x, y) => forecast({ modo, target, defense: x }).hit - forecast({ modo, target, defense: y }).hit)[0];
     const res = resolveAttack({ modo, target, defense: defesa });
-    const defTotal = res.defenseTotal ?? 0;
+    // Acerto automático (16 nos dados, alvo indefeso): o alvo não rolou; conta a defesa média dele (9 + precisão).
+    const daDefesa = target.defenses[defesa];
+    const defTotal = res.defenseTotal ?? 9 + Number(daDefesa.precisao ?? 0);
     return { res, defesa, diferenca: Math.max(0, res.attackTotal - defTotal), bonusAlvo };
   };
 
-  const executar = async () => {
-    const m = escolha;
+  const alvoDoToken = (tokenData) => {
+    const character = engineRef.current?.characters?.[tokenData?.character_id];
+    return character && character.id !== actor.id ? { tokenId: tokenData.id, character } : null;
+  };
+  /** Escolher quem sofre a manobra: um toque no mapa, só em quem está ao alcance, e já rola. */
+  const mirar = (m) => {
+    const engine = engineRef.current;
+    setResultado('');
+    const ok = engine?.startTargeting({
+      attackerTokenId: meuTokenId(),
+      rangeBlocks: alcanceDe(m, profile),
+      isValid: (t) => Boolean(alvoDoToken(t)),
+      onPick: (t) => { setMirando(false); executar(m, alvoDoToken(t)); },
+      onCancel: () => { setMirando(false); setEscolha(null); },
+    });
+    if (!ok) { setEscolha(null); setResultado(`${actor.name} não está no mapa.`); return; }
+    if (!Object.values(engine.tokens).some((t) => engine.targeting.isValid(t))) {
+      engine.cancelTargeting();
+      setEscolha(null);
+      setResultado(`Ninguém ao alcance para ${m.nome}: chegue mais perto.`);
+      return;
+    }
+    setMirando(true);
+  };
+  const escolher = (m) => { setEscolha(m); setResultado(''); if (m?.alvo) mirar(m); };
+  const pararMira = () => { engineRef.current?.cancelTargeting(); setMirando(false); setEscolha(null); };
+  // Fechou o painel no meio da mira: solta o mapa.
+  const mirandoRef = useRef(false);
+  useEffect(() => { mirandoRef.current = mirando; }, [mirando]);
+  useEffect(() => () => { if (mirandoRef.current) engineRef.current?.cancelTargeting(); }, [engineRef]);
+
+  const executar = async (m = escolha, alvo = null) => {
     if (!m || busy) return;
-    const alvo = alvos.find((a) => a.tokenId === alvoId);
-    if (m.alvo && !alvo) { setResultado('Escolha o alvo.'); return; }
+    if (m.alvo && !alvo) { mirar(m); return; }
     setBusy(true);
     setResultado('');
     try {
@@ -196,12 +266,16 @@ export default function ManobrasPanel({ actor, profile, engineRef, actionState, 
         const motivo = armaEscolhida.naMao ? '' : motivoNaoSaca(actor, armaUid);
         if (motivo) { setResultado(motivo); return; }
       }
-      if (!(await gastarAcao(m))) { setResultado(`Sem ação ${ACAO_LABEL[m.acao]} disponível.`); return; }
-      let texto = '';
+      // Lê o chakra de agora antes de gastar: a ficha desta tela pode estar atrasada.
+      let chakraAgora = chakra;
       if (m.custo) {
         const { data: fresh } = await supabase.from('characters').select('chakra_current').eq('id', actor.id).single();
-        await trackedUpdate(actor.id, { chakra_current: Number(fresh?.chakra_current ?? chakra) - m.custo }, `${actor.name}: ${m.nome} (−${m.custo} CK)`);
+        chakraAgora = Number(fresh?.chakra_current ?? chakra);
+        if (chakraAgora < m.custo) { setResultado(`Sem chakra para ${m.nome} (custa ${m.custo}).`); return; }
       }
+      if (!(await gastarAcao(m))) { setResultado(`Sem ação ${ACAO_LABEL[m.acao]} disponível.`); return; }
+      let texto = '';
+      if (m.custo) await trackedUpdate(actor.id, { chakra_current: chakraAgora - m.custo }, `${actor.name}: ${m.nome} (−${m.custo} CK)`);
       const marcar = async (nome, turns = null) => {
         const atuais = await lerModes(actor.id);
         await trackedUpdate(actor.id, { active_modes: [...atuais.filter((x) => x.name !== nome), { id: uid(), name: nome, turns, drain: { chakra: 0, hp: 0 } }] }, `${actor.name}: ${nome}`);
@@ -270,7 +344,7 @@ export default function ManobrasPanel({ actor, profile, engineRef, actionState, 
       } else if (m.especial) {
         const { res, defesa, diferenca, bonusAlvo } = especial(alvo);
         const nomeDef = { esquiva: 'Esquiva', bloqueio: 'Bloqueio', antecipar: 'Antecipar' }[defesa];
-        const base = `${actor.name} tentou ${m.nome.toLowerCase()} ${alvo.character.name}: ${res.attackDice.join('+')} → ${res.attackTotal} contra ${nomeDef} ${res.defenseTotal ?? ''}${bonusAlvo ? ` (alvo maior: +${bonusAlvo})` : ''}`;
+        const base = `${actor.name} tentou ${m.nome.toLowerCase()} ${alvo.character.name}: ${res.attackDice.join('+')} → ${res.attackTotal} contra ${nomeDef}${res.defenseTotal != null ? ` ${res.defenseTotal}` : ' (acerto automático)'}${bonusAlvo ? ` (alvo maior: +${bonusAlvo})` : ''}`;
         if (!res.hit) {
           texto = `${base} → falhou.`;
         } else if (m.id === 'agarrar') {
@@ -281,7 +355,10 @@ export default function ManobrasPanel({ actor, profile, engineRef, actionState, 
           await comCondicao(alvo.character, 'caido');
           texto = `${base} → derrubou! ${alvo.character.name} está caído.`;
         } else if (m.id === 'empurrar') {
-          texto = `${base} → empurrou ${1 + Math.floor(diferenca / 4)} m (mova os dois no mapa).`;
+          const metros = 1 + Math.floor(diferenca / 4);
+          const pedidos = Math.ceil(metros / 2); // 1 bloco = 2 m, arredondado para cima
+          const andou = await empurrarNoMapa(meuTokenId(), alvo.tokenId, pedidos);
+          texto = `${base} → empurrou ${metros} m (${andou} ${andou === 1 ? 'bloco' : 'blocos'}${andou < pedidos ? ', parou no caminho' : ''}).`;
         } else if (m.id === 'desarmar') {
           // Tira da mão do alvo a arma empunhada (a primeira); ela continua na ficha, mas caída.
           const caiu = armasDaFicha(alvo.character).find((x) => x.naMao);
@@ -316,6 +393,7 @@ export default function ManobrasPanel({ actor, profile, engineRef, actionState, 
         texto = `${actor.name}: ${m.nome}.`;
       }
       setResultado(texto);
+      setEscolha(null); // volta para a lista: um segundo toque em "Usar" não gasta de novo
       await postChat(texto);
     } finally {
       setBusy(false);
@@ -334,8 +412,7 @@ export default function ManobrasPanel({ actor, profile, engineRef, actionState, 
     if (!pedido?.auto || !escolha || escolha.id !== pedido.id || usouPedido.current === pedido.n) return;
     usouPedido.current = pedido.n;
     // Usar na hora é o pedido do botão (ex.: Levantar): é uma ação do jogador, não um efeito em cascata.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    if (disponivel(escolha)) executar();
+    if (disponivel(escolha)) executar(escolha);
   });
 
   const podeJutsuBasico = !(semJutsus || actor?.attributes?.criatura || actor?.attributes?.npc?.type === 'criatura');
@@ -348,7 +425,7 @@ export default function ManobrasPanel({ actor, profile, engineRef, actionState, 
     const ok = disponivel(m);
     const motivo = !ok ? (m.custo && chakra < m.custo ? 'sem chakra' : 'sem ação sobrando') : '';
     return (
-      <button key={m.id} type="button" disabled={!ok} onClick={() => { setEscolha(m); setResultado(''); }}
+      <button key={m.id} type="button" disabled={!ok} onClick={() => escolher(m)}
         className={`rounded-lg border p-2 text-left text-xs ${m.requer ? 'border-amber-600 bg-amber-950/40' : 'border-zinc-700 bg-zinc-900 hover:border-red-600'} disabled:opacity-40`}>
         <span className="font-bold">{m.icone} {m.nome}</span>
         <span className="block text-[10px] leading-tight text-zinc-300">{SIMPLES[m.id] || fraseCurta(m.texto)}</span>
@@ -357,8 +434,18 @@ export default function ManobrasPanel({ actor, profile, engineRef, actionState, 
     );
   };
 
+  if (mirando && escolha) {
+    return (
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-sm"><b className="text-amber-300">{escolha.icone} {escolha.nome}: toque no alvo no mapa.</b> <span className="text-zinc-400">Só quem está nos blocos vermelhos.</span></p>
+        <button type="button" onClick={pararMira} className="shrink-0 rounded border border-zinc-700 px-2 py-1.5 text-xs font-bold text-zinc-300">Cancelar</button>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-2">
+      {resultado && <p className="rounded border border-amber-700 bg-zinc-950 p-2 text-xs text-zinc-200">{resultado}</p>}
       {!escolha && <>
         {urgentes.length > 0 && <>
           <p className="text-[10px] font-bold uppercase tracking-wider text-amber-400">⚠️ Para agora</p>
@@ -379,13 +466,7 @@ export default function ManobrasPanel({ actor, profile, engineRef, actionState, 
           <p><b>{escolha.icone} {escolha.nome}</b> <span className="text-zinc-500">(ação {ACAO_LABEL[escolha.acao]}{escolha.custo ? `, ${escolha.custo} de chakra` : ''}, pág. {escolha.pagina})</span></p>
           <p className="text-zinc-300">{escolha.texto}</p>
           {escolha.id === 'sacar' && <EscolherArma actor={actor} valor={armaUid} onEscolher={setArmaUid} />}
-          {escolha.alvo && (
-            <select value={alvoId} onChange={(e) => setAlvoId(e.target.value)} className="w-full rounded border border-zinc-700 bg-zinc-950 px-1 py-1">
-              <option value="">Escolha o alvo…</option>
-              {alvos.map((a) => <option key={a.tokenId} value={a.tokenId}>{a.character.name}</option>)}
-            </select>
-          )}
-          <button type="button" disabled={busy || (escolha.alvo && !alvoId) || (escolha.id === 'sacar' && !armaUid)} onClick={executar}
+          <button type="button" disabled={busy || (escolha.id === 'sacar' && !armaUid)} onClick={() => executar(escolha)}
             className="w-full rounded-lg bg-red-700 py-2 font-bold text-white hover:bg-red-600 disabled:opacity-40">
             {busy ? 'Rolando…' : escolha.id === 'sacar' && armaUid
               ? `${armasDaFicha(actor).find((x) => x.uid === armaUid)?.naMao ? 'Guardar' : 'Sacar'} (ação Parcial)`
@@ -393,7 +474,6 @@ export default function ManobrasPanel({ actor, profile, engineRef, actionState, 
           </button>
         </div>
       )}
-      {resultado && <p className="rounded border border-zinc-700 bg-zinc-950 p-2 text-xs text-zinc-200">{resultado}</p>}
       <button type="button" onClick={onBack} className="w-full rounded-lg bg-zinc-800 py-1.5 text-xs font-bold hover:bg-zinc-700">← Voltar</button>
     </div>
   );

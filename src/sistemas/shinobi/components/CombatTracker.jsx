@@ -159,11 +159,6 @@ export default function CombatTracker({ roomId, playerId, isGM = false, onRoll }
     setBusy(true);
     await desfazerArmasSustentadas(combatants.map((c) => c.character_id).filter(Boolean));
     await limparMarcasDeCena(roomId); // fim do combate = fim da cena (Kuchiyose, Kawarimi… valem de novo)
-    // Bunshin (pág. 123) só vale na cena: os clones ilusórios somem do mapa junto com o combate.
-    // (Kage Bunshin fica: ele só some quando o dono desfaz ou quando leva dano.)
-    const { error: erroClones } = await supabase.from('map_tokens').delete()
-      .eq('room_id', roomId).eq('is_clone', true).eq('sprite->clone->>tipo', 'ilusorio');
-    if (erroClones) console.warn('Fim do combate: clones do Bunshin não sumiram', erroClones);
     await supabase.from('room_combat').delete().eq('room_id', roomId);
     await updateRoomCombat({ combat_active: false, combat_round: 0, combat_turn: null });
     setCombatants([]);
@@ -288,8 +283,6 @@ export default function CombatTracker({ roomId, playerId, isGM = false, onRoll }
     if (error) alert('Erro ao registrar ação: ' + error.message);
   };
 
-  const toggleStrict = () => updateRoomCombat({ combat_strict: !combat.strict });
-
   // ---------------- Ação do jogador ----------------
 
   const rollMyInitiative = async () => {
@@ -354,16 +347,6 @@ export default function CombatTracker({ roomId, playerId, isGM = false, onRoll }
         </div>
 
         {isMyTurn && <div className="animate-pulse rounded border border-amber-600 bg-amber-950/50 p-2 text-center text-sm font-black text-amber-200">⚡ É a sua vez!</div>}
-
-        {isGM && (
-          <button
-            onClick={toggleStrict}
-            title="Regras do livro: a ação gasta trava. Narrativo: os botões ficam sempre liberados."
-            className={`w-full rounded border px-2 py-1.5 text-[11px] font-bold ${combat.strict ? 'border-zinc-700 text-zinc-300' : 'border-violet-800 bg-violet-950/40 text-violet-200'}`}
-          >
-            {combat.strict ? '📖 Ações: regras do livro' : '🎭 Ações: modo narrativo'} <span className="font-normal text-zinc-500">(clique para trocar)</span>
-          </button>
-        )}
 
         {isGM && (
           <div className="grid grid-cols-3 gap-1">
@@ -572,7 +555,7 @@ function BotaoNovaCena({ roomId }) {
   const clicar = async () => {
     if (!window.confirm('Começar uma nova cena? Kuchiyose, Kawarimi e as outras técnicas "uma vez por cena" voltam a valer para todos.')) return;
     const n = await limparMarcasDeCena(roomId);
-    setMsg(n ? `🎬 Nova cena: ${n} marca${n > 1 ? 's' : ''} de cena limpa${n > 1 ? 's' : ''}.` : '🎬 Nova cena: nada para limpar.');
+    setMsg(n ? `🎬 Nova cena: ${n} ficha${n > 1 ? 's' : ''} atualizada${n > 1 ? 's' : ''}.` : '🎬 Nova cena: nada para limpar.');
     setTimeout(() => setMsg(''), 4000);
   };
   return (

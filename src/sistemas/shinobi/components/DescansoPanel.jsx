@@ -1,9 +1,8 @@
 import { useState } from 'react';
 import { supabase } from '../../../services/supabase/client';
 import { trackedUpdate } from '../../../services/Undo';
-
-// Efeitos que só valem na cena (somem no fim da cena).
-const DA_CENA = (m) => m.kawarimi || m.cena || m.genjutsu || /^(Kinobori|Tadayou|Bunshin|Henge|Ação preparada)/.test(m.name || '') || ['defensiva', 'defensiva_apt', 'defesa_total', 'investida', 'fintado'].includes(m.condicao);
+import { ehDaCena, limparMarcasDeCena } from '../services/Combat';
+import { modosComVida } from '../data/Condicoes';
 
 /**
  * 🌙 Descanso e 🎬 fim de cena (Livro Básico, págs. 259–260).
@@ -32,8 +31,8 @@ export default function DescansoPanel({ roomId }) {
       const ck = Number(c.chakra_current ?? ckMax);
       const novoHp = Math.min(hpMax, hp + 10 + 2 * Number(attrs.vigor || 0));
       const novoCk = Math.min(ckMax, ck + 5 + 2 * Number(attrs.espirito || 0));
-      const modes = (Array.isArray(c.active_modes) ? c.active_modes : [])
-        .filter((m) => !DA_CENA(m))
+      const modes = modosComVida(c.active_modes, novoHp)
+        .filter((m) => !ehDaCena(m))
         .filter((m) => !m.pilulas)
         .filter((m) => !((m.condicao === 'fatigado' || m.condicao === 'exausto') && m.turns == null));
       await trackedUpdate(c.id, { hp_current: novoHp, chakra_current: novoCk, active_modes: modes }, `${c.name}: noite de descanso`);
@@ -46,16 +45,7 @@ export default function DescansoPanel({ roomId }) {
 
   const fimDeCena = async () => {
     setBusy(true);
-    const { data } = await supabase.from('characters').select('id, name, active_modes').eq('room_id', roomId);
-    let total = 0;
-    for (const c of data || []) {
-      const modes = Array.isArray(c.active_modes) ? c.active_modes : [];
-      const ficam = modes.filter((m) => !DA_CENA(m));
-      if (ficam.length !== modes.length) {
-        total += 1;
-        await trackedUpdate(c.id, { active_modes: ficam }, `${c.name}: fim de cena`);
-      }
-    }
+    const total = await limparMarcasDeCena(roomId);
     await supabase.from('room_messages').insert({ room_id: roomId, player_name: '🎬 Cena', message: 'Fim de cena: Kawarimi liberado e efeitos da cena encerrados.', is_roll: false });
     setAviso(`Fim de cena: ${total} ficha(s) atualizada(s).`);
     setBusy(false);

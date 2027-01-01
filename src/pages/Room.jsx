@@ -7,7 +7,7 @@ import { supabase } from '../services/supabase/client';
 import { buildRollRow, rollDice } from '../services/Rolls';
 import { actionsForRound, freeSlots, initiativeBonus, perdaPorCondicao, rollTiebreak, acoesDoParceiro, juntarAcoes, useAction as registrarAcao } from '../sistemas/shinobi/services/Combat';
 import { deslocamentoBlocos, movementBudget, spendMovement } from '../sistemas/shinobi/services/Movement';
-import { condicoesDe, limitesDoTurno } from '../sistemas/shinobi/data/Condicoes';
+import { condicoesDe, limitesDoTurno, modosComVida } from '../sistemas/shinobi/data/Condicoes';
 import { isNpcInstance } from '../sistemas/shinobi/services/Npc';
 import { patchFog } from '../services/SceneEnv';
 import { CanvasEngine } from '../canvas/Engine.js';
@@ -365,13 +365,28 @@ export default function Room() {
 
       const isTurn = combatant.id === cs.turn;
       const enforce = Boolean(cs.strict);
+      const character = engine.characters[tokenData.character_id];
+      const deslocBlocks = deslocamentoBlocos(character);
+      // Kawarimi (pág. 125): quem escapou anda até o deslocamento, fora da vez (o Movimento já foi pago). Uma vez.
+      const fuga = (character?.active_modes || []).find((m) => m.mover && m.mover.turno === cs.turn && m.mover.rodada === cs.round);
+      if (!isTurn && fuga && deslocBlocks > 0) {
+        return {
+          deslocBlocks,
+          remaining: deslocBlocks,
+          strict: true,
+          gastaPadrao: () => false,
+          commit: async () => {
+            const { data: f } = await supabase.from('characters').select('active_modes').eq('id', character.id).single();
+            const modos = (f?.active_modes || []).map((m) => { const { mover, ...resto } = m; return mover ? resto : m; });
+            await supabase.from('characters').update({ active_modes: modos }).eq('id', character.id);
+          },
+        };
+      }
       if (!isTurn && enforce) return { canMove: false, reason: 'Ainda não é o turno deste personagem.' };
       // Jogador só anda no próprio turno durante o combate (o Mestre pode ajustar fora do turno no modo narrativo).
       if (!isTurn && !gmMode) return { canMove: false, reason: 'Em combate você só anda no seu turno.' };
       if (!isTurn) return null; // narrativo fora do turno: livre, sem gastar ação
 
-      const character = engine.characters[tokenData.character_id];
-      const deslocBlocks = deslocamentoBlocos(character);
       const limites = limitesDoTurno(condicoesDe(character));
       if (enforce && deslocBlocks <= 0) return { canMove: false, reason: 'Impedido: não pode sair do lugar (condição).' };
       if (enforce && limites.semAcoes) return { canMove: false, reason: `${limites.motivo}: sem ações neste turno.` };
@@ -683,6 +698,7 @@ export default function Room() {
         .from('characters')
         .update({
           hp_current: Math.min(vida, character.hp_max),
+          active_modes: modosComVida(character.active_modes, vida),
           chakra_current: Math.min(chakra, character.chakra_max),
         })
         .eq('id', character.id)
