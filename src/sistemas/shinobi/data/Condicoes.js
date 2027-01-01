@@ -185,13 +185,12 @@ export function podeKawarimi(character) {
 }
 
 /**
- * Cria a entrada em active_modes.
- * Condição que OUTRA pessoa causou leva `recebida: true`: ela vale por `turns` turnos inteiros de quem
- * sofreu (sem isso, "1 turno" acabava no começo do turno da vítima, sem servir para nada).
+ * Cria a entrada em active_modes. `turns` desce no FIM do turno de quem tem o efeito (pág. 253).
+ * Com `ateInicio: true`, acaba antes disso: no INÍCIO do próximo turno (posturas: Defesa total, Investida…).
  */
 export const novaCondicao = (id, turns = null, uid) => {
   const c = BY_ID[id];
-  return { id: uid(), name: c.nome, turns, drain: { chakra: 0, hp: 0 }, condicao: id };
+  return { id: uid(), name: c.nome, turns, drain: { chakra: 0, hp: 0 }, condicao: id, ...(c.postura && turns != null ? { ateInicio: true } : {}) };
 };
 
 /** Modos depois que a Vitalidade mudou: acima de −10 ninguém está mais "Morrendo" nem "Estável" (pág. 259). */

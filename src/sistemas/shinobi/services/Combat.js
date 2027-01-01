@@ -34,10 +34,10 @@ export const rollTiebreak = () => Math.floor(Math.random() * 8) + 1;
 // ---------------------------------------------------------------------
 // Modos e efeitos ativos (characters.active_modes)
 //   { id, name, turns, drain: { chakra, hp } }
-//   turns = turnos restantes CONTANDO o atual; null = sem limite
-// A contagem segue os turnos de quem tem o efeito (pág. 253): o turno em que
-// o modo é ativado já conta como o 1º. Com `recebida: true` (condição causada por outra pessoa),
-// a contagem só começa a descer depois do 1º turno inteiro de quem sofreu.
+//   turns = turnos que faltam, contados pelos turnos de quem TEM o efeito (pág. 253); null = sem limite.
+//           Desce no fim do turno: "1 turno" na vítima vale o próximo turno inteiro dela, e só ele.
+//   ateInicio: true → acaba no início do próximo turno (posturas e bônus "até o início do seu próximo turno").
+// O dreno (sangramento, chakra por turno) é cobrado no início do turno.
 // ---------------------------------------------------------------------
 
 export function normalizeModes(value) {
@@ -45,7 +45,7 @@ export function normalizeModes(value) {
 }
 
 /**
- * Início do turno de um personagem: desconta o dreno e a duração dos modos.
+ * Início do turno de um personagem: cobra o dreno e encerra o que valia até agora.
  * Retorna as mensagens do que aconteceu (para mostrar ao Mestre).
  */
 export async function applyTurnStartEffects(characterId) {
@@ -92,10 +92,7 @@ export async function applyTurnStartEffects(characterId) {
   const log = [...regenLog];
 
   modes.forEach((mode) => {
-    const { recebida, ...resto } = mode;
-    const turnsLeft = mode.turns == null ? null : Number(mode.turns) - (recebida ? 0 : 1);
-
-    if (turnsLeft !== null && turnsLeft <= 0) {
+    if (mode.ateInicio) {
       log.push(`${character.name}: ${mode.name} terminou.`);
       return;
     }
@@ -108,10 +105,11 @@ export async function applyTurnStartEffects(characterId) {
     const parts = [];
     if (drainChakra) parts.push(`−${drainChakra} Chakra`);
     if (drainHp) parts.push(`−${drainHp} Vitalidade`);
-    const duration = turnsLeft === null ? '' : ` (${turnsLeft} turno${turnsLeft > 1 ? 's' : ''} restante${turnsLeft > 1 ? 's' : ''})`;
+    const faltam = mode.turns == null ? null : Number(mode.turns);
+    const duration = faltam === null ? '' : ` (${faltam > 1 ? `faltam ${faltam} turnos` : 'último turno'})`;
     if (parts.length || duration) log.push(`${character.name}: ${mode.name} ${parts.join(', ')}${duration}`.trim());
 
-    remaining.push({ ...resto, turns: turnsLeft });
+    remaining.push(mode);
   });
 
   // Sangrou até −11: passa a estar morrendo (pág. 259), como no dano comum.
@@ -133,6 +131,23 @@ export async function applyTurnStartEffects(characterId) {
   }
 
   if (chakra < 0) log.push(`⚠ ${character.name} ficou sem Chakra para manter os modos.`);
+  return log;
+}
+
+/** Fim do turno de um personagem: desce a duração dos modos e tira os que acabaram. */
+export async function applyTurnEndEffects(characterId) {
+  if (!characterId) return [];
+  const { data: character } = await supabase.from('characters').select('id, name, active_modes').eq('id', characterId).single();
+  const modes = normalizeModes(character?.active_modes);
+  if (!modes.some((m) => m.turns != null && !m.ateInicio)) return [];
+  const log = [];
+  const ficam = [];
+  modes.forEach((m) => {
+    const faltam = m.turns == null || m.ateInicio ? null : Number(m.turns) - 1;
+    if (faltam !== null && faltam <= 0) log.push(`${character.name}: ${m.name} terminou.`);
+    else ficam.push(faltam === null ? m : { ...m, turns: faltam });
+  });
+  await trackedUpdate(character.id, { active_modes: ficam }, `${character.name}: fim do turno (duração dos efeitos)`);
   return log;
 }
 
@@ -249,27 +264,40 @@ export async function passarTurno(roomId, turnoEsperado) {
     alert('Erro ao passar o turno: ' + error.message);
     return null;
   }
-  // Início do turno: modos ativos descontam dreno e duração (também das invocações dele).
-  // Uma vez só por rodada: "◀ Voltar" e depois "Próximo" não cobra sangramento nem duração de novo.
+  // Fim do turno de quem saiu e início do de quem entrou. Cada um acontece uma vez só por rodada:
+  // "◀ Voltar" e depois "Próximo" não cobra sangramento nem desce duração de novo.
   const novaRodada = !comeco && ultimo ? rodada + 1 : rodada;
-  const acoes = proximo.actions?.round === novaRodada ? proximo.actions : { round: novaRodada, log: [] };
-  if (acoes.efeitos) return [];
-  const [log] = await Promise.all([
-    efeitosDoTurno(proximo.character_id),
-    supabase.from('room_combat').update({ actions: { ...acoes, efeitos: true } }).eq('id', proximo.id),
-  ]);
-  return log;
+  const marcar = (linha, daRodada, marca) => {
+    const acoes = linha.actions?.round === daRodada ? linha.actions : { round: daRodada, log: [] };
+    if (acoes[marca]) return null;
+    return supabase.from('room_combat').update({ actions: { ...acoes, [marca]: true } }).eq('id', linha.id);
+  };
+  const fimDeQuemSaiu = async () => {
+    const gravar = comeco ? null : marcar(ordem[atual], rodada, 'fim');
+    if (!gravar) return [];
+    const [log] = await Promise.all([efeitosDoTurno(ordem[atual].character_id, applyTurnEndEffects), gravar]);
+    return log;
+  };
+  const inicioDeQuemEntrou = async () => {
+    const gravar = marcar(proximo, novaRodada, 'efeitos');
+    if (!gravar) return [];
+    const [log] = await Promise.all([efeitosDoTurno(proximo.character_id), gravar]);
+    return log;
+  };
+  // Sozinho na fila, é a mesma ficha: um depois do outro.
+  if (!comeco && ordem[atual].id === proximo.id) return [...await fimDeQuemSaiu(), ...await inicioDeQuemEntrou()];
+  return (await Promise.all([fimDeQuemSaiu(), inicioDeQuemEntrou()])).flat();
 }
 
 /**
- * Início do turno de alguém + das invocações dele (pág. 269: o parceiro age no turno
+ * Início (ou fim, com applyTurnEndEffects) do turno de alguém + das invocações dele (pág. 269: o parceiro age no turno
  * do dono, então a duração dos modos do parceiro também conta nesse turno).
  */
-export async function efeitosDoTurno(characterId) {
+export async function efeitosDoTurno(characterId, efeito = applyTurnStartEffects) {
   if (!characterId) return [];
-  const log = await applyTurnStartEffects(characterId);
+  const log = await efeito(characterId);
   const { data: parceiros } = await supabase.from('characters').select('id').eq('attributes->criatura->>invocador', characterId);
-  for (const p of parceiros || []) log.push(...await applyTurnStartEffects(p.id));
+  for (const p of parceiros || []) log.push(...await efeito(p.id));
   return log;
 }
 
@@ -316,15 +344,16 @@ export function divisorDoGrupo(actions, round, titularId, parceiroIds) {
 
 // ---------------------------------------------------------------------
 // Fim da cena: acontece ao encerrar o combate, em "Nova cena" e em "Fim de cena". Um filtro só para os três.
-// Sai: "uma vez por cena" (Kawarimi, Kuchiyose…), posturas, quem estava preso ou caído, genjutsu, sangramento
+// Sai: "uma vez por cena" (Kawarimi, Kuchiyose…), posturas, quem estava preso ou caído, genjutsu
 // e tudo que conta em turnos (fora do combate ninguém conta turno, então ficaria para sempre).
-// Fica: o que dura mais que a cena (fatigado, amputado, pílulas…) e "Morrendo", até alguém tratar.
+// Fica: o que dura mais que a cena (fatigado, amputado, pílulas…), "Sangrando" e "Morrendo": só param com
+// teste de Vigor 18, Medicina 16 ou cura (pág. 278).
 // ---------------------------------------------------------------------
 const SO_NA_CENA = ['defensiva', 'defensiva_apt', 'defesa_total', 'investida', 'fintado', 'agarrado', 'segurando', 'caido'];
 
 export const ehDaCena = (m) => Boolean(
   m?.cena || m?.kawarimi || m?.genjutsu || m?.turns != null || SO_NA_CENA.includes(m?.condicao)
-  || /\(cena\)|nesta cena|^(Kinobori|Tadayou|Bunshin|Henge|Ação preparada|Sangrando)/i.test(m?.name || ''),
+  || /\(cena\)|nesta cena|^(Kinobori|Tadayou|Bunshin|Henge|Ação preparada)/i.test(m?.name || ''),
 );
 
 /** Encerra a cena para todas as fichas da mesa. Devolve quantas fichas mudaram. */

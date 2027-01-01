@@ -28,7 +28,7 @@ export const GRUPOS_DE_ARMA = {
  * critico: menor resultado do 2d8 que já é crítico (15 = padrão 15-16)
  * unidades: armas simples de arremesso só causam o dano de arma lançando
  *          essa quantidade de uma vez (ex.: Shuriken (3)), pág. 264
- * danoFixo: explosivos — dano próprio, não usa a metade de atributo
+ * danoFixo: explosivos — dano base próprio, não usa a metade de atributo
  */
 const w = (nome, categoria, grupo, preco, dano, extra = {}) => ({
   id: slug(nome),
@@ -248,7 +248,8 @@ export function attackModes(arma, opts) {
       rotulo: corpo ? 'Golpear (CC)' : arma.grupo === 'explosivo' ? 'Arremessar (CD)' : 'À distância (CD)',
       precisao: Number(combat[tipo] || 0) - (proficiente ? 0 : 3) + bonus,
       danoBase,
-      danoFixo: arma.danoFixo != null,
+      danoFixo: false, // tarja: 4 é o dano BASE, multiplicado pelo grau (pág. 134)
+      naoLetal: corpo && arma.grupo === 'desarmado' && !hasApt(aptitudes, 'Punho de Ferro'), // pág. 260
       formula: formulaDemonio || (arma.danoFixo != null
         ? `dano ${arma.danoFixo} (explosivo)`
         : `${corpo ? 'FOR' : 'DES'} ÷ 2 (${half(attributes[atributo])}) + arma ${danoArma}`),

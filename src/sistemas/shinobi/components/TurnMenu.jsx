@@ -559,7 +559,7 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
       const { data, error: lerErro } = await supabase.from('characters').select('*').eq('id', res.targetCharacterId).single();
       if (lerErro || !data) { alert('Não consegui ler a ficha do alvo; o dano não entrou. ' + (lerErro?.message || '')); return null; }
       fresh = data;
-      update = damageUpdate(fresh, res.dano, { critico: res.critico });
+      update = damageUpdate(fresh, res.dano, { critico: res.critico && !res.naoLetal });
       const patch = { hp_current: update.patch.hp_current };
       if (update.absorbed) patch.attributes = update.patch.attributes; // só a armadura mexe na ficha
       if (update.patch.active_modes.length !== (Array.isArray(fresh.active_modes) ? fresh.active_modes.length : 0)) patch.active_modes = update.patch.active_modes;
@@ -581,7 +581,7 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
     const blood = intensity > 0 ? { intensity, critico: Boolean(res.critico), fromTokenId: res.attackerTokenId || null } : null;
     if (parts.length) broadcastFx({ tokenId: res.targetTokenId, text: parts.join(' '), color: res.critico ? 0xfacc15 : res.dano ? 0xff4444 : 0xa78bfa, blood });
     const msg = [];
-    if (res.dano) msg.push(`${res.dano} de dano${update.absorbed ? ` (${update.absorbed} na armadura)` : ''}. Vitalidade ${update.hpBefore} → ${update.hpAfter}${state ? ` · ${state}` : ''}${res.critico ? ' · sangrando' : ''}`);
+    if (res.dano) msg.push(`${res.dano} de dano${update.absorbed ? ` (${update.absorbed} na armadura)` : ''}. Vitalidade ${update.hpBefore} → ${update.hpAfter}${state ? ` · ${state}` : ''}${res.critico && !res.naoLetal ? ' · sangrando' : ''}`);
     if (drenar) msg.push(`${drenar} de chakra drenado. Chakra ${chakraBefore} → ${chakraBefore - drenar}${chakraBefore - drenar < 0 ? ' (abaixo de zero: risco de morte, pág. 144)' : ''}`);
     await postChat(`${res.attackerName} → ${res.targetName}: ${msg.join(' · ') || 'sem dano'}.`);
     // Kuchiyose (pág. 225): com a Vitalidade em zero, a invocação volta para casa por instinto.

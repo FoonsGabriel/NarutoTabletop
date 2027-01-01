@@ -478,6 +478,7 @@ export function resolveAttack({ modo, maxGrau = 4, target, defense = 'esquiva', 
     hit: Boolean(hit),
     critico: Boolean(hit && g.critico),
     falhaCritica: g.falhaCritica,
+    naoLetal: Boolean(modo.naoLetal), // dano não-letal não faz sangrar (pág. 258)
     grau: hit ? g.grau : 0,
     dano,
     reason,

@@ -2000,7 +2000,7 @@ function itensDeEquipamento({ aptitudes = [], heavy = false, armorId, atributos 
     if (a.semDano) partes.push('Não causa dano direto.');
     else {
       if (usaCc) partes.push(`Corpo a corpo: dano ${dano('forca')} (metade da Força + ${a.dano}).`);
-      if (usaCd) partes.push(a.danoFixo != null ? `À distância: dano ${a.danoFixo} (fixo).` : `À distância: dano ${dano('destreza')} (metade da Destreza + ${a.dano}).`);
+      if (usaCd) partes.push(a.danoFixo != null ? `À distância: dano base ${a.danoFixo} × grau.` : `À distância: dano ${dano('destreza')} (metade da Destreza + ${a.dano}).`);
     }
     if (a.alcance) partes.push(`Alcance ${a.alcance} m.`);
     if (a.area) partes.push(`Área de ${a.area} m.`);

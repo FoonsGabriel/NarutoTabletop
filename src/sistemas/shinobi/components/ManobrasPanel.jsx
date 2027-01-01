@@ -4,6 +4,7 @@ import { trackedUpdate } from '../../../services/Undo';
 import { rollDice } from '../../../services/Rolls';
 import { uid } from '../../../services/Uid';
 import { slotsFor, useAction as registerAction } from '../services/Combat';
+import { deslocamentoBlocos } from '../services/Movement';
 import { applySituation, combatProfile, forecast, resolveAttack } from '../services/Attack';
 import { condicoesDe, novaCondicao } from '../data/Condicoes';
 import { sizeAttackBonus, sizeInfo, sizeOf } from '../data/Tamanhos';
@@ -98,7 +99,7 @@ function resistido(precA, precB) {
 
 /** Alcance em blocos: manobras de contato usam o do golpe desarmado (o tamanho do corpo já entra na conta). */
 const alcanceDe = (m, profile) => {
-  if (m.id === 'bunshin_finta') return 15; // ilusão: funciona de longe
+  if (m.id === 'fintar' || m.id === 'bunshin_finta') return 15; // o livro não limita a distância da finta (págs. 124 e 263)
   const ccs = (profile?.attacks || []).filter((a) => a.modo.tipo === 'cc');
   const mao = ccs.find((a) => /desarmado/i.test(a.nome || '')) || ccs[0];
   return Math.max(1, Number(mao?.modo.alcanceBlocos) || 1);
@@ -339,7 +340,7 @@ export default function ManobrasPanel({ actor, profile, engineRef, actorTokenId 
         const precB = pericia(alvo.character, 'prontidao');
         const r = resistido(precA, precB);
         texto = `${actor.name} fintou ${alvo.character.name}: Agilidade ${r.a.join('+')}+${precA}=${r.ta} contra Prontidão ${r.b.join('+')}+${precB}=${r.tb} → ${r.venceu ? 'fintado (−2 na defesa contra o próximo ataque corpo a corpo)' : 'não caiu'}.`;
-        // 2 turnos do alvo: o 1º começa antes de quem fintou poder atacar (com 1, a finta sumia sem servir).
+        // Vale até o fim do próximo turno de quem fintou (pág. 263): passa por até 2 turnos do alvo.
         if (r.venceu) await comCondicao(alvo.character, 'fintado', { por: actor.id }, 2);
       } else if (m.especial) {
         const { res, defesa, diferenca, bonusAlvo } = especial(alvo);
@@ -356,7 +357,8 @@ export default function ManobrasPanel({ actor, profile, engineRef, actorTokenId 
           texto = `${base} → derrubou! ${alvo.character.name} está caído.`;
         } else if (m.id === 'empurrar') {
           const metros = 1 + Math.floor(diferenca / 4);
-          const pedidos = Math.ceil(metros / 2); // 1 bloco = 2 m, arredondado para cima
+          // 1 bloco = 2 m, arredondado para cima; quem empurra avança junto, até o deslocamento dele (pág. 268).
+          const pedidos = Math.min(Math.ceil(metros / 2), Math.max(1, deslocamentoBlocos(actor)));
           const andou = await empurrarNoMapa(meuTokenId(), alvo.tokenId, pedidos);
           texto = `${base} → empurrou ${metros} m (${andou} ${andou === 1 ? 'bloco' : 'blocos'}${andou < pedidos ? ', parou no caminho' : ''}).`;
         } else if (m.id === 'desarmar') {
@@ -387,7 +389,7 @@ export default function ManobrasPanel({ actor, profile, engineRef, actorTokenId 
         texto = `${actor.name} soltou ${vitima?.name || 'quem segurava'}.`;
       } else if (m.id === 'preparar') {
         const atuais = await lerModes(actor.id);
-        await trackedUpdate(actor.id, { active_modes: [...atuais, { id: uid(), name: 'Ação preparada', turns: 1, drain: { chakra: 0, hp: 0 } }] }, `${actor.name}: preparou`);
+        await trackedUpdate(actor.id, { active_modes: [...atuais, { id: uid(), name: 'Ação preparada', turns: 1, ateInicio: true, drain: { chakra: 0, hp: 0 } }] }, `${actor.name}: preparou`);
         texto = `${actor.name} preparou uma ação (acontece como reação antes do próximo turno dele).`;
       } else {
         texto = `${actor.name}: ${m.nome}.`;

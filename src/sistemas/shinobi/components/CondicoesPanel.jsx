@@ -48,11 +48,7 @@ export default function CondicoesPanel({ character, engineRef, roomId, isGM, can
   const aplicar = async () => {
     if (!info) return;
     const t = turnos === '' ? null : Math.max(1, Number(turnos) || 1);
-    // Se é a vez dele, o turno de agora já conta; senão, vale a partir do próximo turno dele.
-    const { data: sala } = await supabase.from('rooms').select('combat_active, combat_turn').eq('id', roomId).single();
-    const { data: vez } = sala?.combat_active && sala.combat_turn
-      ? await supabase.from('room_combat').select('character_id').eq('id', sala.combat_turn).maybeSingle() : { data: null };
-    const ok = await salvar([...modes, { ...novaCondicao(info.id, t, uid), ...(t && vez?.character_id !== character.id ? { recebida: true } : {}) }], `${character.name}: ${info.nome}`);
+    const ok = await salvar([...modes, novaCondicao(info.id, t, uid)], `${character.name}: ${info.nome}`);
     if (ok) {
       avisarChat(`${character.name} ficou ${info.nome.toLowerCase()}${t ? ` por ${t} turno(s)` : ''}.`);
       setEscolha('');

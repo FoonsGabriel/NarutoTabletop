@@ -33,7 +33,7 @@ export default function DescansoPanel({ roomId }) {
       const novoCk = Math.min(ckMax, ck + 5 + 2 * Number(attrs.espirito || 0));
       const modes = modosComVida(c.active_modes, novoHp)
         .filter((m) => !ehDaCena(m))
-        .filter((m) => !m.pilulas)
+        .filter((m) => !m.pilulas && !/^sangrando/i.test(m.name || '')) // ninguém dorme 8 h sangrando: foi tratado
         .filter((m) => !((m.condicao === 'fatigado' || m.condicao === 'exausto') && m.turns == null));
       await trackedUpdate(c.id, { hp_current: novoHp, chakra_current: novoCk, active_modes: modes }, `${c.name}: noite de descanso`);
       linhas.push(`${c.name}: Vit ${hp}→${novoHp}, Chakra ${ck}→${novoCk}`);
