@@ -2,15 +2,13 @@ import { useEffect, useState } from 'react';
 
 /**
  * Barra de ferramentas da esquerda (design do Canva, etapa M2).
- * Só ferramentas que já existem, cada uma com nome:
- *   ✋ Mover (padrão) · 📏 Régua · 📍 Marcar · 🧭 Mesa (opções desta mesa)
- *   Mestre: 🌫️ Névoa · 🌳 Itens · 👤 NPCs (abrem o painel do Mestre no lugar certo).
+ * Só ferramentas do mapa. Painéis ficam no ☰ e configurações no ⚙️.
  * PC: no meio da altura, com nome. Celular: só ícones, embaixo da voz.
- * `painelMesa` = conteúdo da janelinha "Opções da mesa" (vem do Room); `extra` = música tocando.
+ * `lugares` = lista "Ir para" dos mapas grandes; `extra` = música tocando.
  */
-export default function BarraFerramentas({ engineRef, isGM, onAbrirNoMenu, painelMesa, avisosMesa = '', extra = null }) {
+export default function BarraFerramentas({ engineRef, isGM, perigo = false, onPerigo, lugares = [], onIrPara, extra = null }) {
   const [ferramenta, setFerramenta] = useState('mover'); // 'mover' | 'marcar' | 'regua' | 'limpar'
-  const [mesaAberta, setMesaAberta] = useState(false);
+  const [lugaresAbertos, setLugaresAbertos] = useState(false);
 
   const escolher = (qual) => {
     setFerramenta(qual);
@@ -45,12 +43,10 @@ export default function BarraFerramentas({ engineRef, isGM, onAbrirNoMenu, paine
     { id: 'grupo', icone: '🔲', nome: ferramenta === 'grupo' ? 'Arraste' : selecionados > 1 ? `Grupo ${selecionados}` : 'Grupo', dica: 'Grupo: arraste um retângulo em volta dos personagens; depois arraste UM deles e todos andam juntos (fora do combate). Atalho: Shift + arrastar no mapa. Esc ou clicar no mapa vazio desfaz.', ativo: ferramenta === 'grupo' || selecionados > 1, onClick: () => escolher(ferramenta === 'grupo' ? 'mover' : 'grupo') },
     { id: 'marcar', icone: '📍', nome: ferramenta === 'marcar' ? 'Marcando' : 'Marcar', dica: 'Marcar no mapa: toque = ping, arraste = seta (todos veem). Esc volta para Mover. Dica: toque duplo no mapa faz um ping rápido.', ativo: ferramenta === 'marcar', onClick: () => escolher(ferramenta === 'marcar' ? 'mover' : 'marcar') },
     ...(isGM ? [
-      { id: 'nevoa', icone: '🌫️', nome: 'Névoa', dica: 'Névoa de guerra: revelar e cobrir partes do mapa', onClick: () => onAbrirNoMenu('mestre', 'nevoa') },
-      { id: 'itens', icone: '🌳', nome: 'Itens', dica: 'Itens de cenário: árvores, fogueiras, conjuntos prontos', onClick: () => onAbrirNoMenu('mestre', 'itens') },
-      { id: 'npcs', icone: '👤', nome: 'NPCs', dica: 'Bestiário: colocar inimigos e NPCs no mapa', onClick: () => onAbrirNoMenu('mestre', 'npcs') },
       { id: 'limpar', icone: '🧹', nome: ferramenta === 'limpar' ? 'Limpando' : 'Limpar', dica: 'Limpar: arraste um retângulo no mapa e os itens de cenário dentro dele somem (árvores, pedras, barris, clones). Personagens e NPCs ficam. Esc volta para Mover.', ativo: ferramenta === 'limpar', onClick: () => escolher(ferramenta === 'limpar' ? 'mover' : 'limpar') },
     ] : []),
-    { id: 'mesa', icone: '🧭', nome: 'Mesa', dica: 'Opções desta mesa: zona de perigo, ir para um lugar do mapa, mover direto (Mestre), medir conexão', ativo: mesaAberta, onClick: () => setMesaAberta((v) => !v), avisos: avisosMesa },
+    { id: 'perigo', icone: '☠️', nome: 'Perigo', dica: 'Mostra onde os inimigos conseguem atacar no próximo turno. Vermelho: corpo a corpo. Laranja: à distância.', ativo: perigo, onClick: onPerigo },
+    ...(lugares.length ? [{ id: 'ir', icone: '🧭', nome: 'Ir para', dica: 'Leva a câmera até um lugar do mapa (só na sua tela)', ativo: lugaresAbertos, onClick: () => setLugaresAbertos((v) => !v) }] : []),
   ];
 
   return (
@@ -67,19 +63,17 @@ export default function BarraFerramentas({ engineRef, isGM, onAbrirNoMenu, paine
             >
               <span>{item.icone}</span>
               <span className="hidden text-[9px] font-bold uppercase tracking-wide md:block">{item.nome}</span>
-              {item.avisos ? <span className="absolute -right-1 -top-1 text-[10px]">{item.avisos}</span> : null}
             </button>
           ))}
         </div>
         {extra}
       </div>
-      {mesaAberta && (
-        <div className="pointer-events-auto rounded-lg border border-zinc-700 bg-zinc-950/95 p-1.5 shadow-xl">
-          <div className="mb-1 flex items-center justify-between gap-2 px-1">
-            <p className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">🧭 Opções da mesa</p>
-            <button type="button" onClick={() => setMesaAberta(false)} className="px-1 text-xs text-zinc-400 hover:text-white" title="Fechar">✕</button>
-          </div>
-          {painelMesa}
+      {lugaresAbertos && lugares.length > 0 && (
+        <div className="pointer-events-auto flex max-h-[60vh] flex-col gap-0.5 overflow-y-auto rounded-lg border border-zinc-700 bg-zinc-950/95 p-1.5 shadow-xl">
+          {lugares.map((l) => (
+            <button key={l.nome} type="button" onClick={() => { onIrPara(l); setLugaresAbertos(false); }}
+              className="rounded px-3 py-1.5 text-left text-xs font-bold text-zinc-200 hover:bg-zinc-800">{l.nome}</button>
+          ))}
         </div>
       )}
     </div>

@@ -1,16 +1,8 @@
 import { useEffect, useState } from 'react';
 import { voiceCall } from '../services/VoiceCall';
 import { supabase } from '../services/supabase/client';
-import { patchSceneEnv } from '../services/SceneEnv';
 import { activeMapId } from '../canvas/Spawn';
 import { EFEITOS_MAPA, EFEITOS_VOZ } from '../services/VozEfeitos';
-import AparelhosPanel from './AparelhosPanel.jsx';
-
-const MODOS_MAPA = [
-  { id: 'todos', label: 'Todos', dica: 'O efeito do mapa vale para a voz de todo mundo' },
-  { id: 'mestre', label: 'Só o Mestre', dica: 'Só a voz do Mestre recebe o efeito do mapa' },
-  { id: 'livre', label: 'Livre', dica: 'Sem efeito do mapa; cada jogador usa o efeito de voz que quiser' },
-];
 
 /**
  * Efeitos que valem para mim agora (seção 13 do planejamento):
@@ -34,7 +26,6 @@ export default function VoiceChat({ roomId, playerId, playerName, isGM }) {
   const [mapaId, setMapaId] = useState(() => activeMapId());
   const [escolhido, setEscolhido] = useState('normal');
   const [painelVoz, setPainelVoz] = useState(false);
-  const [aparelhos, setAparelhos] = useState(false); // painel Configurar câmera/fone/microfone
 
   // Configuração de voz da sala (e do mapa em uso), ao vivo.
   useEffect(() => {
@@ -51,18 +42,6 @@ export default function VoiceChat({ roomId, playerId, playerName, isGM }) {
   useEffect(() => {
     voiceCall.setEfeitos({ voz: efeitos.voz, ambiente: efeitos.ambiente });
   }, [efeitos.voz, efeitos.ambiente]);
-
-  /** Mestre: grava a voz da sala/mapa lendo a sala de novo (não apaga o que outros painéis salvaram). */
-  const salvarVoz = async (mudar) => {
-    const { env: proximo, error } = await patchSceneEnv(roomId, mudar);
-    if (error) setErr('Erro ao salvar a voz: ' + error.message);
-    else setEnv(proximo);
-  };
-  const mapaAtual = mapaId || env?.active_map_id || '';
-  const vozMapa = (mapaAtual && env?.voz_mapas?.[mapaAtual]) || { efeito: '', modo: 'todos' };
-  const mudarMapa = (campo, valor) => salvarVoz((atual) => ({
-    voz_mapas: { ...(atual.voz_mapas || {}), [mapaAtual]: { ...{ efeito: '', modo: 'todos' }, ...(atual.voz_mapas?.[mapaAtual] || {}), [campo]: valor } },
-  }));
 
   useEffect(() => {
     const unsub = voiceCall.onStateChange(setVoiceState);
@@ -105,9 +84,6 @@ export default function VoiceChat({ roomId, playerId, playerName, isGM }) {
           <span className="text-sm">🎙️</span>
           <span>{busy ? 'Conectando…' : 'Entrar na Voz'}</span>
         </button>
-        <button type="button" onClick={() => setAparelhos(true)} title="Configurar câmera, fone e microfone"
-          className="rounded-lg border border-zinc-700 bg-zinc-950/90 px-2 py-1 text-[11px] font-bold text-zinc-300 hover:text-white">⚙️ Aparelhos</button>
-        {aparelhos && <AparelhosPanel onClose={() => setAparelhos(false)} />}
         {err && <span className="rounded bg-red-950/90 px-2 py-0.5 text-[10px] text-red-300 border border-red-800">{err}</span>}
       </div>
     );
@@ -219,7 +195,6 @@ export default function VoiceChat({ roomId, playerId, playerName, isGM }) {
         })()}
 
         {err && <p className="mb-1 rounded border border-red-800 bg-red-950/80 px-2 py-0.5 text-[10px] text-red-300">{err}</p>}
-        {aparelhos && <AparelhosPanel onClose={() => setAparelhos(false)} />}
         {/* 🎭 Modificador de voz: troca com um clique */}
         {!efeitos.pode && !isGM && efeitos.ambiente && (
           <p className="mb-1.5 rounded border border-violet-800 bg-violet-950/50 px-2 py-1 text-[11px] text-violet-200">
@@ -243,29 +218,6 @@ export default function VoiceChat({ roomId, playerId, playerName, isGM }) {
                         <span className="block text-sm">{e.icone}</span>{e.label}
                       </button>
                     ))}
-                  </div>
-                )}
-                {isGM && (
-                  <div className="space-y-1 rounded border border-zinc-800 bg-zinc-900/70 p-1.5 text-[10px]">
-                    <label className="flex items-center gap-1.5 text-zinc-300">
-                      <input type="checkbox" checked={Boolean(env?.voz_livre)} onChange={(e) => salvarVoz(() => ({ voz_livre: e.target.checked }))} />
-                      Jogadores podem usar efeitos de voz
-                    </label>
-                    {mapaAtual ? (
-                      <>
-                        <p className="font-bold text-zinc-400">Voz neste mapa</p>
-                        <select value={vozMapa.efeito || ''} onChange={(e) => mudarMapa('efeito', e.target.value)}
-                          className="w-full rounded border border-zinc-700 bg-zinc-950 px-1 py-0.5 text-[11px] text-zinc-100">
-                          {EFEITOS_MAPA.map((e) => <option key={e.id} value={e.id}>{e.label}</option>)}
-                        </select>
-                        <div className="grid grid-cols-3 gap-1">
-                          {MODOS_MAPA.map((m) => (
-                            <button key={m.id} type="button" title={m.dica} onClick={() => mudarMapa('modo', m.id)}
-                              className={`rounded border py-0.5 font-bold ${vozMapa.modo === m.id ? 'border-violet-500 bg-violet-900/60 text-white' : 'border-zinc-700 text-zinc-400'}`}>{m.label}</button>
-                          ))}
-                        </div>
-                      </>
-                    ) : <p className="text-zinc-500">Salve o mapa na Biblioteca de mapas para definir a voz dele.</p>}
                   </div>
                 )}
               </div>
@@ -323,8 +275,6 @@ export default function VoiceChat({ roomId, playerId, playerName, isGM }) {
             <span>{voiceState.cameraOn ? 'Câm. on' : 'Câmera'}</span>
           </button>
 
-          <button type="button" onClick={() => setAparelhos(true)} title="Configurar câmera, fone e microfone"
-            className="rounded bg-zinc-800 px-2 py-1 text-[11px] text-zinc-200 hover:bg-zinc-700">⚙️</button>
         </div>
       </div>
     </div>

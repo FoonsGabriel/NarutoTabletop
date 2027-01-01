@@ -5,7 +5,7 @@ import { uploadImage } from '../services/Storage';
 import MapBuilder from './MapBuilder.jsx';
 import ItensRapidos from './ItensRapidos.jsx';
 import { activeMapId, getEngine, lightOnMap, spawnPoints, terrainFor, withActiveMap } from '../canvas/Spawn';
-import { patchHud, patchSceneEnv } from '../services/SceneEnv';
+import { patchSceneEnv } from '../services/SceneEnv';
 
 // Itens de teste que vêm junto com o projeto (pasta public/props).
 
@@ -38,17 +38,11 @@ const LIGHT_PRESETS = [
 
 const newId = () => (window.crypto?.randomUUID ? window.crypto.randomUUID() : `luz-${Date.now()}-${Math.random()}`);
 
-const HUD_OPTIONS = [
-  { key: 'show_names', label: 'Nomes' },
-  { key: 'show_hp', label: 'Vitalidade' },
-  { key: 'show_chakra', label: 'Chakra' },
-];
-
-/** Painel do Mestre: o que os jogadores veem no HUD e itens de cenário do mapa. */
-const ALL_PARTS = ['hud', 'env', 'lights', 'terrain', 'map', 'props'];
+/** Painel do Mestre: clima, luzes, terreno e itens de cenário do mapa. */
+const ALL_PARTS = ['env', 'lights', 'terrain', 'map', 'props'];
 
 /**
- * parts: quais blocos mostrar — 'hud' (o que os jogadores veem), 'env' (clima e horário),
+ * parts: quais blocos mostrar — 'env' (clima e horário),
  * 'lights' (pontos de luz), 'map' (mapa por pedaços), 'props' (itens de cenário).
  */
 export default function ScenePanel({ roomId, parts = ALL_PARTS }) {
@@ -56,7 +50,6 @@ export default function ScenePanel({ roomId, parts = ALL_PARTS }) {
   const hasLights = parts.includes('lights'); // só este bloco conversa com o mapa sobre as luzes
   const hasTerrain = parts.includes('terrain');
   const [terrainMode, setTerrainMode] = useState(null); // null | 'add' | 'erase'
-  const [hud, setHud] = useState(null);
   const [env, setEnvState] = useState(null);
   const envRef = useRef(null); // sempre o valor mais novo (os eventos do mapa usam)
   const setEnv = (next) => { envRef.current = next; setEnvState(next); };
@@ -72,20 +65,13 @@ export default function ScenePanel({ roomId, parts = ALL_PARTS }) {
   const [missing, setMissing] = useState({}); // itens do catálogo sem imagem em public/props
 
   useEffect(() => {
-    supabase.from('rooms').select('hud_settings, grid_size, scene_env').eq('id', roomId).single()
+    supabase.from('rooms').select('grid_size, scene_env').eq('id', roomId).single()
       .then(({ data }) => {
-        setHud(data?.hud_settings || { show_hp: true, show_names: true, show_chakra: false });
         setEnv({ ...DEFAULT_ENV, ...(data?.scene_env || {}) });
         setGridSize(data?.grid_size || 64);
       });
   }, [roomId]);
 
-  const toggleHud = async (key) => {
-    // Grava só a opção clicada: a cópia deste painel pode estar velha.
-    const { hud: next, error } = await patchHud(roomId, () => ({ [key]: !hud[key] }));
-    if (error) alert('Erro ao salvar o HUD: ' + error.message);
-    else setHud(next);
-  };
 
   // Clima, horário e luzes: aplica na hora no seu mapa e salva; os jogadores recebem pelo Realtime.
   const applyLocal = (next, freshActive) => {
@@ -259,26 +245,6 @@ export default function ScenePanel({ roomId, parts = ALL_PARTS }) {
 
   return (
     <div className="space-y-3">
-      {/* ---------- HUD ---------- */}
-      {show('hud') && <section className="rounded-lg border border-zinc-800 bg-zinc-950 p-3">
-        <p className="mb-1 text-[10px] font-bold uppercase tracking-wider text-zinc-500">Jogadores veem acima dos tokens</p>
-        {hud && (
-          <div className="grid grid-cols-3 gap-1">
-            {HUD_OPTIONS.map((option) => (
-              <button
-                key={option.key}
-                type="button"
-                onClick={() => toggleHud(option.key)}
-                className={`rounded border py-1.5 text-xs font-bold ${hud[option.key] ? 'border-emerald-700 bg-emerald-950/50 text-emerald-200' : 'border-zinc-700 text-zinc-500 line-through'}`}
-              >
-                {option.label}
-              </button>
-            ))}
-          </div>
-        )}
-        <p className="mt-1 text-[10px] text-zinc-600">Você (Mestre) sempre vê tudo.</p>
-      </section>}
-
       {/* ---------- Clima e horário ---------- */}
       {show('env') && env && (
         <section className="space-y-2 rounded-lg border border-zinc-800 bg-zinc-950 p-3">

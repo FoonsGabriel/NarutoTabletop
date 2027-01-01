@@ -224,8 +224,9 @@ const GUIA = [
       '🌀 Jutsus: separados em abas (⚔️ Ataque, 🛡️ Defesa, 💚 Cura, ✨ Apoio), com uma linha dizendo o que cada um faz. Toque em um para ver custo, alcance e a regra completa.',
       'A defesa é escolhida por quem é atacado (aparece um aviso na tela).',
       '📍 Marcar: toque no mapa para chamar atenção, arraste para desenhar uma seta.',
-      '⚙️ Opções (canto de baixo): 🔊 volume dos efeitos, ☠️ zona de perigo e ⚡ modo leve (menos efeitos, para celular fraco). Vale só no seu aparelho.',
-      '🎵 A música aparece no mesmo canto enquanto estiver tocando.',
+      '⚙️ Configurações (em cima): som, voz, vídeo, tela e gravação, um assunto por aba.',
+      '☠️ Perigo (barra da esquerda): mostra onde os inimigos conseguem atacar.',
+      '🎵 A música aparece embaixo da barra da esquerda; toque nela para silenciar.',
     ],
   },
 ];

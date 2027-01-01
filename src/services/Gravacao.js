@@ -8,14 +8,15 @@
  *  🖥️ "Qualquer tela" — grava o que o Mestre escolher no navegador (esta aba, outra aba, uma
  *     janela ou a tela inteira), do jeito que estiver aparecendo.
  *
- * O arquivo (.webm) vai sendo salvo no PC aos pedaços enquanto grava: sessão longa não enche a
- * memória. Navegador sem "escolher onde salvar" (ex.: Firefox): grava na memória e baixa no fim.
+ * Enquanto grava, o vídeo fica no cofre (CofreGravacao.js), no disco, a cada segundo: se a aba cair,
+ * dá para salvar ou continuar o envio depois. No fim vira um arquivo só e/ou termina de subir.
  */
 
 import { voiceCall } from './VoiceCall';
 import { elementoMusica } from './Musica';
 import { streamSfxGravacao } from './Sfx';
-import { criarEnvioYoutube, estadoYoutube } from './YouTube';
+import { abrirEnvioYoutube, enviarParaYoutube, estadoYoutube, mesaDoYoutube } from './YouTube';
+import { anotar, apagarDoCofre, cofreDisponivel, criarCofre, fonteMemoria, reabrirCofre } from './CofreGravacao';
 import {
   LAYOUT_LIVE_PADRAO, VISUAL_ETAPA, etapaMachucado, svgMachucados, svgRachaduras,
   personagensDaLive, colunasLive,
@@ -37,7 +38,7 @@ export const QUALIDADES = {
   maxima: { rotulo: 'Máxima', bps: 8_000_000, explica: '~3,6 GB por hora; bom para o YouTube, pede internet boa' },
 };
 // Onde o vídeo vai: só no PC, só no YouTube (vai subindo enquanto grava) ou nos dois.
-export const DESTINOS = { pc: 'Só no PC', youtube: 'Só no YouTube (não ocupa o PC)', ambos: 'No PC e no YouTube' };
+export const DESTINOS = { pc: 'Só no PC', youtube: 'Só no YouTube', ambos: 'No PC e no YouTube' };
 const AUDIO_BPS = 128_000;
 const W = 1920;
 const H = 1080;
@@ -115,11 +116,14 @@ const avisarSaida = (ev) => { ev.preventDefault(); ev.returnValue = ''; };
 /** 🎬 Só a tela de gravação. `fonte` = { engineRef, gmId, gmNome, obterLayout }. */
 export async function gravarTelaLive(fonte) {
   if (estado.estado !== 'parado') return;
-  if (soYoutube() && !estadoYoutube().conectado) { mudar({ aviso: 'Conecte o YouTube nos ⚙️ Ajustes da gravação antes de gravar.' }); return; }
+  if (soYoutube() && !estadoYoutube().conectado) { mudar({ aviso: 'Conecte o YouTube em ⚙️ Configurações › Gravação antes de gravar.' }); return; }
+  let desmontar = () => {};
   try {
     const arquivo = await escolherArquivo();
     const montagem = criarMontagem(fonte);
+    desmontar = () => montagem.parar();
     const audio = criarMisturaLive();
+    desmontar = () => { montagem.parar(); audio.parar(); };
     voiceCall.setGravando(true);
     await comecar({
       arquivo, modo: 'live',
@@ -133,6 +137,7 @@ export async function gravarTelaLive(fonte) {
       await new Promise((r) => setTimeout(r, VINHETA_MS));
     };
   } catch (e) {
+    desmontar(); // não começou: não deixa a montagem rodando à toa
     voiceCall.setGravando(false);
     if (e?.name !== 'AbortError') mudar({ estado: 'parado', aviso: `Não deu para gravar: ${e.message}` });
   }
@@ -141,7 +146,7 @@ export async function gravarTelaLive(fonte) {
 /** 🖥️ Qualquer tela — passo 1: onde salvar. */
 export async function qualquerTelaPasso1() {
   if (estado.estado !== 'parado') return;
-  if (soYoutube() && !estadoYoutube().conectado) { mudar({ aviso: 'Conecte o YouTube nos ⚙️ Ajustes da gravação antes de gravar.' }); return; }
+  if (soYoutube() && !estadoYoutube().conectado) { mudar({ aviso: 'Conecte o YouTube em ⚙️ Configurações › Gravação antes de gravar.' }); return; }
   try {
     arquivoEscolhido = await escolherArquivo();
     mudar({ estado: 'escolhendo', modo: 'qualquer', aviso: salvaDireto() ? '' : 'Este navegador não deixa escolher a pasta: o vídeo será baixado no final.' });
@@ -188,10 +193,10 @@ export function cancelarEscolha() {
   mudar({ estado: 'parado', modo: null, aviso: '' });
 }
 
-export async function pararGravacao() {
+export async function pararGravacao({ semVinheta = false } = {}) {
   if (!atual) return;
-  mudar({ estado: 'salvando' });
-  try { await atual.antesDeParar?.(); } catch { /* sem vinheta */ }
+  mudar({ estado: 'salvando', aviso: 'Fechando o vídeo…' });
+  try { if (!semVinheta) await atual.antesDeParar?.(); } catch { /* sem vinheta */ }
   await atual?.parar();
 }
 
@@ -201,24 +206,27 @@ export async function pararGravacao() {
 async function comecar({ arquivo, modo, video, audio, aviso = '', aoParar }) {
   const final = new MediaStream([video, ...(audio ? [audio] : [])]);
   const mimeType = tipoVideo();
+  const tipo = mimeType.split(';')[0] || 'video/webm';
   const bps = (QUALIDADES[ajustes.qualidade] || QUALIDADES.normal).bps;
-  const rec = new window.MediaRecorder(final, { mimeType, videoBitsPerSecond: bps, audioBitsPerSecond: AUDIO_BPS });
+  const rec = new window.MediaRecorder(final, {
+    mimeType, videoBitsPerSecond: bps, audioBitsPerSecond: AUDIO_BPS,
+    videoKeyFrameIntervalDuration: 2000, // o MP4 só sai do navegador nos quadros-chave: a cada 2 s, uma queda perde só isso
+  });
+  const querPc = !soYoutube();
+  const d = new Date();
+  const titulo = `${nomeMesa || 'Sessão'} — ${d.toLocaleDateString('pt-BR')} ${d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`;
 
   // 📺 YouTube: abre o envio antes de começar (se falhar e for "só YouTube", nem começa).
-  let youtube = null;
+  let sessao = '';
+  let mesaYt = null; // de quem é o canal
   if (vaiProYoutube()) {
     if (!estadoYoutube().conectado) {
-      if (soYoutube()) throw new Error('Conecte o YouTube nos ⚙️ Ajustes da gravação antes de gravar.');
+      if (soYoutube()) throw new Error('Conecte o YouTube em ⚙️ Configurações › Gravação antes de gravar.');
       aviso = 'YouTube não conectado: gravando só no PC.';
     } else {
       try {
-        const d = new Date();
-        youtube = await criarEnvioYoutube({
-          titulo: `${nomeMesa || 'Sessão'} — ${d.toLocaleDateString('pt-BR')} ${d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`,
-          descricao: 'Gravado no Sessão Zero.',
-          privacidade: ajustes.privacidade || 'unlisted',
-          tipo: mimeType.split(';')[0] || 'video/webm',
-        });
+        mesaYt = mesaDoYoutube();
+        sessao = await abrirEnvioYoutube({ titulo, descricao: 'Gravado no Sessão Zero.', privacidade: ajustes.privacidade || 'unlisted', tipo });
       } catch (e) {
         if (soYoutube()) throw e;
         aviso = `YouTube não abriu (${e.message}). Gravando só no PC.`;
@@ -226,52 +234,63 @@ async function comecar({ arquivo, modo, video, audio, aviso = '', aoParar }) {
     }
   }
 
-  const escrita = arquivo ? await arquivo.createWritable() : null;
+  // Onde o vídeo fica enquanto grava: cofre (disco). Navegador sem cofre: direto no arquivo, ou na memória.
+  const nome = nomeArquivo();
+  let avisoDisco = '';
+  let cofre = null;
+  if (cofreDisponivel()) {
+    try {
+      cofre = await criarCofre({
+        tipo, ficha: { nome, titulo, querPc, youtube: sessao ? { sessao, enviado: 0, mesa: mesaYt } : null },
+        aoAviso: (t) => { avisoDisco = t; if (estado.estado === 'gravando') mudar({ aviso: t }); },
+      });
+    } catch (e) { console.warn('Gravação sem cofre:', e); }
+  }
+  const memoria = !cofre && sessao ? fonteMemoria(tipo) : null;
+  const escrita = !cofre && arquivo ? await arquivo.createWritable() : null;
   const pedacos = [];
   let fila = Promise.resolve();
   let erro = '';
   rec.ondataavailable = (ev) => {
     if (!ev.data?.size) return;
-    youtube?.adicionar(ev.data);
-    if (escrita) fila = fila.then(() => escrita.write(ev.data)).catch((e) => { erro = `Falha ao salvar no arquivo: ${e.message}`; });
-    else if (!youtube || !soYoutube()) pedacos.push(ev.data);
+    if (cofre) { cofre.adicionar(ev.data); return; }
+    memoria?.adicionar(ev.data);
+    if (escrita) fila = fila.then(() => escrita.write(ev.data)).catch((e) => { erro = `Falha ao salvar no arquivo: ${e.message}`; avisoDisco = `⚠️ ${erro}`; mudar({ aviso: avisoDisco }); });
+    else if (querPc) pedacos.push(ev.data);
   };
-  // Mostra o andamento do envio durante a gravação.
+  const youtube = sessao ? enviarParaYoutube({
+    sessao, mesa: mesaYt, fonte: cofre ? cofre.fonte : memoria,
+    aoAvancar: (enviado) => { if (cofre) anotar(cofre.id, { youtube: { sessao, enviado, mesa: mesaYt } }); },
+  }) : null;
+
   const relogioYt = youtube ? setInterval(() => {
-    if (estado.estado !== 'gravando') return;
-    const e = youtube.erro();
-    mudar({ aviso: e ? `⚠️ YouTube: ${e.message}`
-      : estadoYoutube().precisaRenovar ? `🔑 O login do YouTube venceu: clique em "Renovar" (o vídeo continua gravando, ${youtube.naFilaMB()} MB esperando).`
-        : `📺 YouTube: ${youtube.enviadoMB()} MB enviados${youtube.naFilaMB() > 16 ? ` (${youtube.naFilaMB()} MB esperando — internet lenta)` : ''}` });
-  }, 10_000) : null;
+    if (estado.estado === 'gravando') mudar({ aviso: avisoDisco || avisoYoutube(youtube) });
+  }, 5000) : null;
 
   let terminou = false;
   const fim = new Promise((resolve) => {
     rec.onstop = async () => {
       try { aoParar?.(); } catch { /* já parado */ }
       clearInterval(relogioYt);
-      let linkYt = '';
-      if (youtube) {
-        mudar({ aviso: '📺 Terminando o envio para o YouTube… não feche a aba.' });
-        try { linkYt = (await youtube.finalizar()).url; } catch (e) { erro = `YouTube: ${e.message}`; }
-      }
-      if (escrita) {
-        await fila;
-        try { await escrita.close(); } catch (e) { erro = erro || `Falha ao fechar o arquivo: ${e.message}`; }
-      } else if (pedacos.length) {
-        const url = URL.createObjectURL(new Blob(pedacos, { type: mimeType.split(';')[0] || 'video/webm' }));
-        const a = document.createElement('a');
-        a.href = url; a.download = nomeArquivo();
-        document.body.appendChild(a); a.click(); a.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      let r;
+      if (cofre) {
+        await cofre.fechar();
+        r = await concluir({ cofre, arquivo, nome, querPc, youtube });
+      } else {
+        memoria?.encerrar();
+        if (escrita) {
+          await fila;
+          try { await escrita.close(); } catch (e) { erro = erro || `Falha ao fechar o arquivo: ${e.message}`; }
+        } else if (pedacos.length) baixar(new Blob(pedacos, { type: tipo }), nome);
+        let link = '';
+        if (youtube) try { link = (await esperarEnvio(youtube))?.url || ''; } catch (e) { erro = `YouTube: ${e.message}`; }
+        r = { ok: !erro, aviso: erro || (link ? `✅ No YouTube: ${link}` : '✅ Vídeo salvo.') };
       }
       terminou = true;
       atual = null;
       window.removeEventListener('beforeunload', avisarSaida);
-      const okPc = escrita ? '✅ Vídeo salvo no arquivo escolhido.' : (pedacos.length ? '✅ Vídeo baixado.' : '');
-      const okYt = linkYt ? `✅ No YouTube: ${linkYt} (o YouTube ainda processa por alguns minutos)` : (youtube ? '✅ Enviado ao YouTube.' : '');
-      mudar({ estado: 'parado', modo: null, inicio: 0, aviso: erro || [okPc, okYt].filter(Boolean).join(' ') });
-      if (!erro && !linkYt) setTimeout(() => { if (estado.estado === 'parado') mudar({ aviso: '' }); }, 8000);
+      mudar({ estado: 'parado', modo: null, inicio: 0, aviso: r.aviso, podeAdiar: false });
+      if (r.ok && !/youtu/.test(r.aviso)) setTimeout(() => { if (estado.estado === 'parado') mudar({ aviso: '' }); }, 8000);
       resolve();
     };
   });
@@ -287,6 +306,99 @@ async function comecar({ arquivo, modo, video, audio, aviso = '', aoParar }) {
   rec.start(1000); // um pedaço por segundo
   mudar({ estado: 'gravando', modo, inicio: Date.now(), aviso });
 }
+
+function avisoYoutube(yt) {
+  const e = yt.erro();
+  if (e) return `⚠️ YouTube: ${e.message} O vídeo continua sendo gravado no PC.`;
+  if (estadoYoutube().precisaRenovar) return `🔑 O login do YouTube venceu: clique em "Renovar" (o vídeo continua gravando, ${yt.faltaMB()} MB esperando).`;
+  if (yt.problema()) return `📺 YouTube esperando (${yt.problema()}): ${yt.faltaMB()} MB guardados no PC. Continua sozinho.`;
+  return `📺 YouTube: ${yt.enviadoMB()} MB enviados${yt.faltaMB() > 60 ? ` (${yt.faltaMB()} MB esperando: internet lenta)` : ''}`;
+}
+
+function baixar(blob, nome) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = nome;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10 * 60_000);
+}
+
+/** Espera o envio terminar mostrando quanto falta. A pessoa pode deixar para depois. */
+let adiar = null;
+export function deixarParaDepois() { adiar?.(); }
+async function esperarEnvio(yt) {
+  const mostrar = () => mudar({ podeAdiar: true, aviso: yt.problema() ? avisoYoutube(yt) : `📺 Enviando para o YouTube: faltam ${yt.faltaMB()} MB. Não feche a aba.` });
+  adiar = () => yt.cancelar();
+  mostrar();
+  const relogio = setInterval(mostrar, 2000);
+  try { return await yt.finalizar(); } finally { clearInterval(relogio); adiar = null; }
+}
+
+/** Vídeo fechado no cofre: salva no PC, termina o YouTube e só então apaga o cofre. */
+async function concluir({ cofre, arquivo, nome, querPc, youtube, falta = '' }) {
+  const partes = [];
+  const falhas = [];
+  let baixou = false;
+  if (querPc) {
+    try {
+      if (arquivo) {
+        await cofre.copiarPara(arquivo, (f) => mudar({ aviso: `💾 Salvando no PC… ${Math.round(f * 100)}%` }));
+        partes.push('✅ Vídeo salvo no arquivo escolhido.');
+      } else { baixar(await cofre.blob(), nome); baixou = true; partes.push('✅ Vídeo baixado.'); }
+      anotar(cofre.id, { querPc: false });
+    } catch (e) { falhas.push(`não deu para salvar no PC (${e.message})`); }
+  }
+  if (youtube) {
+    try {
+      const r = await esperarEnvio(youtube);
+      if (r) {
+        partes.push(r.url ? `✅ No YouTube: ${r.url} (ainda processa por alguns minutos)` : '✅ Enviado ao YouTube.');
+        anotar(cofre.id, { youtube: null });
+      } else falhas.push('falta terminar o YouTube');
+    } catch (e) {
+      falhas.push(`YouTube: ${e.message}`);
+      anotar(cofre.id, { youtube: null, querPc: true }); // esse envio morreu: ainda dá para salvar no PC
+    }
+  }
+  if (falta) falhas.push(falta);
+  // Baixado pelo navegador: o download ainda lê do cofre por um tempo.
+  if (!falhas.length) { if (baixou) setTimeout(() => { apagarDoCofre(cofre.id); cofre.soltar(); }, 10 * 60_000); else { await apagarDoCofre(cofre.id); await cofre.soltar(); } } else await cofre.soltar();
+  avisarPendentes();
+  return { ok: !falhas.length, aviso: [...partes, ...(falhas.length ? [`⚠️ ${falhas.join(' e ')}. O vídeo está guardado neste navegador: use o aviso "Gravação não terminada".`] : [])].join(' ') };
+}
+
+const ouvintesPendentes = new Set();
+const avisarPendentes = () => ouvintesPendentes.forEach((fn) => fn());
+export function onPendentes(fn) { ouvintesPendentes.add(fn); fn(); return () => ouvintesPendentes.delete(fn); }
+
+/** Gravação que não terminou: `acao` = 'pc' (salvar no PC) ou 'youtube' (continuar o envio). */
+export async function retomarGravacao(ficha, acao) {
+  if (estado.estado !== 'parado') return;
+  let arquivo = null;
+  if (acao === 'pc' && salvaDireto()) {
+    const mp4 = ficha.tipo === 'video/mp4';
+    try {
+      arquivo = await window.showSaveFilePicker({ suggestedName: ficha.nome, types: [{ description: 'Vídeo', accept: { [mp4 ? 'video/mp4' : 'video/webm']: [mp4 ? '.mp4' : '.webm'] } }] });
+    } catch { return; }
+  }
+  mudar({ estado: 'salvando', aviso: 'Abrindo a gravação guardada…' });
+  window.addEventListener('beforeunload', avisarSaida);
+  let r = { ok: false, aviso: '' };
+  try {
+    const cofre = await reabrirCofre(ficha);
+    const yt = ficha.youtube;
+    if (acao === 'pc') {
+      r = await concluir({ cofre, arquivo, nome: ficha.nome, querPc: true, youtube: null, falta: yt ? 'falta terminar o YouTube' : '' });
+    } else {
+      const youtube = enviarParaYoutube({ sessao: yt.sessao, mesa: yt.mesa, fonte: cofre.fonte, desde: yt.enviado || 0, aoAvancar: (enviado) => anotar(ficha.id, { youtube: { ...yt, enviado } }) });
+      r = await concluir({ cofre, arquivo: null, nome: ficha.nome, querPc: false, youtube, falta: ficha.querPc ? 'falta salvar no PC' : '' });
+    }
+  } catch (e) { r = { ok: false, aviso: `Não deu para abrir a gravação: ${e.message}` }; }
+  window.removeEventListener('beforeunload', avisarSaida);
+  mudar({ estado: 'parado', aviso: r.aviso, podeAdiar: false });
+}
+
+export async function descartarGravacao(ficha) { await apagarDoCofre(ficha.id); avisarPendentes(); }
 
 // ---------------------------------------------------------------------------------------------
 // 🎬 Montagem do vídeo da tela de gravação (canvas 1920×1080)

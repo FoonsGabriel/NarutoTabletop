@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { supabase } from '../services/supabase/client';
 import { patchSceneEnv } from '../services/SceneEnv';
 import { uploadAudio } from '../services/Storage';
-import { aplicarMusica, onMusica, seekMusica, setMudoMusica, setVolumeMusica } from '../services/Musica';
+import { aplicarMusica, onMusica, seekMusica } from '../services/Musica';
 import { GRUPOS_MUSICA, MUSICAS_PRONTAS, nomeDaMusica } from '../data/Musicas';
 import { uid } from '../services/Uid';
 import { GRUPOS_YOUTUBE, MUSICAS_YOUTUBE } from '../data/MusicasYoutube';
@@ -29,7 +29,6 @@ const formatTempo = (seg) => {
 export default function MusicPanel({ roomId }) {
   const [enviadas, setEnviadas] = useState([]);
   const [tocando, setTocando] = useState(null);
-  const [som, setSom] = useState({ volume: 0.5, mudo: false });
   const [estadoMusica, setEstadoMusica] = useState({ currentTime: 0, duration: 0, nome: '', youtube: false, erro: '' });
   const [arrastandoTempo, setArrastandoTempo] = useState(false);
   const [tempoTemp, setTempoTemp] = useState(0);
@@ -49,7 +48,6 @@ export default function MusicPanel({ roomId }) {
 
   useEffect(() => onMusica((estado) => {
     setTocando(estado.tocando ? estado.url : null);
-    setSom({ volume: estado.volume, mudo: estado.mudo });
     setEstadoMusica({
       currentTime: estado.currentTime || 0,
       duration: estado.duration || 0,
@@ -205,13 +203,6 @@ export default function MusicPanel({ roomId }) {
         </div>
       )}
 
-      {/* Controle de volume local */}
-      <div className="flex items-center gap-2 rounded border border-zinc-800 bg-zinc-900 px-2 py-1">
-        <button type="button" onClick={() => setMudoMusica(!som.mudo)} className="text-sm" title={som.mudo ? 'Ligar a música aqui' : 'Silenciar a música aqui'}>{som.mudo ? '🔇' : '🔊'}</button>
-        <input type="range" min="0" max="1" step="0.05" value={som.volume} onChange={(e) => setVolumeMusica(e.target.value)} className="flex-1 accent-orange-500" aria-label="Volume da música" />
-        <span className="w-9 text-right text-[10px] text-zinc-400">{som.mudo ? 'mudo' : `${Math.round(som.volume * 100)}%`}</span>
-      </div>
-
       <p className="text-[10px] font-bold text-zinc-400">📺 YouTube sem copyright</p>
       {GRUPOS_YOUTUBE.map(({ key, label }) => {
         const faixas = MUSICAS_YOUTUBE.filter((f) => f.grupo === key);
@@ -249,7 +240,7 @@ export default function MusicPanel({ roomId }) {
         {busy ? 'Enviando…' : '⬆ Enviar música'}
       </button>
       {error && <p className="text-[11px] text-red-300">{error}</p>}
-      <p className="text-[10px] text-zinc-600">Todos ouvem juntos. O volume acima vale só para você; cada jogador ajusta o dele no botão 🎵 do mapa.</p>
+      <p className="text-[10px] text-zinc-600">Todos ouvem juntos. Cada um ajusta o próprio volume em ⚙️ Configurações › Som.</p>
     </section>
   );
 }

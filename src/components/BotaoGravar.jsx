@@ -3,100 +3,17 @@ import { createPortal } from 'react-dom';
 import {
   onGravacao, podeGravar, podeGravarQualquerTela, gravarTelaLive,
   qualquerTelaPasso1, qualquerTelaPasso2, cancelarEscolha, pararGravacao,
-  onAjustesGravacao, mudarAjustesGravacao, QUALIDADES, DESTINOS, estadoGravacao,
 } from '../services/Gravacao';
-import { conectarYoutube, desconectarYoutube, desvincularYoutubeDaMesa, onYoutube, renovarYoutube, vincularYoutubeNaMesa } from '../services/YouTube';
-
-/** ⚙️ Ajustes da gravação: valem já (até no meio da gravação) e ficam guardados. */
-function AjustesGravacao({ jogadores = null, ehJogador = false }) {
-  const [a, setA] = useState({});
-  const [yt, setYt] = useState({});
-  const [ytErro, setYtErro] = useState('');
-  useEffect(() => onAjustesGravacao(setA), []);
-  useEffect(() => onYoutube(setYt), []);
-  const conectar = async () => { setYtErro(''); try { await conectarYoutube(); } catch (e) { setYtErro(e.message); } };
-  const [vinculando, setVinculando] = useState(false);
-  const vincular = async () => { setYtErro(''); setVinculando(true); try { await vincularYoutubeNaMesa(); } catch (e) { setYtErro(e.message); } setVinculando(false); };
-  const desvincular = async () => {
-    if (!window.confirm('Desvincular o YouTube desta mesa? Ninguém mais grava direto nesse canal até vincular de novo.')) return;
-    setYtErro(''); try { await desvincularYoutubeDaMesa(); } catch (e) { setYtErro(e.message); }
-  };
-  const opcao = (chave, titulo, explica) => (
-    <label className="flex cursor-pointer items-start gap-2 rounded p-1.5 hover:bg-zinc-800">
-      <input type="checkbox" className="mt-0.5" checked={Boolean(a[chave])} onChange={(e) => mudarAjustesGravacao({ [chave]: e.target.checked })} />
-      <span><b className="block text-xs text-zinc-100">{titulo}</b><span className="text-[11px] text-zinc-400">{explica}</span></span>
-    </label>
-  );
-  return (
-    <div className="mt-2 border-t border-zinc-800 pt-2">
-      <p className="px-1.5 text-[10px] font-bold uppercase tracking-wider text-zinc-500">⚙️ Ajustes da gravação</p>
-      {jogadores && (
-        <label className="flex cursor-pointer items-start gap-2 rounded p-1.5 hover:bg-zinc-800">
-          <input type="checkbox" className="mt-0.5" checked={jogadores.valor} onChange={(e) => jogadores.mudar(e.target.checked)} />
-          <span><b className="block text-xs text-zinc-100">👥 Jogadores também podem gravar</b><span className="text-[11px] text-zinc-400">Aparece o botão ⏺ Gravar para os jogadores. O vídeo sai do PC deles (o seu PC não pesa) e vai para o canal de quem conectar o YouTube.</span></span>
-        </label>
-      )}
-      {ehJogador && opcao('seguirMestre', '🎥 Câmera do Mestre', 'O vídeo mostra o que o Mestre está olhando (posição e zoom), como numa transmissão. Enquanto grava, a sua tela acompanha a dele.')}
-      {opcao('nevoaJogador', 'Névoa como os jogadores veem', 'No vídeo, o que está na névoa fica escondido. Desmarque para mostrar o que você (Mestre) vê.')}
-      {opcao('abertura', 'Abertura', 'Começa com 5 s de cartaz: Sessão Zero, nome da mesa e data.')}
-      {opcao('vinheta', 'Vinheta no fim', 'Ao parar, 4 s de encerramento antes de salvar.')}
-      {opcao('cinema', '🎬 Modo cinema', 'Enquanto grava, somem do mapa os nomes, as barras e os quadrados de caminho e de alcance. Tudo continua funcionando.')}
-      <label className="mt-1 block rounded p-1.5">
-        <b className="block text-xs text-zinc-100">📺 Onde salvar o vídeo</b>
-        <select value={a.destino || 'pc'} onChange={(e) => mudarAjustesGravacao({ destino: e.target.value })}
-          className="mt-1 w-full rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs text-zinc-100">
-          {Object.entries(DESTINOS).map(([k, r]) => <option key={k} value={k}>{r}</option>)}
-        </select>
-      </label>
-      {(a.destino === 'youtube' || a.destino === 'ambos') && (
-        <div className="rounded bg-zinc-900 p-1.5 text-[11px] text-zinc-300">
-          {!yt.configurado && <p className="text-amber-300">O YouTube ainda não foi configurado no site (falta o ID do Google no .env.local).</p>}
-          {yt.configurado && yt.mesa && (
-            <p>🔗 <b>Mesa vinculada ao YouTube{yt.mesa.conta ? ` de ${yt.mesa.conta}` : ''}</b>: quem gravar aqui manda direto para esse canal, sem login. · <button type="button" onClick={desvincular} className="underline">desvincular</button></p>
-          )}
-          {yt.configurado && !yt.mesa && (
-            <div className="space-y-1">
-              <button type="button" disabled={vinculando} onClick={vincular} className="w-full rounded bg-red-700 px-2 py-1.5 font-bold text-white hover:bg-red-600 disabled:opacity-50">
-                {vinculando ? 'Vinculando…' : '🔗 Vincular meu YouTube a esta mesa'}
-              </button>
-              <p className="text-zinc-500">Para o dono do canal, uma vez só. Depois, o Mestre (ou quem gravar) manda direto para o seu canal, sem precisar do seu login no PC dele.</p>
-              {yt.conectado
-                ? <p>✅ YouTube conectado só neste PC · <button type="button" onClick={desconectarYoutube} className="underline">desconectar</button></p>
-                : <button type="button" onClick={conectar} className="rounded border border-zinc-600 px-2 py-1 text-zinc-200 hover:border-red-600">Conectar só neste PC</button>}
-            </div>
-          )}
-          {ytErro && <p className="mt-1 text-red-300">{ytErro}</p>}
-          <label className="mt-1 block">Quem vê o vídeo
-            <select value={a.privacidade || 'unlisted'} onChange={(e) => mudarAjustesGravacao({ privacidade: e.target.value })}
-              className="mt-0.5 w-full rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-xs text-zinc-100">
-              <option value="unlisted">Não listado (só quem tem o link)</option>
-              <option value="private">Privado (só você)</option>
-              <option value="public">Público</option>
-            </select>
-          </label>
-          <p className="mt-1 text-zinc-500">O vídeo vai subindo enquanto grava, na mesma qualidade. Ao parar, espere terminar o envio antes de fechar a aba.</p>
-        </div>
-      )}
-      <label className="mt-1 block rounded p-1.5">
-        <b className="block text-xs text-zinc-100">Qualidade do vídeo</b>
-        <span className="text-[11px] text-zinc-400">Menor = arquivo menor e mais leve para o PC.{estadoGravacao().estado === 'gravando' ? ' Vale na próxima gravação.' : ''}</span>
-        <select value={a.qualidade || 'normal'} onChange={(e) => mudarAjustesGravacao({ qualidade: e.target.value })}
-          className="mt-1 w-full rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs text-zinc-100">
-          {Object.entries(QUALIDADES).map(([k, q]) => <option key={k} value={k}>{q.rotulo} ({q.explica})</option>)}
-        </select>
-      </label>
-    </div>
-  );
-}
+import { onYoutube, renovarYoutube } from '../services/YouTube';
+import { abrirConfiguracoes } from '../services/AbrirConfig';
 
 /**
  * Botão de gravação do Mestre (Modo live parte 4). Aparece na barra de cima da mesa e nos
  * controles da tela de gravação; os dois mostram a mesma gravação.
  */
-export default function BotaoGravar({ engineRef, gmId, gmNome, obterLayout, jogadores = null, ehJogador = false }) {
+export default function BotaoGravar({ engineRef, gmId, gmNome, obterLayout }) {
   const [g, setG] = useState({ estado: 'parado' });
   const [menu, setMenu] = useState(false);
-  const [ajustesAbertos, setAjustesAbertos] = useState(false);
   const [ytGrav, setYtGrav] = useState({});
   useEffect(() => onYoutube(setYtGrav), []);
   const [agora, setAgora] = useState(Date.now());
@@ -152,7 +69,7 @@ export default function BotaoGravar({ engineRef, gmId, gmNome, obterLayout, joga
         </span>
       )}
       {g.estado === 'gravando' && (
-        <button type="button" onClick={pararGravacao}
+        <button type="button" onClick={() => pararGravacao()}
           title={g.modo === 'live' ? 'Gravando só a tela de gravação (pode usar a mesa normal)' : 'Gravando a tela escolhida'}
           className="flex items-center gap-1.5 rounded border border-red-600 bg-red-700 px-3 py-1.5 font-bold text-white">
           <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-white" />
@@ -167,10 +84,9 @@ export default function BotaoGravar({ engineRef, gmId, gmNome, obterLayout, joga
         </button>
       )}
       {g.estado === 'gravando' && g.modo === 'live' && (
-        <button type="button" onClick={() => setAjustesAbertos((v) => !v)} title="Ajustes da gravação (valem na hora)"
+        <button type="button" onClick={() => abrirConfiguracoes('gravacao')} title="Ajustes da gravação (valem na hora)"
           className="absolute -left-9 top-0 rounded border border-zinc-700 bg-zinc-900 px-2 py-1.5 text-zinc-300 hover:text-white">⚙️</button>
       )}
-      {ajustesAbertos && g.estado === 'gravando' && flutuar(<AjustesGravacao jogadores={jogadores} ehJogador={ehJogador} />)}
       {g.estado === 'salvando' && <span className="rounded border border-zinc-700 px-3 py-1.5 text-zinc-300">Salvando…</span>}
 
       {menu && g.estado === 'parado' && flutuar(
@@ -187,11 +103,12 @@ export default function BotaoGravar({ engineRef, gmId, gmNome, obterLayout, joga
               <span className="text-xs text-zinc-400">Grava o que você escolher (esta aba, uma janela ou a tela inteira), do jeito que estiver aparecendo.</span>
             </button>
           )}
-          <p className="mt-1 px-2 text-[11px] text-zinc-500">Primeiro você escolhe onde salvar o vídeo; ele vai sendo salvo enquanto grava.</p>
-          <AjustesGravacao jogadores={jogadores} ehJogador={ehJogador} />
+          <p className="mt-1 px-2 text-[11px] text-zinc-500">O vídeo fica guardado no navegador enquanto grava. Se a aba cair, dá para recuperar ao abrir o site de novo.</p>
+          <button type="button" onClick={() => { setMenu(false); abrirConfiguracoes('gravacao'); }}
+            className="mt-1 w-full rounded border-t border-zinc-800 p-2 text-left font-bold text-zinc-100 hover:bg-zinc-800">⚙️ Configurar a gravação</button>
         </>,
       )}
-      {g.aviso && g.estado !== 'gravando' && !menu && (
+      {g.aviso && g.estado === 'parado' && !menu && (
         <p className="absolute right-0 top-full z-50 mt-1 w-72 rounded bg-zinc-950/95 p-1.5 text-right text-[11px] text-zinc-300">{g.aviso}</p>
       )}
       {g.aviso && g.estado === 'gravando' && (

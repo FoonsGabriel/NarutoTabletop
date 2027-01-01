@@ -9,7 +9,7 @@ import { actionsForRound, freeSlots, initiativeBonus, perdaPorCondicao, rollTieb
 import { deslocamentoBlocos, movementBudget, spendMovement } from '../sistemas/shinobi/services/Movement';
 import { condicoesDe, limitesDoTurno } from '../sistemas/shinobi/data/Condicoes';
 import { isNpcInstance } from '../sistemas/shinobi/services/Npc';
-import { patchFog, patchHud } from '../services/SceneEnv';
+import { patchFog } from '../services/SceneEnv';
 import { CanvasEngine } from '../canvas/Engine.js';
 import {
   EditorAparencia as AppearanceEditor,
@@ -23,14 +23,12 @@ import { sistemaDaMesa } from '../sistemas/Sistemas';
 import DiceRollerAnimation from '../components/DiceRollerAnimation.jsx';
 import CamerasMesa from '../components/CamerasMesa.jsx';
 import TelaLive from '../components/TelaLive.jsx';
-import { definirNomeMesa, onGravacao, onAjustesGravacao } from '../services/Gravacao';
+import { definirNomeMesa, estadoGravacao, onGravacao, onAjustesGravacao, pararGravacao } from '../services/Gravacao';
 import { definirMesaYoutube } from '../services/YouTube';
 import Diagnostico, { diagnosticoLigado } from '../components/Diagnostico';
-import MedirConexao from '../components/MedirConexao.jsx';
 import { lerLayoutLive } from '../services/Live';
 import { initUndo } from '../services/Undo';
-import { getSfxVolume, isMuted, onMuteChange, setMuted, setSfxVolume } from '../services/Sfx';
-import { aplicarMusica, encerrarMusica, liberarMusica, onMusica, setMudoMusica, setVolumeMusica } from '../services/Musica';
+import { aplicarMusica, encerrarMusica, liberarMusica, onMusica, setMudoMusica } from '../services/Musica';
 import VoiceChat from '../components/VoiceChat.jsx';
 import CartaoPoder from '../components/CartaoPoder.jsx';
 
@@ -42,6 +40,9 @@ export default function Room() {
 
   const [roomData, setRoomData] = useState(null);
   // O nome da mesa aparece na abertura e na vinheta da gravação.
+  // Saiu da mesa gravando (botão Sair ou voltar do navegador): fecha e salva, em vez de gravar um mapa vazio.
+  useEffect(() => () => { if (estadoGravacao().estado === 'gravando') pararGravacao({ semVinheta: true }); }, []);
+
   useEffect(() => { definirNomeMesa(roomData?.name); }, [roomData?.name]);
   const [editingToken, setEditingToken] = useState(null);
   const [contextMenu, setContextMenu] = useState(null);
@@ -61,7 +62,6 @@ export default function Room() {
   // jogadores também passam a vê-la (cada um pode voltar à tela normal só no seu aparelho).
   const [telaLive, setTelaLive] = useState(false);
   const [liveTodos, setLiveTodos] = useState(false);
-  const [moverDireto, setMoverDireto] = useState(false); // Mestre: bonecos aparecem no destino, sem andar
   const [mapaLayout, setMapaLayout] = useState(null);    // para a lista "Ir para" dos mapas grandes
   // Arrumação da tela de gravação (Modo live parte 3): a salva na mesa + o rascunho enquanto o
   // Mestre arruma. Vale para todos e para a gravação.
@@ -91,22 +91,12 @@ export default function Room() {
   const [confirmarMov, setConfirmarMov] = useState(null); // { blocos, responder } — andar vai gastar a ação Padrão
   // Painel lateral (Chat, Dados, Ficha…): no celular começa fechado e abre por cima do mapa.
   const [panelOpen, setPanelOpen] = useState(false); // menu ☰ (Chat, Ambientação, Tokens, Regras)
-  const [pedidoMenu, setPedidoMenu] = useState(null); // barras: abrir o ☰ numa aba/quadro (Cena, Mapas, Música, Névoa…)
-  const abrirNoMenu = (secao, alvo) => { setPanelOpen(true); setPedidoMenu({ secao, alvo, n: Date.now() }); };
   const [unread, setUnread] = useState(0);              // mensagens novas com o menu fechado
   // Minha tela: esconder nomes/vida/chakra acima dos tokens só neste aparelho.
   const [hudLocal, setHudLocalState] = useState(() => {
     try { return JSON.parse(window.localStorage.getItem('vtt_hud_local') || '{}'); } catch { return {}; }
   });
   const hudLocalRef = useRef(hudLocal);
-  const alternarHudLocal = (key) => {
-    const next = { ...hudLocalRef.current, [key]: hudLocalRef.current[key] === false };
-    if (next[key]) delete next[key];
-    hudLocalRef.current = next;
-    setHudLocalState(next);
-    try { window.localStorage.setItem('vtt_hud_local', JSON.stringify(next)); } catch { /* sem localStorage */ }
-    engineRef.current?.setHudLocal(next);
-  };
   const [dangerZone, setDangerZone] = useState(false);
   const [slowHint, setSlowHint] = useState(null); // FPS baixo: sugere o modo leve
   const [lowPower, setLowPower] = useState(() => {
@@ -117,6 +107,11 @@ export default function Room() {
     const mudou = (e) => {
       const d = e.detail || {};
       if ('modoLeve' in d) { setLowPower(d.modoLeve); engineRef.current?.setLowPower(d.modoLeve); }
+      if (d.hudMesa) { // opção da mesa que eu (Mestre) acabei de mudar
+        setRoomData((r) => (r ? { ...r, hud_settings: d.hudMesa } : r));
+        engineRef.current?.setHud(d.hudMesa);
+      }
+      if ('strict' in d) setCombatState((c) => ({ ...c, strict: d.strict }));
       if (d.hudLocal) { hudLocalRef.current = d.hudLocal; setHudLocalState(d.hudLocal); engineRef.current?.setHudLocal(d.hudLocal); }
     };
     window.addEventListener('vtt:config', mudou);
@@ -155,7 +150,6 @@ export default function Room() {
         setCombatState({ active: sala.combat_active, turn: sala.combat_turn, round: sala.combat_round || 0, strict: sala.combat_strict ?? true });
         if (mudou('hud_settings')) engineRef.current?.setHud(sala.hud_settings); // Mestre mudou a visibilidade do HUD
         if (mudou('hud_settings')) setLiveTodos(Boolean(sala.hud_settings?.live_todos)); // Mestre mostrou/tirou a tela de gravação
-        if (mudou('hud_settings')) setMoverDireto(Boolean(sala.hud_settings?.mover_direto));
         if (mudou('hud_settings')) setRoomData((r) => (r ? { ...r, hud_settings: sala.hud_settings } : r)); // ex.: Mestre liberou os jogadores gravarem
         if (mudou('hud_settings')) setLayoutSalvo(lerLayoutLive(sala.hud_settings?.live_layout)); // Mestre arrumou a tela de gravação
         if (mudou('scene_env')) {
@@ -198,7 +192,6 @@ export default function Room() {
         if (active && data) setCombatState({ active: data.combat_active, turn: data.combat_turn, round: data.combat_round || 0, strict: data.combat_strict ?? true });
         if (active) aplicarMusica(data?.scene_env?.musica); // entrou na sala: já cai na música certa
         if (active) setLiveTodos(Boolean(data?.hud_settings?.live_todos));
-        if (active) setMoverDireto(Boolean(data?.hud_settings?.mover_direto));
         if (active) setMapaLayout(data?.map_layout || null);
         if (active) setLayoutSalvo(lerLayoutLive(data?.hud_settings?.live_layout));
       });
@@ -979,13 +972,15 @@ export default function Room() {
           unread={unread}
           panelOpen={panelOpen}
           onToggleMenu={() => setPanelOpen((open) => !open)}
-          onAbrirNoMenu={abrirNoMenu}
           obterLayoutLive={obterLayoutLive}
           liveTodos={liveTodos}
           saiuDaLive={saiuDaLive}
           onAbrirLive={() => setTelaLive(true)}
           onVerLive={() => setSaiuDaLive(false)}
-          onSair={() => navigate(`/lobby/${sistemaDaMesa(roomData)}`)}
+          onSair={() => {
+            if (estadoGravacao().estado === 'gravando' && !window.confirm('Você está gravando. Sair da mesa para a gravação e salva o vídeo. Sair?')) return;
+            navigate(`/lobby/${sistemaDaMesa(roomData)}`);
+          }}
         />
       </div>
 
@@ -1065,46 +1060,14 @@ export default function Room() {
           <BarraFerramentas
             engineRef={engineRef}
             isGM={isGM}
-            onAbrirNoMenu={abrirNoMenu}
-            avisosMesa={`${dangerZone ? '☠️' : ''}${lowPower ? '⚡' : ''}`}
+            perigo={dangerZone}
+            onPerigo={() => { const next = !dangerZone; setDangerZone(next); engineRef.current?.setDangerZone(next); }}
+            lugares={Array.isArray(mapaLayout?.lugares) ? mapaLayout.lugares : []}
+            onIrPara={(lugar) => {
+              const escala = Number(mapaLayout.scale) > 0 ? Number(mapaLayout.scale) : 1;
+              engineRef.current?.centerOn(lugar.x * escala, lugar.y * escala);
+            }}
             extra={<MusicToggle />}
-            painelMesa={(
-              <div className="flex flex-col items-start gap-1 rounded-lg border border-zinc-700 bg-zinc-950/90 p-1.5 shadow-xl">
-                <button
-                  type="button"
-                  onClick={() => { const next = !dangerZone; setDangerZone(next); engineRef.current?.setDangerZone(next); }}
-                  title="Mostra onde os inimigos conseguem atacar no próximo turno (andar + atacar). Vermelho: corpo a corpo. Laranja: à distância."
-                  className={`rounded border px-2 py-1 text-[11px] font-bold ${dangerZone ? 'border-red-600 bg-red-950/70 text-red-200' : 'border-zinc-700 bg-zinc-900/70 text-zinc-400 hover:text-white'}`}
-                >
-                  ☠️<span className="hidden sm:inline"> Zona de perigo:</span><span className="sm:hidden"> Perigo</span> {dangerZone ? 'ligada' : 'desligada'}
-                </button>
-                {Array.isArray(mapaLayout?.lugares) && mapaLayout.lugares.length > 0 && (
-                  <select value="" onChange={(e) => {
-                    const lugar = mapaLayout.lugares[Number(e.target.value)];
-                    const escala = Number(mapaLayout.scale) > 0 ? Number(mapaLayout.scale) : 1;
-                    if (lugar) engineRef.current?.centerOn(lugar.x * escala, lugar.y * escala);
-                  }}
-                    title="Leva a câmera até um lugar do mapa (só na sua tela)"
-                    className="rounded border border-zinc-700 bg-zinc-900/90 px-2 py-1 text-[11px] font-bold text-zinc-200">
-                    <option value="">📍 Ir para…</option>
-                    {mapaLayout.lugares.map((l, i) => <option key={l.nome} value={i}>{l.nome}</option>)}
-                  </select>
-                )}
-                {isGM && (
-                  <button type="button" onClick={async () => {
-                    const next = !moverDireto;
-                    setMoverDireto(next);
-                    const { error } = await patchHud(id, () => ({ mover_direto: next }));
-                    if (error) { setMoverDireto(!next); alert('Não deu para mudar: ' + error.message); }
-                  }}
-                    title="Ligado: ao soltar o boneco ele aparece direto no destino (para todos), sem andar bloco a bloco"
-                    className={`rounded border px-2 py-1 text-[11px] font-bold ${moverDireto ? 'border-emerald-600 bg-emerald-950/70 text-emerald-200' : 'border-zinc-700 bg-zinc-900/70 text-zinc-400 hover:text-white'}`}>
-                    ⏩<span className="hidden sm:inline"> Mover direto:</span><span className="sm:hidden"> Direto</span> {moverDireto ? 'ligado' : 'desligado'}
-                  </button>
-                )}
-                <MedirConexao roomId={id} />
-              </div>
-            )}
           />
           <VoiceChat roomId={id} playerId={playerId} playerName={playerName} isGM={isGM} />
           <CamerasMesa isGM={isGM} />
@@ -1119,7 +1082,6 @@ export default function Room() {
             menuOpen={panelOpen}
             onCloseMenu={() => setPanelOpen(false)}
             onUnreadChange={setUnread}
-            pedido={pedidoMenu}
           />
           </div>
         </div>
@@ -1331,68 +1293,19 @@ export default function Room() {
 }
 
 
-/** Liga/desliga os sons de combate (vale só neste aparelho). */
-function SoundToggle() {
-  const [muted, setMutedState] = useState(isMuted());
-  const [volume, setVolume] = useState(getSfxVolume());
-  const [aberto, setAberto] = useState(false);
-  useEffect(() => onMuteChange((m) => { setMutedState(m); setVolume(getSfxVolume()); }), []);
-  return (
-    <div className="flex items-center gap-1">
-      <button
-        type="button"
-        onClick={() => setAberto(!aberto)}
-        title="Sons de golpes e jutsus (só neste aparelho)"
-        className={`rounded border px-2 py-1 text-[11px] font-bold ${muted ? 'border-zinc-700 bg-zinc-900/70 text-zinc-500' : 'border-sky-700 bg-sky-950/60 text-sky-200'}`}
-      >
-        {muted ? '🔇' : '🔊'}<span className="hidden sm:inline"> Som:</span> {muted ? 'mudo' : `${Math.round(volume * 100)}%`}
-      </button>
-      {aberto && (
-        <div className="flex items-center gap-2 rounded border border-zinc-700 bg-zinc-900/90 px-2 py-1">
-          <button type="button" onClick={() => setMuted(!muted)} className="text-sm" title={muted ? 'Ligar os efeitos' : 'Silenciar os efeitos'}>{muted ? '🔇' : '🔊'}</button>
-          <input type="range" min="0" max="1" step="0.05" value={volume} onChange={(e) => setSfxVolume(e.target.value)} className="w-24 accent-sky-500" aria-label="Volume dos efeitos" />
-        </div>
-      )}
-    </div>
-  );
-}
-
-/** 🎵 Música da mesa: mostra o que toca; cada um ajusta o próprio volume. */
+/** 🎵 Mostra a música que toca; um toque silencia ou liga. O volume fica em ⚙️ Configurações › Som. */
 function MusicToggle() {
   const [estado, setEstado] = useState(null);
-  const [aberto, setAberto] = useState(false);
   useEffect(() => onMusica(setEstado), []);
   if (!estado?.tocando) return null;
-
-  const fmt = (s) => {
-    if (!Number.isFinite(s) || s < 0) return '00:00';
-    return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
-  };
-
   return (
-    <div className="flex flex-col items-start gap-1">
-      {aberto && (
-        <div className="flex flex-col gap-1.5 rounded border border-zinc-700 bg-zinc-900/95 p-2 shadow-lg text-xs">
-          <div className="flex items-center justify-between gap-2 text-[10px] text-zinc-400">
-            <span className="truncate max-w-[9rem] font-bold text-orange-200">{estado.nome}</span>
-            <span>{fmt(estado.currentTime)} / {fmt(estado.duration)}</span>
-          </div>
-          <div className="flex items-center gap-2">
-            <button type="button" onClick={() => setMudoMusica(!estado.mudo)} className="text-sm" title={estado.mudo ? 'Ligar a música' : 'Silenciar a música'}>{estado.mudo ? '🔇' : '🔊'}</button>
-            <input type="range" min="0" max="1" step="0.05" value={estado.volume} onChange={(e) => setVolumeMusica(e.target.value)} className="w-24 accent-orange-500" aria-label="Volume da música" />
-            <span className="w-7 text-right text-[10px] text-zinc-400">{estado.mudo ? '0%' : `${Math.round(estado.volume * 100)}%`}</span>
-          </div>
-        </div>
-      )}
-      <button
-        type="button"
-        onClick={() => (estado.bloqueado ? liberarMusica() : setAberto(!aberto))}
-        title="Música da mesa (volume só neste aparelho)"
-        className={`max-w-[11rem] truncate rounded border px-2 py-1 text-[11px] font-bold ${estado.bloqueado ? 'animate-pulse border-orange-500 bg-orange-950/80 text-orange-100' : estado.mudo ? 'border-zinc-700 bg-zinc-900/70 text-zinc-500' : 'border-orange-700 bg-orange-950/60 text-orange-200'}`}
-      >
-        {estado.bloqueado ? '🎵 Toque para ouvir' : `🎵 ${estado.mudo ? 'mudo' : `${Math.round(estado.volume * 100)}%`} · ${estado.nome}`}
-      </button>
-    </div>
+    <button
+      type="button"
+      onClick={() => (estado.bloqueado ? liberarMusica() : setMudoMusica(!estado.mudo))}
+      title={estado.mudo ? `Ligar a música: ${estado.nome}` : `Silenciar a música: ${estado.nome}`}
+      className={`max-w-[11rem] truncate rounded border px-2 py-1 text-[11px] font-bold ${estado.bloqueado ? 'animate-pulse border-orange-500 bg-orange-950/80 text-orange-100' : estado.mudo ? 'border-zinc-700 bg-zinc-900/70 text-zinc-500' : 'border-orange-700 bg-orange-950/60 text-orange-200'}`}
+    >
+      {estado.bloqueado ? '🎵 Toque para ouvir' : `${estado.mudo ? '🔇' : '🎵'} ${estado.nome}`}
+    </button>
   );
 }
-

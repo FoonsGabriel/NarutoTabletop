@@ -8,8 +8,7 @@ import {
   itensLiberaveis,
 } from '../sistemas/shinobi/Index.js'; // porta de entrada do sistema
 import { supabase } from '../services/supabase/client';
-import { patchHud } from '../services/SceneEnv';
-import { uid } from '../services/Uid';
+import { abrirConfiguracoes } from '../services/AbrirConfig';
 import ProtecaoErro from './ProtecaoErro.jsx';
 import { buildRollRow, formatFormula, rollDice } from '../services/Rolls';
 import DiceHistory from './DiceHistory.jsx';
@@ -29,35 +28,17 @@ const DICE_OPTIONS = [4, 6, 8, 10, 12, 20, 100];
 
 /**
  * Painéis da sala:
- *  - Menu ☰ (gaveta à esquerda): Chat, Guia e Regras; o Mestre também tem Ambientação, Tokens, Prêmios e
- *    Pedidos de ficha. Embaixo: Fichas, Câmera/fone/microfone e Chatbot (PLANEJAMENTO-IA seção 10).
+ *  - Menu ☰ (gaveta à esquerda): lista de painéis, um por linha (GRUPOS_MENU). Configurar fica no ⚙️.
  *  - Botões flutuantes no canto do mapa: 📋 Ficha, ⚔️ Combate e 🎲 Dados, cada um abre uma janela.
  * Tudo continua montado quando fechado, para o chat e a ficha não perderem o que estava aberto.
  */
 export default function Sidebar({
   roomId, playerId, playerName, isGM = false, onTriggerRoll,
-  menuOpen = false, onCloseMenu, onUnreadChange, pedido = null,
+  menuOpen = false, onCloseMenu, onUnreadChange,
 }) {
-  const [section, setSection] = useState('chat');
-  const [abertas, setAbertas] = useState({}); // painel do Mestre: quais quadros estão abertos
+  const [section, setSection] = useState(null); // null = a lista do menu; senão, o painel aberto
   const [abaFicha, setAbaFicha] = useState(null); // { aba, n }: abrir a ficha numa aba (Jutsus = Poderes)
 
-  // Botões da barra do topo (Cena, Mapas, Música): abrem o menu já na aba e no quadro certos.
-  useEffect(() => {
-    if (!pedido) return undefined;
-    const secao = ['ambiente', 'tokens'].includes(pedido.secao) ? 'mestre' : pedido.secao;
-    setSection(secao);
-    if (!pedido.alvo) return undefined;
-    if (secao === 'mestre') setAbertas((atual) => ({ ...atual, [pedido.alvo]: true }));
-    const t = setTimeout(() => {
-      const el = document.getElementById(`vtt-${pedido.alvo}`);
-      if (!el) return;
-      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      el.classList.add('ring-2', 'ring-red-600');
-      setTimeout(() => el.classList.remove('ring-2', 'ring-red-600'), 1200);
-    }, 60);
-    return () => clearTimeout(t);
-  }, [pedido]);
   const [openWindow, setOpenWindow] = useState(null); // 'ficha' | 'combate' | 'dados' | null
   const activeTab = menuOpen && section === 'chat' ? 'chat' : null; // para rolar o chat ao abrir
 
@@ -252,34 +233,46 @@ export default function Sidebar({
 
   const liberaveis = useMemo(() => (isGM ? itensLiberaveis() : []), [isGM]);
 
-  const sections = [
-    { id: 'chat', icon: '💬', label: 'Chat' },
-    ...(isGM ? [{ id: 'mestre', icon: '🎴', label: 'Mestre' }, { id: 'recompensas', icon: '🎁', label: 'Prêmios' }] : []),
-    { id: 'regras', icon: '📜', label: 'Regras' },
-    { id: 'guia', icon: '📚', label: 'Guia' },
-    ...(isGM ? [{ id: 'pedidos', icon: '📨', label: 'Pedidos', badge: pedidosFicha.pedidos.length }] : []),
-  ];
+  const grupos = GRUPOS_MENU.filter((g) => isGM || !g.mestre);
+  const aberto = grupos.flatMap((g) => g.itens).find((i) => i.id === section) || null;
+  const avisos = { chat: unread, pedidos: pendentesFicha };
 
   return (
     <>
       {/* ================= MENU ☰ (gaveta) ================= */}
       {menuOpen && <div className="absolute inset-0 z-20 bg-black/40 md:hidden" onClick={onCloseMenu} />}
       <aside className={`absolute inset-y-0 left-0 z-30 flex w-full max-w-[22rem] flex-col border-r border-zinc-800 bg-zinc-900 text-zinc-100 shadow-2xl ${menuOpen ? '' : 'hidden'}`}>
-        <div className="flex items-stretch overflow-x-auto border-b border-zinc-800">
-          {sections.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setSection(item.id)}
-              className={`relative flex min-w-[2.9rem] flex-1 flex-col items-center gap-0.5 py-2 text-[10px] font-bold transition-colors ${section === item.id ? 'border-b-2 border-red-500 bg-zinc-800 text-red-400' : 'text-zinc-400 hover:text-white'}`}
-            >
-              <span className="text-base leading-none">{item.icon}</span>
-              {item.badge > 0 && <span className="absolute right-1 top-1 min-w-[1rem] rounded-full bg-red-600 px-1 text-[9px] leading-4 text-white">{item.badge}</span>}
-              {item.label}
-            </button>
-          ))}
-          <button type="button" onClick={onCloseMenu} className="px-3 text-zinc-500 hover:text-white" title="Fechar o menu">✕</button>
+        {/* Na lista, cada linha é uma coisa só; aberta, ela ocupa o menu inteiro. Fechar e abrir o ☰ volta onde estava. */}
+        <div className="flex h-12 shrink-0 items-center gap-2 border-b border-zinc-800 px-2">
+          {aberto
+            ? <button type="button" onClick={() => setSection(null)} className="rounded px-2 py-1.5 text-sm font-bold text-zinc-300 hover:bg-zinc-800 hover:text-white">◀ Menu</button>
+            : null}
+          <p className="titulo-shinobi min-w-0 flex-1 truncate px-1 text-lg">{aberto ? `${aberto.icone} ${aberto.nome}` : 'Menu'}</p>
+          <button type="button" onClick={onCloseMenu} className="px-3 py-1.5 text-zinc-500 hover:text-white" aria-label="Fechar o menu" title="Fechar o menu">✕</button>
         </div>
+
+        {!aberto && (
+          <nav aria-label="Menu" className="flex-1 overflow-y-auto p-2">
+            {grupos.map((g) => (
+              <div key={g.titulo} className="mb-2">
+                <p className="px-2 pb-1 pt-1 text-[11px] font-bold text-zinc-500">{g.titulo}</p>
+                {g.itens.map((i) => (
+                  <button key={i.id} type="button" onClick={() => setSection(i.id)} title={i.dica}
+                    className="flex w-full items-center gap-3 rounded px-2 py-1.5 text-left text-sm font-bold text-zinc-200 hover:bg-zinc-800 hover:text-white">
+                    <span className="w-6 text-center text-lg leading-none" aria-hidden="true">{i.icone}</span>
+                    <span className="flex-1">{i.nome}</span>
+                    {avisos[i.id] > 0 && <span className="min-w-[1.25rem] rounded-full bg-red-600 px-1 text-center text-[11px] leading-5 text-white">{avisos[i.id]}</span>}
+                    <span className="text-zinc-500" aria-hidden="true">›</span>
+                  </button>
+                ))}
+              </div>
+            ))}
+            <button type="button" onClick={() => { onCloseMenu?.(); abrirConfiguracoes('som'); }}
+              className="flex w-full items-center gap-3 border-t border-zinc-800 px-2 py-3 text-left text-sm font-bold text-zinc-200 hover:bg-zinc-800">
+              <span className="w-6 text-center text-lg leading-none" aria-hidden="true">⚙️</span>Configurações
+            </button>
+          </nav>
+        )}
 
         {/* ---------- Chat ---------- */}
         {section === 'chat' && (
@@ -323,36 +316,17 @@ export default function Sidebar({
           </div>
         )}
 
-        {/* ---------- Painel do Mestre (M5): tudo num lugar só, com títulos ---------- */}
-        {section === 'mestre' && isGM && (
-          <div className="flex-1 space-y-2 overflow-y-auto p-3">
-            {SECOES_MESTRE.map((secao) => (
-              <div key={secao.id} id={`vtt-${secao.id}`} className="scroll-mt-2 overflow-hidden rounded-lg border border-zinc-800 bg-zinc-950">
-                <button
-                  type="button"
-                  onClick={() => setAbertas((atual) => ({ ...atual, [secao.id]: !atual[secao.id] }))}
-                  className={`flex w-full items-center gap-3 px-3 py-2.5 text-left transition-colors ${abertas[secao.id] ? 'bg-zinc-800' : 'hover:bg-zinc-900'}`}
-                >
-                  <span className="text-xl leading-none">{secao.icone}</span>
-                  <span className="min-w-0 flex-1">
-                    <span className="titulo-shinobi block text-base leading-tight text-zinc-50">{secao.titulo}</span>
-                    <span className="block truncate text-[11px] text-zinc-500">{secao.dica}</span>
-                  </span>
-                  <span className="text-xs text-zinc-500">{abertas[secao.id] ? '▲' : '▼'}</span>
-                </button>
-                {abertas[secao.id] && (
-                  <div className="border-t border-zinc-800 p-2">
-                    {secao.id === 'mapas' && <MapLibrary roomId={roomId} />}
-                    {secao.id === 'cena' && <ScenePanel roomId={roomId} parts={['env', 'lights', 'terrain', 'map']} />}
-                    {secao.id === 'nevoa' && <FogPanel roomId={roomId} />}
-                    {secao.id === 'musica' && <MusicPanel roomId={roomId} />}
-                    {secao.id === 'npcs' && <div className="flex h-[32rem] flex-col overflow-hidden rounded-md"><NpcPanel roomId={roomId} playerId={playerId} playerName={playerName} onRoll={performRoll} /></div>}
-                    {secao.id === 'itens' && <ScenePanel roomId={roomId} parts={['props']} />}
-                    {secao.id === 'cenas' && <ScenesPanel roomId={roomId} />}
-                  </div>
-                )}
-              </div>
-            ))}
+        {/* ---------- Painéis do Mestre: um por vez ---------- */}
+        {isGM && aberto?.painel && (
+          <div key={section} className={`min-h-0 flex-1 p-3 ${section === 'npcs' ? 'flex flex-col overflow-hidden' : 'overflow-y-auto'}`}>
+            {section === 'mapas' && <div className="space-y-3"><MapLibrary roomId={roomId} /><ScenePanel roomId={roomId} parts={['map']} /></div>}
+            {section === 'clima' && <ScenePanel roomId={roomId} parts={['env']} />}
+            {section === 'luzes' && <ScenePanel roomId={roomId} parts={['lights', 'terrain']} />}
+            {section === 'nevoa' && <FogPanel roomId={roomId} />}
+            {section === 'musica' && <MusicPanel roomId={roomId} />}
+            {section === 'npcs' && <NpcPanel roomId={roomId} playerId={playerId} playerName={playerName} onRoll={performRoll} />}
+            {section === 'itens' && <ScenePanel roomId={roomId} parts={['props']} />}
+            {section === 'cenas' && <ScenesPanel roomId={roomId} />}
           </div>
         )}
 
@@ -365,9 +339,6 @@ export default function Sidebar({
         {section === 'regras' && (
           <div className="flex-1 space-y-3 overflow-y-auto p-3">
             <RegrasMesaPanel roomId={roomId} isGM={isGM} playerId={playerId} liberaveis={liberaveis} />
-            <p className="pt-1 text-[10px] font-bold uppercase tracking-wider text-zinc-500">Como a mesa funciona</p>
-            <RulesPanel roomId={roomId} isGM={isGM} />
-            {isGM && <ScenePanel roomId={roomId} parts={['hud']} />}
           </div>
         )}
 
@@ -490,79 +461,6 @@ function FloatWindow({ abas, open, onClose, children }) {
   );
 }
 
-/** Regras da mesa: o Mestre liga/desliga; os jogadores veem o que está valendo. */
-function RulesPanel({ roomId, isGM }) {
-  const [rules, setRules] = useState(null);
-
-  useEffect(() => {
-    let active = true;
-    const read = (room) => ({ strict: room?.combat_strict ?? true, defenderChoice: room?.hud_settings?.defender_choice !== false, hud: room?.hud_settings || {} });
-    supabase.from('rooms').select('combat_strict, hud_settings').eq('id', roomId).single()
-      .then(({ data }) => { if (active) setRules(read(data)); });
-    const channel = supabase.channel(`rules_${roomId}_${uid()}`)
-      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'rooms', filter: `id=eq.${roomId}` }, (payload) => setRules((atual) => (payload.new?.hud_settings == null ? { ...read(payload.new), defenderChoice: atual?.defenderChoice ?? true, hud: atual?.hud || {} } : read(payload.new))))
-      .subscribe();
-    return () => { active = false; supabase.removeChannel(channel); };
-  }, [roomId]);
-
-  if (!rules) return <p className="text-xs text-zinc-500">Carregando regras…</p>;
-
-  const toggleStrict = async () => {
-    setRules({ ...rules, strict: !rules.strict });
-    const { error } = await supabase.from('rooms').update({ combat_strict: !rules.strict }).eq('id', roomId);
-    if (error) alert('Erro ao salvar: ' + error.message);
-  };
-
-  const toggleDefenderChoice = async () => {
-    const { error } = await patchHud(roomId, () => ({ defender_choice: !rules.defenderChoice }));
-    if (error) alert('Erro ao salvar: ' + error.message);
-    else setRules((r) => ({ ...r, defenderChoice: !rules.defenderChoice }));
-  };
-
-  const Row = ({ title, value, on, onToggle, hint }) => (
-    <div className="rounded-lg border border-zinc-800 bg-zinc-950 p-3">
-      <div className="flex items-center justify-between gap-2">
-        <p className="text-sm font-bold">{title}</p>
-        {isGM ? (
-          <button type="button" onClick={onToggle} className={`rounded border px-2 py-1 text-[11px] font-bold ${on ? 'border-emerald-700 bg-emerald-950/50 text-emerald-200' : 'border-violet-800 bg-violet-950/40 text-violet-200'}`}>{value}</button>
-        ) : (
-          <span className={`rounded px-2 py-1 text-[11px] font-bold ${on ? 'bg-emerald-950/50 text-emerald-200' : 'bg-violet-950/40 text-violet-200'}`}>{value}</span>
-        )}
-      </div>
-      <p className="mt-1 text-[11px] text-zinc-500">{hint}</p>
-    </div>
-  );
-
-  return (
-    <div className="space-y-2">
-      <Row
-        title="Ações e movimento"
-        value={rules.strict ? '📖 Regras do livro' : '🎭 Narrativo'}
-        on={rules.strict}
-        onToggle={toggleStrict}
-        hint={rules.strict ? 'Cada um age só no próprio turno e dentro das ações e do deslocamento (págs. 255 e 262).' : 'Tudo liberado: o sistema mostra e registra, mas não trava nada.'}
-      />
-      <Row
-        title="Defesa contra ataques"
-        value={rules.defenderChoice ? '🛡️ Defensor escolhe' : '⚔️ Atacante escolhe'}
-        on={rules.defenderChoice}
-        onToggle={toggleDefenderChoice}
-        hint={rules.defenderChoice ? 'Quem controla o alvo escolhe Esquiva, Bloquear ou Antecipar (jogador pelo personagem dele, Mestre pelos NPCs). Sem resposta em 30 s, entra a melhor defesa.' : 'Quem ataca escolhe a defesa do alvo na previsão (mais rápido).'}
-      />
-      <div className="rounded-lg border border-zinc-800 bg-zinc-950 p-3 text-[11px] text-zinc-400">
-        <p className="mb-1 text-sm font-bold text-zinc-200">Escala do mapa</p>
-        1 bloco = 2 m · a diagonal também conta 1 bloco.
-      </div>
-      {!isGM && (
-        <div className="rounded-lg border border-zinc-800 bg-zinc-950 p-3 text-[11px] text-zinc-400">
-          <p className="mb-1 text-sm font-bold text-zinc-200">Acima dos tokens você vê</p>
-          {['show_names', 'show_hp', 'show_chakra'].filter((k) => rules.hud[k] ?? (k !== 'show_chakra')).map((k) => ({ show_names: 'Nomes', show_hp: 'Vitalidade', show_chakra: 'Chakra' }[k])).join(' · ') || 'Nada'}
-        </div>
-      )}
-    </div>
-  );
-}
-
 /** Abas do painel da direita (Canva: Ficha · Jutsus · Combate…). Jutsus abre a ficha em Poderes. */
 const ABAS_DIREITA = [
   { id: 'ficha', icon: '📋', label: 'Ficha', dica: 'Ficha do personagem' },
@@ -591,13 +489,27 @@ function AbasJanela({ ativa, onAbrir }) {
   );
 }
 
-/** Painel do Mestre: os quadros, na ordem de uso, com título e uma linha de ajuda. */
-const SECOES_MESTRE = [
-  { id: 'mapas', icone: '🗺️', titulo: 'Mapas', dica: 'Trocar, subir e montar mapas' },
-  { id: 'cena', icone: '🏯', titulo: 'Cenário', dica: 'Clima, horário, luzes e terreno' },
-  { id: 'nevoa', icone: '🌫️', titulo: 'Névoa', dica: 'Revelar e cobrir partes do mapa' },
-  { id: 'npcs', icone: '👤', titulo: 'NPCs', dica: 'Bestiário: inimigos e personagens do Mestre' },
-  { id: 'itens', icone: '🌳', titulo: 'Itens de cenário', dica: 'Árvores, fogueiras e conjuntos prontos' },
-  { id: 'musica', icone: '🎵', titulo: 'Música', dica: 'Trilha da mesa (toca para todos)' },
-  { id: 'cenas', icone: '🎬', titulo: 'Cenas salvas', dica: 'Guardar e carregar o mapa montado' },
+/** Menu ☰: um item = uma coisa. Os do Mestre seguem a ordem da sessão. `painel` = abre um painel do Mestre. */
+const GRUPOS_MENU = [
+  { titulo: 'Mesa', itens: [
+    { id: 'chat', icone: '💬', nome: 'Chat' },
+    { id: 'regras', icone: '📜', nome: 'Regras da casa', dica: 'O que o Mestre mudou em relação ao livro' },
+    { id: 'guia', icone: '📚', nome: 'Guia', dica: 'Resumo das regras do livro' },
+  ] },
+  { titulo: 'Preparar', mestre: true, itens: [
+    { id: 'mapas', icone: '🗺️', nome: 'Mapas', dica: 'Trocar, subir e montar mapas', painel: true },
+    { id: 'npcs', icone: '👤', nome: 'NPCs', dica: 'Inimigos e personagens do Mestre', painel: true },
+    { id: 'itens', icone: '🌳', nome: 'Itens de cenário', dica: 'Árvores, fogueiras e conjuntos prontos', painel: true },
+    { id: 'luzes', icone: '💡', nome: 'Luzes e terreno', painel: true },
+    { id: 'cenas', icone: '📦', nome: 'Mapas montados', dica: 'Guardar e carregar o mapa com tudo que está nele', painel: true },
+  ] },
+  { titulo: 'Durante o jogo', mestre: true, itens: [
+    { id: 'clima', icone: '🌦️', nome: 'Clima e horário', painel: true },
+    { id: 'nevoa', icone: '🌫️', nome: 'Névoa', dica: 'Revelar e cobrir partes do mapa', painel: true },
+    { id: 'musica', icone: '🎵', nome: 'Música', dica: 'Toca para todos', painel: true },
+    { id: 'pedidos', icone: '📨', nome: 'Pedidos de ficha' },
+  ] },
+  { titulo: 'Depois', mestre: true, itens: [
+    { id: 'recompensas', icone: '🎁', nome: 'Prêmios' },
+  ] },
 ];

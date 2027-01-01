@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { supabase } from '../services/supabase/client';
 import { voiceCall } from '../services/VoiceCall';
+import { Linha } from './ConfigPecas';
 
 /**
  * 📶 Medir conexão (ideia guardada em 19/11, feita em 21/11): mede o atraso REAL deste aparelho.
@@ -71,22 +72,22 @@ export default function MedirConexao({ roomId }) {
 
   const r = estado.r;
   return (
-    <div className="flex flex-col gap-1">
-      <button type="button" onClick={medir} disabled={estado.medindo}
-        title="Mede o atraso real da sua internet até o site, o tempo real e a chamada de voz (não grava nada)"
-        className="rounded border border-zinc-700 bg-zinc-900/70 px-2 py-1 text-left text-[11px] font-bold text-zinc-300 hover:text-white disabled:opacity-60">
-        📶 {estado.medindo ? 'Medindo…' : 'Medir conexão'}
-      </button>
+    <>
+      <Linha titulo="Testar a conexão" explica="Verde: ótimo. Amarelo: dá para jogar. Vermelho: lento.">
+        <button type="button" onClick={medir} disabled={estado.medindo}
+          className="rounded border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-bold text-zinc-100 hover:border-red-600 disabled:opacity-60">
+          {estado.medindo ? 'Medindo…' : '📶 Medir'}
+        </button>
+      </Linha>
       {r && (
-        <div className="rounded border border-zinc-800 bg-zinc-950/80 px-2 py-1 text-[11px] leading-5 text-zinc-300">
-          <p>Banco (mover, salvar): <b className={cor(r.banco)}>{texto(r.banco)}</b></p>
-          <p>Tempo real (avisos): <b className={cor(r.tempoReal)}>{texto(r.tempoReal)}</b></p>
+        <>
+          <Linha titulo="Mover e salvar"><b className={cor(r.banco)}>{texto(r.banco)}</b></Linha>
+          <Linha titulo="Avisos ao vivo"><b className={cor(r.tempoReal)}>{texto(r.tempoReal)}</b></Linha>
           {r.voz.length > 0
-            ? r.voz.map((v) => <p key={v.nome}>Voz até {v.nome}: <b className={cor(v.ms)}>{texto(v.ms)}</b></p>)
-            : <p className="text-zinc-500">Voz: entre na chamada para medir.</p>}
-          <p className="text-[10px] text-zinc-500">Verde: ótimo · amarelo: dá para jogar · vermelho: lento</p>
-        </div>
+            ? r.voz.map((v) => <Linha key={v.nome} titulo={`Voz até ${v.nome}`}><b className={cor(v.ms)}>{texto(v.ms)}</b></Linha>)
+            : <Linha titulo="Voz" explica="Entre na chamada para medir." />}
+        </>
       )}
-    </div>
+    </>
   );
 }

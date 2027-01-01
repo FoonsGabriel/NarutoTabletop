@@ -1,19 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { lerAparelhos, salvarAparelhos, voiceCall } from '../services/VoiceCall';
+import { Linha, Lista, Volume } from './ConfigPecas';
 
 /**
- * Configurar câmera, fone e microfone (seção 14): escolher os aparelhos e testar
- * se o site está pegando os certos — ver a câmera, ver o microfone mexer e tocar um som no fone.
- * Fica tudo só neste aparelho. Nada roda depois de fechar.
+ * Abas 🎙️ Voz e 📷 Vídeo das ⚙️ Configurações: escolher os aparelhos e testar.
+ * tipo = 'voz' (microfone e fone) ou 'video' (câmera): cada aba só liga o aparelho dela.
+ * A escolha vale na hora e fica só neste aparelho. Nenhum teste continua depois de fechar.
  */
-export default function AparelhosPanel({ onClose }) {
+export default function AparelhosPanel({ tipo }) {
+  const voz = tipo === 'voz';
   const [lista, setLista] = useState({ mic: [], fone: [], camera: [] });
   const [escolha, setEscolha] = useState(() => ({ mic: '', fone: '', camera: '', ...lerAparelhos() }));
   const [ganhoMic, setGanhoMic] = useState(() => Number(lerAparelhos().ganhoMic) || 1);
   const [nivel, setNivel] = useState(0);
   const [erro, setErro] = useState('');
-  const [salvo, setSalvo] = useState(false);
   const videoRef = useRef(null);
   const testes = useRef({ mic: null, cam: null, ctx: null, raf: 0 });
   const podeEscolherFone = typeof HTMLMediaElement !== 'undefined' && 'setSinkId' in HTMLMediaElement.prototype;
@@ -26,27 +26,24 @@ export default function AparelhosPanel({ onClose }) {
         const md = navigator.mediaDevices;
         if (!md?.enumerateDevices) throw new Error('Este navegador não deixa escolher aparelhos (precisa de HTTPS).');
         let s = null;
-        try { s = await md.getUserMedia({ audio: true, video: true }); } catch {
-          try { s = await md.getUserMedia({ audio: true }); } catch { /* sem permissão: lista sem nomes */ }
+        try { s = await md.getUserMedia(voz ? { audio: true } : { video: true }); } catch {
+          if (ativo) setErro(voz ? 'Sem acesso ao microfone. Libere no cadeado ao lado do endereço do site.' : 'Sem acesso à câmera. Libere no cadeado ao lado do endereço do site.');
         }
         s?.getTracks().forEach((t) => t.stop());
         const todos = await md.enumerateDevices();
         if (!ativo) return;
-        const nome = (d, i, tipo) => d.label || `${tipo} ${i + 1}`;
-        setLista({
-          mic: todos.filter((d) => d.kind === 'audioinput').map((d, i) => ({ id: d.deviceId, nome: nome(d, i, 'Microfone') })),
-          fone: todos.filter((d) => d.kind === 'audiooutput').map((d, i) => ({ id: d.deviceId, nome: nome(d, i, 'Saída') })),
-          camera: todos.filter((d) => d.kind === 'videoinput').map((d, i) => ({ id: d.deviceId, nome: nome(d, i, 'Câmera') })),
-        });
+        const deTipo = (kind, nome) => todos.filter((d) => d.kind === kind && d.deviceId).map((d, i) => [d.deviceId, d.label || `${nome} ${i + 1}`]);
+        setLista({ mic: deTipo('audioinput', 'Microfone'), fone: deTipo('audiooutput', 'Saída'), camera: deTipo('videoinput', 'Câmera') });
       } catch (e) {
         if (ativo) setErro(e.message || String(e));
       }
     })();
     return () => { ativo = false; };
-  }, []);
+  }, [voz]);
 
   // Teste do microfone: barrinha que mexe com a voz (só enquanto o painel está aberto).
   useEffect(() => {
+    if (!voz) return undefined;
     let parar = false;
     const t = testes.current;
     (async () => {
@@ -80,10 +77,11 @@ export default function AparelhosPanel({ onClose }) {
       try { t.ctx?.close(); } catch { /* já fechado */ }
       t.ctx = null;
     };
-  }, [escolha.mic]);
+  }, [voz, escolha.mic]);
 
   // Teste da câmera: mostra a imagem.
   useEffect(() => {
+    if (voz) return undefined;
     let parar = false;
     const t = testes.current;
     (async () => {
@@ -101,7 +99,7 @@ export default function AparelhosPanel({ onClose }) {
       t.cam?.getTracks().forEach((x) => x.stop());
       t.cam = null;
     };
-  }, [escolha.camera]);
+  }, [voz, escolha.camera]);
 
   /** Bip curto no fone escolhido. */
   const tocarTeste = async () => {
@@ -124,75 +122,47 @@ export default function AparelhosPanel({ onClose }) {
     setTimeout(() => { audio.pause(); ctx.close(); }, 1000);
   };
 
-  const salvar = async () => {
+  const escolher = async (campo, valor) => {
     setErro('');
-    const antes = lerAparelhos();
-    salvarAparelhos(escolha);
+    setEscolha((x) => ({ ...x, [campo]: valor }));
+    salvarAparelhos({ [campo]: valor });
     try {
-      if ((antes.mic || '') !== (escolha.mic || '')) await voiceCall.trocarMicrofone(escolha.mic);
-      if ((antes.fone || '') !== (escolha.fone || '')) voiceCall.trocarFone(escolha.fone);
-      if ((antes.camera || '') !== (escolha.camera || '') && voiceCall.cameraOn) {
-        voiceCall.desligarCamera();
-        await voiceCall.ligarCamera();
-      }
-      setSalvo(true);
-      setTimeout(() => setSalvo(false), 1500);
+      if (campo === 'mic') await voiceCall.trocarMicrofone(valor);
+      if (campo === 'fone') voiceCall.trocarFone(valor);
+      if (campo === 'camera' && voiceCall.cameraOn) { voiceCall.desligarCamera(); await voiceCall.ligarCamera(); }
     } catch (e) {
       setErro('Não deu para trocar: ' + (e.message || e));
     }
   };
+  const padrao = ['', 'Padrão do aparelho'];
 
-
-  // Por cima de tudo (fora da caixa da voz, que cortava o painel) e com rolagem em tela pequena.
-  return createPortal((
-    <div className="pointer-events-auto fixed inset-0 z-[9999] flex items-center justify-center bg-black/60 p-3" onClick={onClose}>
-      <div className="max-h-[calc(100dvh-1.5rem)] w-full max-w-sm space-y-2 overflow-y-auto rounded-xl border border-zinc-700 bg-zinc-950 p-3 text-zinc-100 shadow-2xl" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-center justify-between">
-          <p className="text-sm font-black">⚙️ Câmera, fone e microfone</p>
-          <button type="button" onClick={onClose} className="px-1 text-zinc-500 hover:text-white">✕</button>
-        </div>
-
-        <Escolher escolha={escolha} setEscolha={setEscolha} campo="mic" rotulo="🎙️ Microfone" itens={lista.mic} />
-        <div className="h-2 overflow-hidden rounded bg-zinc-800" title="Fale: a barra tem que mexer">
-          <div className={`h-full transition-[width] duration-75 ${nivel > 0.05 ? 'bg-emerald-500' : 'bg-zinc-600'}`} style={{ width: `${Math.round(nivel * 100)}%` }} />
-        </div>
-        <p className="text-[10px] text-zinc-500">Fale alguma coisa: a barra verde tem que mexer.</p>
-
-        <label className="block">
-          <span className="flex items-center justify-between text-xs font-bold text-zinc-200">
-            <span>🔊 Volume do meu microfone</span><span className="text-zinc-400">{Math.round(ganhoMic * 100)}%</span>
-          </span>
-          <input type="range" min="0.5" max="3" step="0.1" value={ganhoMic}
-            onChange={(e) => { const v = Number(e.target.value); setGanhoMic(v); voiceCall.setGanhoMic(v); }}
-            className="w-full accent-emerald-500" />
-          <span className="text-[10px] text-zinc-500">Os outros te ouvem baixo? Aumente aqui (vale na hora, para todo mundo).</span>
-        </label>
-
-        {podeEscolherFone
-          ? <Escolher escolha={escolha} setEscolha={setEscolha} campo="fone" rotulo="🎧 Fone / alto-falante" itens={lista.fone} />
-          : <p className="text-[11px] text-zinc-400">🎧 Este navegador usa a saída de som do sistema (escolha o fone nas configurações do aparelho).</p>}
-        <button type="button" onClick={tocarTeste} className="w-full rounded border border-zinc-700 py-1 text-xs font-bold text-zinc-200 hover:border-zinc-500">🔊 Tocar som de teste</button>
-
-        <Escolher escolha={escolha} setEscolha={setEscolha} campo="camera" rotulo="📷 Câmera" itens={lista.camera} />
-        <video ref={videoRef} autoPlay playsInline muted className="aspect-[4/3] w-full -scale-x-100 rounded border border-zinc-800 bg-black object-cover" />
-        {!lista.camera.length && <p className="text-[10px] text-zinc-500">Nenhuma câmera encontrada (ou sem permissão).</p>}
-
-        {erro && <p className="text-[11px] text-red-400">{erro}</p>}
-        <button type="button" onClick={salvar} className="w-full rounded-lg bg-emerald-700 py-2 text-sm font-black hover:bg-emerald-600">{salvo ? '✓ Salvo' : 'Usar estes aparelhos'}</button>
-      </div>
-    </div>
-  ), document.body);
-}
-
-function Escolher({ campo, rotulo, itens, escolha, setEscolha }) {
   return (
-    <label className="block text-[11px] font-bold text-zinc-400">
-      {rotulo}
-      <select value={escolha[campo] || ''} onChange={(e) => setEscolha((x) => ({ ...x, [campo]: e.target.value }))}
-        className="mt-0.5 w-full rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-xs font-normal text-zinc-100">
-        <option value="">Padrão do aparelho</option>
-        {itens.map((d) => <option key={d.id} value={d.id}>{d.nome}</option>)}
-      </select>
-    </label>
+    <>
+      {erro && <p role="alert" className="mt-2 rounded border border-red-800 bg-red-950/50 px-3 py-2 text-xs text-red-100">{erro}</p>}
+      {voz ? (
+        <>
+          <Linha titulo="Microfone" explica="Fale alguma coisa: a barra tem que mexer.">
+            <Lista rotulo="Microfone" opcoes={[padrao, ...lista.mic]} valor={escolha.mic || ''} onChange={(v) => escolher('mic', v)} />
+            <div className="mt-2 h-2 overflow-hidden rounded bg-zinc-800">
+              <div className={`h-full transition-[width] duration-75 ${nivel > 0.05 ? 'bg-emerald-500' : 'bg-zinc-600'}`} style={{ width: `${Math.round(nivel * 100)}%` }} />
+            </div>
+          </Linha>
+          <Linha titulo="Volume do meu microfone" explica="Os outros te ouvem baixo? Aumente.">
+            <Volume rotulo="Volume do meu microfone" min={0.5} max={3} valor={ganhoMic} onChange={(v) => { setGanhoMic(v); voiceCall.setGanhoMic(v); }} />
+          </Linha>
+          <Linha titulo="Fone ou alto-falante" explica={podeEscolherFone ? null : 'Este navegador usa a saída de som do sistema.'}>
+            {podeEscolherFone && <Lista rotulo="Fone ou alto-falante" opcoes={[padrao, ...lista.fone]} valor={escolha.fone || ''} onChange={(v) => escolher('fone', v)} />}
+            <button type="button" onClick={tocarTeste} className="mt-2 block w-full rounded border border-zinc-700 px-3 py-1.5 text-xs font-bold text-zinc-200 hover:border-red-600">🔊 Tocar som de teste</button>
+          </Linha>
+        </>
+      ) : (
+        <>
+          <Linha titulo="Câmera" explica="Este teste só aparece para você.">
+            <Lista rotulo="Câmera" opcoes={[padrao, ...lista.camera]} valor={escolha.camera || ''} onChange={(v) => escolher('camera', v)} />
+          </Linha>
+          <video ref={videoRef} autoPlay playsInline muted className="mx-auto my-3 aspect-[4/3] w-full max-w-sm -scale-x-100 rounded border border-zinc-800 bg-black object-cover" />
+        </>
+      )}
+    </>
   );
 }

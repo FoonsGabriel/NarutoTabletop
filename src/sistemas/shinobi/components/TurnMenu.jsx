@@ -66,7 +66,11 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
   // (Mestre) ataques dos inimigos: rolagem escondida e/ou o Mestre aprova o dano antes de entrar.
   const lerPref = (k, padrao) => { try { const v = localStorage.getItem(k); return v === null ? padrao : v === '1'; } catch { return padrao; } };
   const [segredoMestre, setSegredoMestre] = useState(() => lerPref('vtt_gm_secreto', true));
-  const mudarPref = (k, set) => (v) => { set(v); try { localStorage.setItem(k, v ? '1' : '0'); } catch { /* ignore */ } };         // invocação (parceiro) agindo agora; null = o titular
+  useEffect(() => { // ⚙️ Configurações › Combate › Rolagens dos inimigos
+    const ouvir = (e) => { if ('gmSecreto' in (e.detail || {})) setSegredoMestre(e.detail.gmSecreto); };
+    window.addEventListener('vtt:config', ouvir);
+    return () => window.removeEventListener('vtt:config', ouvir);
+  }, []);
   const channelRef = useRef(null);
 
   // ---------- Quem age agora ----------
@@ -896,12 +900,6 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
                   {ACTION_TYPES[slot].label}
                 </span>
               ))}
-              {doMestre && (
-                <>
-                  <button type="button" onClick={() => mudarPref('vtt_gm_secreto', setSegredoMestre)(!segredoMestre)} title="Rolagens dos inimigos: escondidas (os jogadores só veem acertou/errou e o dano) ou públicas"
-                    className={`ml-1 rounded border px-1.5 py-0.5 text-[9px] font-bold ${segredoMestre ? 'border-amber-700 text-amber-300' : 'border-zinc-700 text-zinc-400'}`}>{segredoMestre ? '🔒 Secreto' : '👁 Público'}</button>
-                </>
-              )}
               {isGM && controlando && (
                 <button type="button" onClick={() => setControlando(false)} title="Devolver o turno para o jogador"
                   className="ml-1 rounded border border-sky-700 px-1.5 py-0.5 text-[9px] font-bold text-sky-300">Devolver ao jogador</button>

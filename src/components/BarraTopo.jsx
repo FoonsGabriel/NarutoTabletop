@@ -3,29 +3,21 @@ import { figuraAtualUrl } from '../canvas/VersoesSkin.js';
 import Configuracoes from './Configuracoes';
 import UndoButton from './UndoButton.jsx';
 import BotaoGravar from './BotaoGravar.jsx';
-import { patchHud } from '../services/SceneEnv';
 import { personagensDaLive } from '../services/Live';
 
 /**
  * Barra do topo da mesa (design do Canva, etapa M1):
  * ☰ Menu · selo + nome da mesa · Rodada | botões COM NOME | retratos dos jogadores · Sair.
- * Nada some: Cena, Mapas e Música só abrem o ☰ já no lugar certo (Ambientação).
+ * Os painéis ficam todos no ☰ e as configurações todas no ⚙️ (01/01/2027).
  * No celular ficam só os ícones (a tela do celular é a etapa M6).
  */
 export default function BarraTopo({
-  roomData, isGM, engineRef, combatState, unread, panelOpen, onToggleMenu, onAbrirNoMenu,
+  roomData, isGM, engineRef, combatState, unread, panelOpen, onToggleMenu,
   obterLayoutLive, liveTodos, saiuDaLive, onAbrirLive, onVerLive, onSair,
 }) {
   const rodada = combatState?.active ? (combatState.round || 1) : null;
   // O Mestre pode deixar os jogadores gravarem (o vídeo sai do PC deles, não do PC do Mestre).
   const jogadoresGravam = Boolean(roomData?.hud_settings?.jogadores_gravam);
-  const liberarGravacao = {
-    valor: jogadoresGravam,
-    mudar: async (valor) => {
-      const { error } = await patchHud(roomData.id, () => ({ jogadores_gravam: valor }));
-      if (error) alert('Não deu para mudar: ' + error.message);
-    },
-  };
 
   return (
     <div className="faixa-bandana z-40 flex h-12 shrink-0 items-center gap-2 px-2 md:h-14 md:px-3">
@@ -34,7 +26,7 @@ export default function BarraTopo({
       <div className="flex min-w-0 flex-1 items-center gap-2 md:flex-none">
         <BotaoBarra
           icone={panelOpen ? '✕' : '☰'} nome="Menu" ativo={panelOpen} onClick={onToggleMenu}
-          title={panelOpen ? 'Fechar o menu' : 'Menu: chat, painel do Mestre, prêmios, regras da mesa e guia'}
+          title={panelOpen ? 'Fechar o menu' : 'Menu'}
           selo={!panelOpen && unread > 0 ? (unread > 9 ? '9+' : unread) : null}
         />
 
@@ -59,13 +51,8 @@ export default function BarraTopo({
       <div className="flex shrink-0 items-center gap-1 md:mx-auto">
         {isGM && (
           <>
-            <span className="hidden items-center gap-1 md:flex">
-              <BotaoBarra icone="🏯" nome="Cena" onClick={() => onAbrirNoMenu('mestre', 'cena')} title="Clima, horário, luzes e terreno do mapa" />
-              <BotaoBarra icone="🗺️" nome="Mapas" onClick={() => onAbrirNoMenu('mestre', 'mapas')} title="Biblioteca de mapas: trocar, subir e montar mapas" />
-              <BotaoBarra icone="🎵" nome="Música" onClick={() => onAbrirNoMenu('mestre', 'musica')} title="Música da mesa (toca para todos)" />
-            </span>
             <span className="hidden md:block">
-              <BotaoGravar engineRef={engineRef} gmId={roomData?.gm_id} obterLayout={obterLayoutLive} jogadores={liberarGravacao} />
+              <BotaoGravar engineRef={engineRef} gmId={roomData?.gm_id} obterLayout={obterLayoutLive} />
             </span>
             <span className="hidden md:block">
               <BotaoBarra icone="🎬" nome={liveTodos ? 'Live (todos)' : 'Live'} onClick={onAbrirLive}
@@ -76,13 +63,14 @@ export default function BarraTopo({
         )}
         {!isGM && jogadoresGravam && (
           <span className="hidden md:block">
-            <BotaoGravar engineRef={engineRef} gmId={roomData?.gm_id} obterLayout={obterLayoutLive} ehJogador />
+            <BotaoGravar engineRef={engineRef} gmId={roomData?.gm_id} obterLayout={obterLayoutLive} />
           </span>
         )}
         {!isGM && liveTodos && saiuDaLive && (
           <BotaoBarra icone="🎬" nome="Ver a live" onClick={onVerLive} title="Voltar para a tela de gravação do Mestre" />
         )}
-        <Configuracoes rotulo="Opções" className="py-1.5 text-sm" />
+        <Configuracoes className="py-1.5 text-sm"
+          mesa={roomData ? { id: roomData.id, isGM, hud: roomData.hud_settings || {}, strict: combatState?.strict ?? true } : null} />
       </div>
 
       {/* Direita: retratos dos jogadores e Sair */}
