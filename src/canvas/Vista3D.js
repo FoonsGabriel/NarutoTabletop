@@ -1,0 +1,572 @@
+import * as THREE from 'three';
+import * as PIXI from 'pixi.js';
+
+/**
+ * 🧊 Mapa em 3D (opção de cada aparelho; services/Mapa3D.js).
+ *
+ * O mapa 2D continua funcionando por baixo e vira o CHÃO da cena: ele desenha grade, névoa, terreno,
+ * mira e caminho num quadrado em volta da câmera, e esse desenho é a textura do chão. Assim nenhuma
+ * regra precisa de versão 3D. Em pé na cena ficam só os personagens e os itens, como cartas.
+ *
+ * O clique faz o caminho contrário: o ponto da tela vira um ponto do chão (ou a carta tocada), e o
+ * mapa 2D recebe esse ponto como se fosse o clique dele (mapPositionToPoint).
+ *
+ * Unidades: 1 = 1 bloco. x do mapa → x; y do mapa → z; altura → y.
+ */
+
+const FOV = 38;
+const INCLINACAO = { min: 0.42, max: 1.5, inicial: 0.9 }; // rad: quase rente ao chão … visto de cima
+const DISTANCIA = { min: 4, max: 90 };
+const LADO_CHAO = { leve: 1024, celular: 1536, pc: 2048 }; // px do desenho do chão
+const FUNDO = 0x111111;
+const limitar = (v, a, b) => Math.min(b, Math.max(a, v));
+
+export class Vista3D {
+  constructor(engine) {
+    this.engine = engine;
+    this.g = engine.gridSize;
+    this.giro = 0; // 0 = mesmo lado do mapa 2D (norte em cima)
+    this.inclinacao = INCLINACAO.inicial;
+    this.cartas = new Map(); // token → { mesh, fonte }
+    this.etiquetas = new Map(); // token → { el, chave }
+    this.numeros = [];
+    this.texturas = new Map(); // imagem → { textura, usos }: 30 pinheiros iguais usam uma só
+    this.alvosClique = new WeakMap(); // token → área de clique original do 2D
+    this.pegou = null; // { dx, dy } entre a carta tocada e o chão atrás dela
+    this.raio = new THREE.Raycaster();
+    this.v = new THREE.Vector3();
+
+    const { app, viewport } = engine;
+    const tela = app.screen;
+    const s = viewport.scale.x;
+    this.foco = { x: (tela.width / 2 - viewport.x) / s, y: (tela.height / 2 - viewport.y) / s };
+    this.distancia = limitar(((tela.height / s) / this.g) / (2 * Math.tan((FOV * Math.PI) / 360)) * 0.85, 9, 24);
+    this.antes2D = { resizeTo: app.resizeTo, escala: s };
+
+    // Se a placa de vídeo recusar, o erro sobe e a mesa continua no 2D.
+    this.renderer = new THREE.WebGLRenderer({ antialias: !engine.isMobile, powerPreference: 'high-performance' });
+    this.cena = new THREE.Scene();
+    this.cena.background = new THREE.Color(FUNDO);
+    this.cena.fog = new THREE.Fog(FUNDO, 30, 80);
+    this.camera = new THREE.PerspectiveCamera(FOV, 1, 0.1, 400);
+
+    this.chao = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial());
+    this.cena.add(this.chao);
+    // Borda do mapa, como a espessura de um tabuleiro.
+    this.tabuleiro = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color: 0x3b2a1c }));
+    this.cena.add(this.tabuleiro);
+
+    // Carta: âncora nos pés; a imagem não é virada (flipY), por isso o v invertido.
+    this.formaCarta = new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0);
+    const uv = this.formaCarta.attributes.uv;
+    for (let i = 0; i < uv.count; i += 1) uv.setY(i, 1 - uv.getY(i));
+
+    this.montarTela();
+    this.montarControles();
+    this.ajustarTamanho();
+    app.ticker.add(this.antes, this, PIXI.UPDATE_PRIORITY.HIGH);
+    app.ticker.add(this.depois, this, PIXI.UPDATE_PRIORITY.UTILITY); // logo depois do desenho 2D
+    this.posicionarCamera();
+  }
+
+  // ---------------------------------------------------------------
+  // Montagem
+  // ---------------------------------------------------------------
+
+  montarTela() {
+    const { app, container } = this.engine;
+    const canvas3d = this.renderer.domElement;
+    canvas3d.style.cssText = 'position:absolute;inset:0;pointer-events:none';
+    container.insertBefore(canvas3d, app.canvas);
+    // O mapa 2D fica por cima e invisível: é ele que recebe o mouse e o dedo.
+    app.canvas.style.opacity = '0';
+    this.camadaNomes = document.createElement('div');
+    this.camadaNomes.style.cssText = 'position:absolute;inset:0;overflow:hidden;pointer-events:none';
+    container.appendChild(this.camadaNomes);
+    this.observador = new ResizeObserver(() => this.ajustarTamanho());
+    this.observador.observe(container);
+    app.resizeTo = null;
+    this.engine.hudLayer.visible = false; // nomes e barras viram etiquetas em pé
+    this.engine.atmosphere.particleLayer.visible = false; // chuva e neve caem de verdade (Chuva3D)
+  }
+
+  ajustarTamanho() {
+    const { app, container, lowPower, isMobile } = this.engine;
+    this.largura = Math.max(1, container.clientWidth);
+    this.altura = Math.max(1, container.clientHeight);
+    this.renderer.setPixelRatio(lowPower ? 1 : Math.min(window.devicePixelRatio || 1, 1.5));
+    this.renderer.setSize(this.largura, this.altura);
+    this.camera.aspect = this.largura / this.altura;
+    this.camera.updateProjectionMatrix();
+
+    const lado = lowPower ? LADO_CHAO.leve : isMobile ? LADO_CHAO.celular : LADO_CHAO.pc;
+    if (this.lado !== lado || app.renderer.resolution !== 1) {
+      this.lado = lado;
+      app.renderer.resolution = 1;
+      app.renderer.resize(lado, lado);
+      this.chao.material.map?.dispose();
+      const textura = new THREE.CanvasTexture(app.canvas);
+      textura.colorSpace = THREE.SRGBColorSpace;
+      textura.generateMipmaps = false;
+      textura.minFilter = THREE.LinearFilter;
+      this.chao.material.map = textura;
+      this.chao.material.needsUpdate = true;
+    }
+    app.canvas.style.width = '100%';
+    app.canvas.style.height = '100%';
+  }
+
+  montarControles() {
+    const { app, container } = this.engine;
+    const eventos = app.renderer.events;
+    this.mapear2D = eventos.mapPositionToPoint;
+    eventos.mapPositionToPoint = (ponto, clientX, clientY) => {
+      const p = this.pontoDoMapa(clientX, clientY);
+      const { viewport } = this.engine;
+      ponto.x = viewport.x + p.x * viewport.scale.x;
+      ponto.y = viewport.y + p.y * viewport.scale.y;
+    };
+
+    // Antes do 2D ver o toque: guarda a distância entre a carta e o chão atrás dela (arrastar sem pulo).
+    this.aoApertar = (e) => {
+      if (e.button === 2) { this.girando = { x: e.clientX, y: e.clientY, andou: 0 }; return; }
+      const token = this.cartaEm(e.clientX, e.clientY);
+      const chao = this.chaoEm(e.clientX, e.clientY);
+      this.apertado = true;
+      this.pegou = token && chao ? { dx: token.container.x - chao.x, dy: token.container.y - chao.y } : null;
+    };
+    this.aoMover = (e) => {
+      if (!this.girando) return;
+      const dx = e.clientX - this.girando.x;
+      const dy = e.clientY - this.girando.y;
+      this.girando = { x: e.clientX, y: e.clientY, andou: this.girando.andou + Math.abs(dx) + Math.abs(dy) };
+      if (this.girando.andou > 5) this.girar(-dx * 0.006, dy * 0.005);
+    };
+    this.aoSoltar = () => {
+      if (this.girando?.andou > 5) this.girouEm = performance.now();
+      this.girando = null;
+      setTimeout(() => { this.apertado = false; this.pegou = null; }, 0); // depois do 2D tratar o soltar
+    };
+    this.aoMenu = (e) => {
+      // Terminou de girar, ou o botão direito caiu no chão: sem menu do navegador.
+      const girou = this.girando?.andou > 5 || performance.now() - (this.girouEm || 0) < 250;
+      if (girou || !this.cartaEm(e.clientX, e.clientY)) e.preventDefault();
+      if (girou) e.stopImmediatePropagation();
+    };
+    container.addEventListener('pointerdown', this.aoApertar, true);
+    container.addEventListener('contextmenu', this.aoMenu, true);
+    window.addEventListener('pointermove', this.aoMover);
+    window.addEventListener('pointerup', this.aoSoltar, true);
+    window.addEventListener('pointercancel', this.aoSoltar, true);
+  }
+
+  // ---------------------------------------------------------------
+  // Câmera
+  // ---------------------------------------------------------------
+
+  centrar(x, y) { this.foco = { x, y }; }
+
+  /** Gira em volta do foco (rad) e inclina. */
+  girar(giro, inclinar = 0) {
+    this.giro += giro;
+    this.inclinacao = limitar(this.inclinacao + inclinar, INCLINACAO.min, INCLINACAO.max);
+  }
+
+  zoom(fator) { this.distancia = limitar(this.distancia * fator, DISTANCIA.min, DISTANCIA.max); }
+
+  /** Arrastar o chão: o ponto agarrado continua embaixo do mouse. */
+  agarrar(clientX, clientY) { this.agarrado = this.chaoEm(clientX, clientY); }
+
+  arrastar(clientX, clientY) {
+    const p = this.chaoEm(clientX, clientY);
+    if (!p || !this.agarrado) return;
+    const limite = this.distancia * this.g; // perto do horizonte um pixel vale muito chão
+    this.foco.x += limitar(this.agarrado.x - p.x, -limite, limite);
+    this.foco.y += limitar(this.agarrado.y - p.y, -limite, limite);
+    this.posicionarCamera();
+  }
+
+  posicionarCamera() {
+    const mapa = this.engine.groundSize;
+    this.tabuleiro.visible = Boolean(mapa);
+    if (mapa) {
+      const [l, a] = [mapa.width / this.g, mapa.height / this.g];
+      this.tabuleiro.scale.set(l, 0.5, a);
+      this.tabuleiro.position.set(l / 2, -0.27, a / 2);
+      this.foco.x = limitar(this.foco.x, 0, mapa.width);
+      this.foco.y = limitar(this.foco.y, 0, mapa.height);
+    }
+    const fx = this.foco.x / this.g;
+    const fz = this.foco.y / this.g;
+    const plano = Math.cos(this.inclinacao) * this.distancia;
+    this.camera.position.set(fx + Math.sin(this.giro) * plano, Math.sin(this.inclinacao) * this.distancia, fz + Math.cos(this.giro) * plano);
+    this.camera.lookAt(fx, 0, fz);
+    this.camera.updateMatrixWorld();
+    this.cena.fog.near = this.distancia * 1.6;
+    this.cena.fog.far = this.distancia * 3.2;
+    this.enquadrarChao();
+  }
+
+  /** O 2D desenha só o quadrado do mapa que a câmera vê: perto fica nítido, longe não pesa. */
+  enquadrarChao() {
+    const alcance = this.distancia * 2.6;
+    const fx = this.foco.x / this.g;
+    const fz = this.foco.y / this.g;
+    let [x0, x1, z0, z1] = [Infinity, -Infinity, Infinity, -Infinity];
+    for (const [nx, ny] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+      const d = this.v.set(nx, ny, 0.5).unproject(this.camera).sub(this.camera.position).normalize();
+      // Canto acima do horizonte (ou longe demais): corta no alcance.
+      const t = d.y < -0.001 ? Math.min(-this.camera.position.y / d.y, alcance) : alcance;
+      const x = this.camera.position.x + d.x * t;
+      const z = this.camera.position.z + d.z * t;
+      x0 = Math.min(x0, x); x1 = Math.max(x1, x); z0 = Math.min(z0, z); z1 = Math.max(z1, z);
+    }
+    const mapa = this.engine.groundSize;
+    if (mapa) {
+      x0 = Math.max(x0, 0); z0 = Math.max(z0, 0);
+      x1 = Math.min(x1, mapa.width / this.g); z1 = Math.min(z1, mapa.height / this.g);
+    }
+    if (!(x1 > x0) || !(z1 > z0)) { x0 = fx - 5; x1 = fx + 5; z0 = fz - 5; z1 = fz + 5; }
+    const lado = Math.max(x1 - x0, z1 - z0);
+    const cx = (x0 + x1) / 2;
+    const cz = (z0 + z1) / 2;
+    const { viewport } = this.engine;
+    const escala = this.lado / (lado * this.g);
+    viewport.scale.set(escala);
+    viewport.position.set(this.lado / 2 - cx * this.g * escala, this.lado / 2 - cz * this.g * escala);
+    this.chao.position.set(cx, 0, cz);
+    // O desenho é quadrado, mas o chão mostra só a parte dentro do mapa (sem cobrir a borda do tabuleiro).
+    const [l, a] = [(x1 - x0) / lado, (z1 - z0) / lado];
+    this.chao.scale.set(x1 - x0, 1, z1 - z0);
+    const { map } = this.chao.material;
+    map.repeat.set(l, a);
+    map.offset.set((1 - l) / 2, (1 - a) / 2);
+  }
+
+  // ---------------------------------------------------------------
+  // Da tela para o mapa
+  // ---------------------------------------------------------------
+
+  /** Ponto do chão (coordenadas do mapa) embaixo do mouse; null acima do horizonte. */
+  chaoEm(clientX, clientY) {
+    const r = this.engine.container.getBoundingClientRect();
+    this.raio.setFromCamera(new THREE.Vector2(((clientX - r.left) / r.width) * 2 - 1, 1 - ((clientY - r.top) / r.height) * 2), this.camera);
+    const { origin, direction } = this.raio.ray;
+    if (direction.y > -0.001) return null;
+    const t = -origin.y / direction.y;
+    return { x: (origin.x + direction.x * t) * this.g, y: (origin.z + direction.z * t) * this.g };
+  }
+
+  /** Personagem ou item em pé embaixo do mouse (o mais perto da câmera). */
+  cartaEm(clientX, clientY) {
+    const r = this.engine.container.getBoundingClientRect();
+    const px = clientX - r.left;
+    const py = clientY - r.top;
+    let melhor = null;
+    this.cartas.forEach(({ mesh }, token) => {
+      if (!mesh.visible || token.container.eventMode !== 'static') return;
+      const pe = this.naTela(mesh.position.x, 0, mesh.position.z);
+      const topo = this.naTela(mesh.position.x, token.heightPx / this.g, mesh.position.z);
+      if (!pe || !topo || pe.longe > (melhor?.longe ?? Infinity)) return;
+      const bloco = this.altura / (2 * Math.tan((FOV * Math.PI) / 360) * pe.longe); // px por bloco nesta distância
+      const meia = Math.max(14, (Math.min(Math.abs(mesh.scale.x), token.mode === 'prop' ? 99 : 1.1) * bloco) / 2);
+      if (Math.abs(px - pe.x) > meia || py < topo.y - 4 || py > pe.y + bloco * 0.2) return;
+      melhor = { token, longe: pe.longe };
+    });
+    return melhor?.token || null;
+  }
+
+  naTela(x, y, z) {
+    const longe = this.v.set(x, y, z).distanceTo(this.camera.position);
+    this.v.project(this.camera);
+    if (this.v.z > 1) return null; // atrás da câmera
+    return { x: ((this.v.x + 1) / 2) * this.largura, y: ((1 - this.v.y) / 2) * this.altura, longe };
+  }
+
+  pontoDoMapa(clientX, clientY) {
+    if (!this.apertado) {
+      const token = this.cartaEm(clientX, clientY);
+      if (token) return { x: token.container.x, y: token.container.y };
+    }
+    const chao = this.chaoEm(clientX, clientY) || { x: -1e5, y: -1e5 };
+    return this.pegou ? { x: chao.x + this.pegou.dx, y: chao.y + this.pegou.dy } : chao;
+  }
+
+  // ---------------------------------------------------------------
+  // Quadro a quadro
+  // ---------------------------------------------------------------
+
+  antes() { this.posicionarCamera(); }
+
+  depois(ticker) {
+    const tokens = Object.values(this.engine.tokens);
+    const vivos = new Set(tokens);
+    for (const token of [...this.cartas.keys()]) if (!vivos.has(token)) this.tirar(token);
+    tokens.forEach((token) => { this.atualizarCarta(token); this.atualizarEtiqueta(token); });
+    this.atualizarNumeros(ticker.deltaMS);
+    this.atualizarClima(Math.min(ticker.deltaMS, 100) / 1000);
+    this.chao.material.map.needsUpdate = true;
+    this.renderer.render(this.cena, this.camera);
+  }
+
+  atualizarCarta(token) {
+    const { body, container } = token;
+    const escondido = Boolean(this.engine.fog?.hidesToken(token));
+    const deitado = Boolean(token.downStage) && token.mode === 'figure';
+    const imagem = token.mode === 'disc' ? token.visual?.children?.[0] : token.visual;
+    const fonte = imagem?.texture?.source?.resource || null;
+    body.visible = deitado || !fonte; // quem caiu fica deitado no chão, como no 2D
+
+    // No 2D a área de clique sobe pelo corpo; aqui quem acha o corpo é a carta. Fica só o bloco.
+    if (!deitado && container.hitArea !== this.alvosClique.get(token)?.novo) {
+      const meio = this.g * 0.45 * Math.max(1, token.sizeScale || 1);
+      this.alvosClique.set(token, { antigo: container.hitArea, novo: new PIXI.Rectangle(-meio, -meio, meio * 2, meio * 2) });
+      container.hitArea = this.alvosClique.get(token).novo;
+    } else if (deitado) this.devolverClique(token);
+
+    let carta = this.cartas.get(token);
+    if (!fonte) { if (carta) this.tirarCarta(token); return; }
+    if (!carta || carta.fonte !== fonte) {
+      if (carta) this.tirarCarta(token);
+      const mesh = new THREE.Mesh(this.formaCarta, new THREE.MeshBasicMaterial({ map: this.pegarTextura(fonte), transparent: true, alphaTest: 0.06, side: THREE.DoubleSide }));
+      this.cena.add(mesh);
+      carta = { mesh, fonte };
+      this.cartas.set(token, carta);
+    }
+
+    const { mesh } = carta;
+    mesh.visible = !escondido && !deitado && container.visible;
+    if (!mesh.visible) return;
+    const g = this.g;
+    const alto = token.heightPx / g;
+    const largo = (alto * imagem.texture.width) / imagem.texture.height;
+    const passo = (token.footY - body.y) / g; // sobe e desce ao andar
+    const folga = token.mode === 'disc' ? 0 : (imagem.y || 0) / g; // borda transparente embaixo da imagem
+    const visto = Math.cos(this.giro) < 0 ? -1 : 1; // câmera do outro lado: o lado para onde ele olha inverte na tela
+    mesh.position.set(container.x / g, passo - folga, container.y / g + 0.02);
+    mesh.scale.set(largo * body.scale.x * visto, alto * body.scale.y, 1);
+    mesh.rotation.set(0, this.giro, -body.rotation * visto + body.skew.x, 'YXZ');
+    mesh.material.opacity = container.alpha * (imagem.alpha ?? 1) * (body.alpha ?? 1);
+    this.iluminar(mesh.material.color, token, imagem.tint ?? 0xffffff);
+  }
+
+  pegarTextura(fonte) {
+    let t = this.texturas.get(fonte);
+    if (!t) {
+      const textura = new THREE.Texture(fonte);
+      textura.flipY = false;
+      textura.colorSpace = THREE.SRGBColorSpace;
+      textura.needsUpdate = true;
+      t = { textura, usos: 0 };
+      this.texturas.set(fonte, t);
+    }
+    t.usos += 1;
+    return t.textura;
+  }
+
+  soltarTextura(fonte) {
+    const t = this.texturas.get(fonte);
+    if (!t) return;
+    t.usos -= 1;
+    if (t.usos > 0) return;
+    t.textura.dispose();
+    this.texturas.delete(fonte);
+  }
+
+  /** Mesma luz do chão: a cor do horário, clareada pelas luzes perto. */
+  iluminar(cor, token, tint) {
+    const { currentTint: c, sceneLights = [] } = this.engine.atmosphere;
+    let luz = 0;
+    if (c.r + c.g + c.b < 740) {
+      sceneLights.forEach((l) => {
+        const alcance = (Number(l.radius) || 3) * this.g;
+        const d = Math.hypot(l.x - token.container.x, l.y - token.container.y);
+        luz += Math.max(0, 1 - d / alcance);
+      });
+    }
+    const k = Math.min(1, luz);
+    const tom = (v) => (v + (255 - v) * k) / 255;
+    cor.setRGB((((tint >> 16) & 255) / 255) * tom(c.r), (((tint >> 8) & 255) / 255) * tom(c.g), ((tint & 255) / 255) * tom(c.b), THREE.SRGBColorSpace);
+  }
+
+  devolverClique(token) {
+    const area = this.alvosClique.get(token);
+    if (area && !token.container.destroyed && token.container.hitArea === area.novo) token.container.hitArea = area.antigo;
+    this.alvosClique.delete(token);
+  }
+
+  tirarCarta(token) {
+    const carta = this.cartas.get(token);
+    if (!carta) return;
+    this.cena.remove(carta.mesh);
+    this.soltarTextura(carta.fonte);
+    carta.mesh.material.dispose();
+    this.cartas.delete(token);
+  }
+
+  tirar(token) {
+    this.tirarCarta(token);
+    this.etiquetas.get(token)?.el.remove();
+    this.etiquetas.delete(token);
+  }
+
+  // ---------------------------------------------------------------
+  // Nomes, barras e números de dano (texto normal da página: sempre nítido)
+  // ---------------------------------------------------------------
+
+  atualizarEtiqueta(token) {
+    if (token.mode === 'prop') return;
+    let e = this.etiquetas.get(token);
+    if (!e) {
+      const el = document.createElement('div');
+      el.style.cssText = 'position:absolute;left:0;top:0;display:flex;flex-direction:column;align-items:center;gap:2px;font:bold 11px "Atkinson Hyperlegible",Arial,sans-serif;white-space:nowrap;will-change:transform';
+      this.camadaNomes.appendChild(el);
+      e = { el, chave: '' };
+      this.etiquetas.set(token, e);
+    }
+    const { hud, nameText, iconesText, hpBar, chakraBar } = token;
+    const topo = token.downStage && token.mode === 'figure' ? 0.5 : token.heightPx / this.g;
+    const p = this.naTela(token.container.x / this.g, topo + 0.08, token.container.y / this.g);
+    const aparece = hud.visible && hud.renderable !== false && p && p.longe < this.cena.fog.far * 0.8;
+    e.el.style.display = aparece ? 'flex' : 'none';
+    if (!aparece) return;
+    e.el.style.transform = `translate(${p.x.toFixed(1)}px,${p.y.toFixed(1)}px) translate(-50%,-100%)`;
+    e.el.style.zIndex = String(10000 - Math.round(p.longe * 10)); // quem está perto fica na frente
+
+    const ficha = token.getCharacter();
+    const hp = token.getHp();
+    const chakra = ficha ? { current: Number(ficha.chakra_current ?? 0), max: Number(ficha.chakra_max ?? 1) } : null;
+    const dados = [nameText.visible && nameText.text, iconesText.visible && iconesText.text, token.isTurn,
+      hpBar.visible && [hp.current, hp.max], chakraBar.visible && chakra && [chakra.current, chakra.max]];
+    const chave = JSON.stringify(dados);
+    if (chave === e.chave) return;
+    e.chave = chave;
+    e.el.replaceChildren();
+    const por = (css, texto = '') => {
+      const d = document.createElement('div');
+      d.style.cssText = css;
+      d.textContent = texto;
+      e.el.appendChild(d);
+      return d;
+    };
+    if (dados[1]) por('font-size:17px;line-height:1', dados[1]);
+    if (dados[0]) por(`padding:1px 6px;border-radius:3px;border:1px solid ${token.isTurn ? '#7d1a14' : '#6b4a2e'};background:${token.isTurn ? '#b3261e' : '#fbf4e4'};color:${token.isTurn ? '#fbf4e4' : '#1e1a17'}`, dados[0]);
+    const barra = (v, cor) => {
+      const parte = limitar(v[0] / Math.max(1, v[1]), 0, 1);
+      const fora = por('width:60px;height:5px;background:#000;border:1px solid rgba(255,255,255,.7)');
+      const dentro = document.createElement('div');
+      dentro.style.cssText = `height:100%;width:${parte * 100}%;background:${typeof cor === 'function' ? cor(parte) : cor}`;
+      fora.appendChild(dentro);
+    };
+    if (dados[3]) barra(dados[3], (r) => (r < 0.2 ? '#ef4444' : r < 0.5 ? '#eab308' : '#22c55e'));
+    if (dados[4]) barra(dados[4], '#38bdf8');
+  }
+
+  /** Número de dano subindo de quem levou o golpe. */
+  numero(token, texto, cor) {
+    const el = document.createElement('div');
+    el.textContent = texto;
+    el.style.cssText = `position:absolute;left:0;top:0;z-index:20000;font:900 26px Arial,sans-serif;color:#${cor.toString(16).padStart(6, '0')};-webkit-text-stroke:5px #000;paint-order:stroke fill;white-space:nowrap`;
+    this.camadaNomes.appendChild(el);
+    this.numeros.push({ el, vida: 0, x: token.container.x / this.g, y: (token.heightPx * 0.9) / this.g, z: token.container.y / this.g });
+  }
+
+  atualizarNumeros(deltaMS) {
+    this.numeros = this.numeros.filter((n) => {
+      n.vida += deltaMS;
+      if (n.vida > 1400) { n.el.remove(); return false; }
+      const p = this.naTela(n.x, n.y, n.z);
+      n.el.style.display = p ? '' : 'none';
+      if (p) n.el.style.transform = `translate(${p.x}px,${p.y - n.vida * 0.04}px) translate(-50%,-100%)`;
+      n.el.style.opacity = String(Math.max(0, 1 - Math.max(0, n.vida - 700) / 700));
+      return true;
+    });
+  }
+
+  // ---------------------------------------------------------------
+  // Chuva e neve
+  // ---------------------------------------------------------------
+
+  atualizarClima(dt) {
+    const { env, windDir, currentTint: c } = this.engine.atmosphere;
+    this.cena.background.setRGB((0.067 * c.r) / 255, (0.067 * c.g) / 255, (0.075 * c.b) / 255, THREE.SRGBColorSpace);
+    this.cena.fog.color.copy(this.cena.background);
+
+    const tipo = ['rain', 'storm', 'snow'].includes(env.weather) ? env.weather : null;
+    const quantos = tipo ? Math.round((tipo === 'storm' ? 900 : 550) * env.intensity * (this.engine.lowPower ? 0.35 : 1)) : 0;
+    if (this.chuva?.tipo !== tipo || this.chuva?.quantos !== quantos) {
+      if (this.chuva?.obj) { this.cena.remove(this.chuva.obj); this.chuva.obj.geometry.dispose(); this.chuva.obj.material.dispose(); }
+      this.chuva = { tipo, quantos, obj: null };
+      if (tipo) {
+        const neve = tipo === 'snow';
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(quantos * (neve ? 3 : 6)), 3));
+        this.chuva.gotas = Array.from({ length: quantos }, () => [Math.random() - 0.5, Math.random(), Math.random() - 0.5]);
+        this.chuva.obj = neve
+          ? new THREE.Points(geo, new THREE.PointsMaterial({ color: 0xffffff, size: 3, sizeAttenuation: false, transparent: true, opacity: 0.85, depthWrite: false }))
+          : new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: 0xc8dcff, transparent: true, opacity: 0.4, depthWrite: false }));
+        this.chuva.obj.frustumCulled = false;
+        this.cena.add(this.chuva.obj);
+      }
+    }
+    if (!this.chuva.obj) return;
+    const neve = tipo === 'snow';
+    const lado = this.distancia * 2.2;
+    const alto = this.distancia * 1.1;
+    const fx = this.foco.x / this.g;
+    const fz = this.foco.y / this.g;
+    const queda = (neve ? 0.12 : 1.5) * dt;
+    const vento = windDir * (neve ? 0.03 : tipo === 'storm' ? 0.3 : 0.12);
+    const pos = this.chuva.obj.geometry.attributes.position;
+    this.chuva.gotas.forEach((p, i) => {
+      p[1] -= queda;
+      if (p[1] < 0) { p[0] = Math.random() - 0.5; p[1] += 1; p[2] = Math.random() - 0.5; }
+      const x = fx + p[0] * lado + vento * (1 - p[1]) * alto;
+      const y = p[1] * alto;
+      const z = fz + p[2] * lado;
+      if (neve) { pos.setXYZ(i, x + Math.sin(p[1] * 20 + i) * 0.15, y, z); return; }
+      pos.setXYZ(i * 2, x, y, z);
+      pos.setXYZ(i * 2 + 1, x - vento * 0.7, y + 0.7, z);
+    });
+    pos.needsUpdate = true;
+  }
+
+  // ---------------------------------------------------------------
+
+  /** Volta ao 2D, olhando para o mesmo lugar. */
+  destroy() {
+    const { app, container, viewport } = this.engine;
+    app?.ticker.remove(this.antes, this);
+    app?.ticker.remove(this.depois, this);
+    container.removeEventListener('pointerdown', this.aoApertar, true);
+    container.removeEventListener('contextmenu', this.aoMenu, true);
+    window.removeEventListener('pointermove', this.aoMover);
+    window.removeEventListener('pointerup', this.aoSoltar, true);
+    window.removeEventListener('pointercancel', this.aoSoltar, true);
+    this.observador.disconnect();
+    Object.values(this.engine.tokens).forEach((t) => { this.devolverClique(t); if (!t.container.destroyed) t.body.visible = true; });
+    [...this.cartas.keys()].forEach((t) => this.tirar(t));
+    if (this.chuva?.obj) { this.chuva.obj.geometry.dispose(); this.chuva.obj.material.dispose(); }
+    this.formaCarta.dispose();
+    this.chao.geometry.dispose();
+    this.tabuleiro.geometry.dispose();
+    this.tabuleiro.material.dispose();
+    this.chao.material.map?.dispose();
+    this.chao.material.dispose();
+    this.renderer.dispose();
+    this.renderer.forceContextLoss();
+    this.renderer.domElement.remove();
+    this.camadaNomes.remove();
+    if (!app?.renderer || !viewport) return;
+    app.renderer.events.mapPositionToPoint = this.mapear2D;
+    app.canvas.style.opacity = '';
+    this.engine.hudLayer.visible = true;
+    if (this.engine.atmosphere) this.engine.atmosphere.particleLayer.visible = true;
+    app.renderer.resolution = this.engine.pickResolution();
+    app.resizeTo = this.antes2D.resizeTo;
+    app.resize();
+    viewport.scale.set(this.antes2D.escala);
+    this.engine.vista3d = null;
+    this.engine.centerOn(this.foco.x, this.foco.y);
+  }
+}

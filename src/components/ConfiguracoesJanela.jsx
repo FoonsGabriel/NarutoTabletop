@@ -5,6 +5,7 @@ import { getSfxVolume, isMuted, onMuteChange, setMuted, setSfxVolume } from '../
 import { onMusica, setMudoMusica, setVolumeMusica } from '../services/Musica';
 import { podeGravar } from '../services/Gravacao';
 import { animar } from '../services/Animacoes';
+import { definirMapa3D, mapa3DLigado } from '../services/Mapa3D';
 import AparelhosPanel from './AparelhosPanel';
 import ConfigGravacao from './ConfigGravacao';
 import MedirConexao from './MedirConexao';
@@ -117,6 +118,7 @@ function AbaSom() {
 function AbaTela() {
   const claro = useTemaClaro();
   const [animacoes, setAnimacoes] = useState(() => ler('animacoes', '1') !== '0');
+  const [em3d, setEm3d] = useState(mapa3DLigado);
   const [leve, setLeve] = useState(() => ler('vtt_modo_leve', '0') === '1');
   const [hud, setHud] = useState(() => { try { return JSON.parse(ler('vtt_hud_local', '{}')); } catch { return {}; } });
   const mudarHud = (chave) => {
@@ -130,6 +132,9 @@ function AbaTela() {
     <>
       <Linha titulo="Tema">
         <Escolha rotulo="Tema" opcoes={[[true, '📜 Claro'], [false, '🌙 Escuro']]} valor={claro} onChange={(v) => definirTema(v)} />
+      </Linha>
+      <Linha titulo="Mapa" explica="Só na sua tela. O 3D está em teste e pesa mais; se travar, volte ao 2D.">
+        <Escolha rotulo="Mapa" opcoes={[[false, '🗺️ 2D'], [true, '🧊 3D']]} valor={em3d} onChange={(v) => { setEm3d(v); definirMapa3D(v); }} />
       </Linha>
       <Linha titulo="Animações" explica="Janelas e cartões abrindo.">
         <Escolha rotulo="Animações" opcoes={[[true, 'Ligadas'], [false, 'Desligadas']]} valor={animacoes} onChange={(v) => { setAnimacoes(v); gravar('animacoes', v ? '1' : '0'); }} />

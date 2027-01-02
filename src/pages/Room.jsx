@@ -4,6 +4,7 @@ import FichasRecebidas from '../components/FichasRecebidas.jsx';
 import BarraFerramentas from '../components/BarraFerramentas.jsx';
 import { useParams, useNavigate } from 'react-router-dom';
 import { supabase } from '../services/supabase/client';
+import { definirMapa3D, mapa3DLigado } from '../services/Mapa3D';
 import { fichasEmMapasMontados } from '../services/CenasSalvas';
 import { buildRollRow, rollDice } from '../services/Rolls';
 import { actionsForRound, freeSlots, initiativeBonus, perdaPorCondicao, rollTiebreak, acoesDoParceiro, juntarAcoes, useAction as registrarAcao } from '../sistemas/shinobi/services/Combat';
@@ -103,11 +104,28 @@ export default function Room() {
   const [lowPower, setLowPower] = useState(() => {
     try { return window.localStorage.getItem('vtt_modo_leve') === '1'; } catch { return false; }
   });
+  // 🧊 Mapa em 3D (só neste aparelho). Gravando, volta ao 2D: o vídeo é montado a partir do mapa 2D.
+  const [em3d, setEm3d] = useState(mapa3DLigado);
+  const [gravandoMapa, setGravandoMapa] = useState(false);
+  const [mesaPronta, setMesaPronta] = useState(0);
+  useEffect(() => onGravacao((g) => setGravandoMapa(g.estado === 'gravando')), []);
+  const mostra3d = em3d && !gravandoMapa;
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!mesaPronta || !engine?.isReady) return;
+    setSlowHint(null);
+    engine.setVista3D(mostra3d).catch((error) => {
+      console.error('3D não abriu:', error);
+      definirMapa3D(false);
+      alert('Este aparelho não conseguiu abrir o 3D. O mapa continua em 2D.');
+    });
+  }, [mostra3d, mesaPronta]);
   // ⚙️ Configurações gerais mudaram (modo leve, o que aparece em cima dos bonecos): aplica na mesa.
   useEffect(() => {
     const mudou = (e) => {
       const d = e.detail || {};
       if ('modoLeve' in d) { setLowPower(d.modoLeve); engineRef.current?.setLowPower(d.modoLeve); }
+      if ('mapa3d' in d) setEm3d(d.mapa3d);
       if (d.hudMesa) { // opção da mesa que eu (Mestre) acabei de mudar
         setRoomData((r) => (r ? { ...r, hud_settings: d.hudMesa } : r));
         engineRef.current?.setHud(d.hudMesa);
@@ -523,6 +541,7 @@ export default function Room() {
         await engine.init(salaAgora);
 
         if (!isMounted) return;
+        setMesaPronta((n) => n + 1);
 
         // Marcadores (📍 ping e seta): cada um com a sua cor, o nome aparece junto.
         if (engine.marks) {
@@ -1065,11 +1084,12 @@ export default function Room() {
               if (error) console.error('Erro ao registrar a ação:', error);
             }}
           />
-          {slowHint && !lowPower && (
+          {slowHint && (em3d || !lowPower) && (
             <div className={`absolute left-1/2 top-2 z-30 flex w-max max-w-[calc(100%-6rem)] -translate-x-1/2 items-center gap-2 rounded-lg border border-amber-600 bg-zinc-950/95 px-2 py-1.5 text-[11px] text-amber-100 shadow-xl`}>
               <span>🐢 Está lento por aqui ({slowHint} FPS).</span>
-              <button type="button" onClick={() => { setLowPower(true); engineRef.current?.setLowPower(true); setSlowHint(null); }}
-                className="rounded bg-amber-600 px-2 py-0.5 font-bold text-black hover:bg-amber-500">Ligar modo leve</button>
+              {em3d ? <button type="button" onClick={() => { definirMapa3D(false); setSlowHint(null); }}
+                className="rounded bg-amber-600 px-2 py-0.5 font-bold text-black hover:bg-amber-500">Voltar ao 2D</button> : <button type="button" onClick={() => { setLowPower(true); engineRef.current?.setLowPower(true); setSlowHint(null); }}
+                className="rounded bg-amber-600 px-2 py-0.5 font-bold text-black hover:bg-amber-500">Ligar modo leve</button>}
               <button type="button" onClick={() => setSlowHint(null)} className="px-1 text-zinc-400 hover:text-white" title="Fechar">✕</button>
             </div>
           )}
@@ -1079,6 +1099,7 @@ export default function Room() {
             engineRef={engineRef}
             isGM={isGM}
             perigo={dangerZone}
+            em3d={mostra3d}
             onPerigo={() => { const next = !dangerZone; setDangerZone(next); engineRef.current?.setDangerZone(next); }}
             lugares={Array.isArray(mapaLayout?.lugares) ? mapaLayout.lugares : []}
             onIrPara={(lugar) => {

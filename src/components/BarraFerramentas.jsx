@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { definirMapa3D } from '../services/Mapa3D';
 
 /**
  * Barra de ferramentas da esquerda (design do Canva, etapa M2).
@@ -6,7 +7,7 @@ import { useEffect, useState } from 'react';
  * PC: no meio da altura, com nome. Celular: só ícones, embaixo da voz.
  * `lugares` = lista "Ir para" dos mapas grandes; `extra` = música tocando.
  */
-export default function BarraFerramentas({ engineRef, isGM, perigo = false, onPerigo, lugares = [], onIrPara, extra = null }) {
+export default function BarraFerramentas({ engineRef, isGM, perigo = false, onPerigo, lugares = [], onIrPara, em3d = false, extra = null }) {
   const [ferramenta, setFerramenta] = useState('mover'); // 'mover' | 'marcar' | 'regua' | 'limpar'
   const [lugaresAbertos, setLugaresAbertos] = useState(false);
 
@@ -46,6 +47,7 @@ export default function BarraFerramentas({ engineRef, isGM, perigo = false, onPe
       { id: 'limpar', icone: '🧹', nome: ferramenta === 'limpar' ? 'Limpando' : 'Limpar', dica: 'Limpar: arraste um retângulo no mapa e os itens de cenário dentro dele somem (árvores, pedras, barris, clones). Personagens e NPCs ficam. Esc volta para Mover.', ativo: ferramenta === 'limpar', onClick: () => escolher(ferramenta === 'limpar' ? 'mover' : 'limpar') },
     ] : []),
     { id: 'perigo', icone: '☠️', nome: 'Perigo', dica: 'Mostra onde os inimigos conseguem atacar no próximo turno. Vermelho: corpo a corpo. Laranja: à distância.', ativo: perigo, onClick: onPerigo },
+    { id: 'mapa3d', icone: em3d ? '🗺️' : '🧊', nome: em3d ? 'Ver 2D' : 'Ver 3D', dica: em3d ? 'Volta ao mapa visto de cima (mais leve)' : 'Mostra o mapa em 3D, só na sua tela (em teste)', ativo: false, onClick: () => definirMapa3D(!em3d) },
     ...(lugares.length ? [{ id: 'ir', icone: '🧭', nome: 'Ir para', dica: 'Leva a câmera até um lugar do mapa (só na sua tela)', ativo: lugaresAbertos, onClick: () => setLugaresAbertos((v) => !v) }] : []),
   ];
 
@@ -66,6 +68,14 @@ export default function BarraFerramentas({ engineRef, isGM, perigo = false, onPe
             </button>
           ))}
         </div>
+        {em3d && (
+          <div className="flex gap-1 rounded-lg border border-zinc-700 bg-zinc-950/90 p-1 shadow-xl md:w-full" title="Girar a câmera. No PC: arraste com o botão direito. No celular: torça com dois dedos.">
+            {[['↺', 'Girar para a esquerda', -1], ['↻', 'Girar para a direita', 1]].map(([icone, nome, lado]) => (
+              <button key={nome} type="button" aria-label={nome} onClick={() => engineRef.current?.vista3d?.girar(lado * (Math.PI / 4))}
+                className="h-8 flex-1 rounded-md px-1 text-lg leading-none text-zinc-200 hover:bg-zinc-800">{icone}</button>
+            ))}
+          </div>
+        )}
         {extra}
       </div>
       {lugaresAbertos && lugares.length > 0 && (

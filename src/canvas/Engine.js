@@ -669,6 +669,27 @@ export class CanvasEngine {
    * somem nomes, barras, quadrados de caminho/alcance, zona de perigo e avisos. Tudo continua
    * funcionando (só fica invisível); números de dano e efeitos continuam aparecendo.
    */
+  /**
+   * 🧊 Liga ou desliga o mapa em 3D (Vista3D.js, baixado só na primeira vez).
+   * Se o aparelho recusar, o erro sobe e a mesa continua no 2D.
+   */
+  async setVista3D(ligar) {
+    this.querVista3D = Boolean(ligar);
+    if (!ligar) {
+      this.vista3d?.destroy();
+      if (this.app?.ticker) this.app.ticker.maxFPS = this.pickMaxFps();
+      return;
+    }
+    if (this.vista3d) return;
+    const { Vista3D } = await import('./Vista3D.js');
+    // Enquanto baixava, a pessoa pode ter desligado ou saído da mesa.
+    if (!this.querVista3D || this.vista3d || !this.isReady || this.isDestroyed) return;
+    this.vista3d = new Vista3D(this);
+    this.app.ticker.maxFPS = this.pickMaxFps();
+    this.fps.warned = false;
+    this.fps.slowSince = 0;
+  }
+
   setCinema(on) {
     const liga = Boolean(on);
     if (this.cinema === liga) return;
@@ -681,6 +702,7 @@ export class CanvasEngine {
   showFloatingText(tokenId, text, color = 0xff4444) {
     const token = this.tokens[tokenId];
     if (!token || !this.hudLayer) return;
+    if (this.vista3d) { this.vista3d.numero(token, text, color); return; }
     const label = new PIXI.Text({
       text,
       style: { fontSize: 26, fontWeight: '900', fill: color, stroke: { color: 0x000000, width: 5 } },
@@ -798,7 +820,8 @@ export class CanvasEngine {
       this.app.ticker.maxFPS = this.pickMaxFps();
       // Densidade da tela também muda (modo leve = 1×).
       const resolution = this.pickResolution();
-      if (this.app.renderer.resolution !== resolution) {
+      if (this.vista3d) this.vista3d.ajustarTamanho();
+      else if (this.app.renderer.resolution !== resolution) {
         this.app.renderer.resolution = resolution;
         this.app.resize();
       }
@@ -816,7 +839,7 @@ export class CanvasEngine {
 
   /** Quadros por segundo: PC livre (até a taxa da tela), celular 60, modo leve 30. */
   pickMaxFps() {
-    return this.lowPower ? 30 : this.isMobile ? 60 : 0;
+    return this.lowPower ? 30 : this.isMobile || this.vista3d ? 60 : 0;
   }
 
   /**
@@ -831,7 +854,7 @@ export class CanvasEngine {
     fps.value = Math.round((fps.frames * 1000) / fps.time);
     fps.frames = 0;
     fps.time = 0;
-    if (this.lowPower || document.hidden) { fps.slowSince = 0; return; }
+    if ((this.lowPower && !this.vista3d) || document.hidden) { fps.slowSince = 0; return; }
     const now = performance.now();
     if (fps.value < 22) {
       if (!fps.slowSince) fps.slowSince = now;
@@ -1033,6 +1056,7 @@ export class CanvasEngine {
     event.preventDefault();
 
     const direction = event.deltaY < 0 ? 1 : -1;
+    if (this.vista3d) { this.vista3d.zoom(1 - 0.1 * direction); return; }
     const newScale = this.viewport.scale.x * (1 + 0.1 * direction);
     if (newScale < this.zoomMinimo() || newScale > 4) return;
 
@@ -1106,6 +1130,7 @@ export class CanvasEngine {
       }
 
       this.isDragging = true;
+      this.vista3d?.agarrar(event.client.x, event.client.y);
       this.lastPos = { x: event.global.x, y: event.global.y };
       this.downPos = { x: event.global.x, y: event.global.y };
     });
@@ -1141,6 +1166,7 @@ export class CanvasEngine {
         this.planner.preview(point.x, point.y);
       }
       if (!this.isDragging || !this.lastPos) return;
+      if (this.vista3d) { this.vista3d.arrastar(event.client.x, event.client.y); return; }
 
       this.viewport.x += event.global.x - this.lastPos.x;
       this.viewport.y += event.global.y - this.lastPos.y;
@@ -1169,6 +1195,7 @@ export class CanvasEngine {
   /** Põe o ponto (do mapa) no meio da tela. */
   centerOn(x, y) {
     if (!this.viewport || !this.app || !Number.isFinite(x) || !Number.isFinite(y)) return;
+    if (this.vista3d) { this.vista3d.centrar(x, y); return; }
     const { width, height } = this.app.screen;
     this.viewport.x = width / 2 - x * this.viewport.scale.x;
     this.viewport.y = height / 2 - y * this.viewport.scale.y;
@@ -1208,6 +1235,8 @@ export class CanvasEngine {
         this.pinch = {
           dist: Math.hypot(a.x - b.x, a.y - b.y) || 1,
           scale: this.viewport.scale.x,
+          mid,
+          angulo: Math.atan2(b.y - a.y, b.x - a.x),
           world: {
             x: (mid.x - this.viewport.x) / this.viewport.scale.x,
             y: (mid.y - this.viewport.y) / this.viewport.scale.y,
@@ -1240,6 +1269,17 @@ export class CanvasEngine {
         const [a, b] = [...this.touches.values()];
         const dist = Math.hypot(a.x - b.x, a.y - b.y) || 1;
         const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+        if (this.vista3d) {
+          // 3D: juntar/afastar = zoom; torcer = girar; os dois dedos para cima/baixo = inclinar.
+          const angulo = Math.atan2(b.y - a.y, b.x - a.x);
+          const torcao = Math.atan2(Math.sin(angulo - this.pinch.angulo), Math.cos(angulo - this.pinch.angulo));
+          this.vista3d.zoom(this.pinch.dist / dist);
+          this.vista3d.girar(torcao, (mid.y - this.pinch.mid.y) * 0.005);
+          Object.assign(this.pinch, { dist, angulo, mid });
+          this.isDragging = false;
+          this.lastPos = null;
+          return;
+        }
         const scale = Math.min(4, Math.max(this.zoomMinimo(), this.pinch.scale * (dist / this.pinch.dist)));
         this.viewport.scale.set(scale);
         // O ponto do mapa entre os dedos continua entre os dedos (zoom + arrastar juntos).
@@ -1305,6 +1345,8 @@ export class CanvasEngine {
     // Se o init ainda não terminou, ele mesmo descarta o app ao retomar.
     if (!this.isReady || !this.app) return;
 
+    this.querVista3D = false;
+    this.vista3d?.destroy();
     this.selecao?.destroy();
     this.app.canvas.removeEventListener('contextmenu', this.handleContextMenu);
     this.app.canvas.removeEventListener('wheel', this.handleWheel);
