@@ -1218,19 +1218,18 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
   const fullSheet = (
     <div className="flex h-full flex-col overflow-hidden bg-zinc-950 text-zinc-100">
       <div className="border-b border-zinc-800 p-3">
-        <div className="mb-2 flex items-center justify-between gap-2">
-          <div>
-            <h2 className="titulo-shinobi text-xl">Ficha do Shinobi</h2>
-          </div>
-          <div className="flex items-center gap-2">
+        {/* No celular: título e Fechar na primeira linha; as ferramentas descem para a segunda. */}
+        <div className="mb-3 flex flex-wrap items-center gap-2">
+          <h2 className="titulo-shinobi min-w-0 flex-1 truncate text-xl">Ficha do Shinobi</h2>
+          <div className="order-last flex w-full flex-wrap items-center gap-1.5 lg:order-none lg:w-auto lg:gap-2">
             <span className="rounded border border-red-900 bg-red-950/60 px-2 py-1 text-xs font-bold text-red-300">NC {draft.level || NC_DEFAULT}</span>
             <button onClick={() => setComIA(true)} className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs font-bold text-zinc-200 hover:border-red-600 hover:text-white" title="Peça ajuda à IA em qualquer parte da ficha; você vê o antes e o depois">✨ IA</button>
             <button onClick={baixarPdf} disabled={gerandoPdf} className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs font-bold text-zinc-200 hover:border-red-600 hover:text-white disabled:opacity-50" title="Baixar a ficha oficial do Shinobi no Sho preenchida (PDF para imprimir ou mandar para o Mestre)">{gerandoPdf ? '…' : '📄 PDF'}</button>
             {<button onClick={() => setVerVersoes(true)} className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs font-bold text-zinc-200 hover:border-red-600 hover:text-white" title="Voltar para uma versão salva antes">🕘 Versões</button>}
             <button onClick={mudarSimples} className={`rounded border px-2 py-1 text-xs font-bold ${simples ? 'border-emerald-700 bg-emerald-950/50 text-emerald-200' : 'border-zinc-700 bg-zinc-900 text-zinc-300 hover:text-white'}`} title={simples ? 'Modo simples: só o essencial. Clique para ver a ficha completa.' : 'Ficha completa. Clique para o modo simples (só o essencial).'}>{simples ? '🙂 Simples' : '🧠 Completa'}</button>
             <button onClick={alternarAjuda} className={`rounded border px-2 py-1 text-xs font-bold ${ajuda ? 'border-sky-600 bg-sky-950/60 text-sky-200' : 'border-zinc-700 bg-zinc-900 text-zinc-400 hover:text-white'}`} title="Mostrar ou esconder a explicação de cada aba">❓ Ajuda</button>
-            <button onClick={() => (foraDaMesa ? onFechar?.() : setExpanded(false))} className="rounded border border-zinc-700 bg-zinc-900 px-3 py-1 text-xs font-bold text-zinc-300 hover:border-red-600 hover:text-white" title={foraDaMesa ? 'Voltar para Minhas fichas' : 'Voltar para o modo compacto (Esc)'}>✕ Fechar</button>
           </div>
+          <button onClick={() => (foraDaMesa ? onFechar?.() : setExpanded(false))} className="rounded border border-zinc-700 bg-zinc-900 px-3 py-1 text-xs font-bold text-zinc-300 hover:border-red-600 hover:text-white" title={foraDaMesa ? 'Voltar para Minhas fichas' : 'Voltar para o modo compacto (Esc)'}>✕ Fechar</button>
         </div>
         <div className="grid grid-cols-4 gap-1 sm:grid-cols-7">
           {tabs.map(([key, label], index) => {
@@ -1511,11 +1510,11 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
         </section>}
       </div>
 
-      <div className="border-t border-zinc-800 bg-zinc-950 p-3"><div className="mb-2 flex items-center justify-between text-[10px] text-zinc-500"><span>{character ? 'Personagem salvo' : 'Novo personagem'}</span><span>{validation.length ? `${validation.length} pendência(s)` : 'Pronto para salvar'}</span></div>{guardados.length > 0 && <div className="mb-2 flex flex-wrap items-center gap-1 text-[10px]"><span className="font-bold text-emerald-300" title="Pontos que sobraram ficam guardados: dá pra salvar assim e gastar quando quiser.">💰 Guardados:</span>{guardados.map((g) => <button key={g.nome} type="button" onClick={() => setActiveTab(g.aba)} className="rounded-full border border-emerald-800 bg-emerald-950/40 px-2 py-0.5 text-emerald-200 hover:bg-emerald-900/50">{g.n} {g.nome}</button>)}</div>}{avisosFicha.map((a) => <p key={a} className="mb-1 text-[10px] text-amber-300">⚠️ {a}</p>)}{(() => {
+      <div className="border-t border-zinc-800 bg-zinc-950 p-3"><div className="mb-2 flex items-center justify-between text-[10px] text-zinc-500"><span>{character ? 'Personagem salvo' : 'Novo personagem'}</span><span>{validation.length ? `${validation.length} pendência(s)` : 'Pronto para salvar'}</span></div>{guardados.length > 0 && <div className="mb-2 flex flex-wrap items-center gap-1 text-[10px]"><span className="font-bold text-emerald-300" title="Pontos que sobraram ficam guardados: dá pra salvar assim e gastar quando quiser.">💰 Guardados:</span>{guardados.map((g) => <button key={g.nome} type="button" onClick={() => setActiveTab(g.aba)} className="rounded-full border border-emerald-800 bg-emerald-950/40 px-2 py-0.5 text-emerald-200 hover:bg-emerald-900/50">{g.n} {g.nome}</button>)}</div>}{avisosFicha.map((a) => <p key={a} className="mb-1 text-[10px] text-amber-300">⚠️ {a}</p>)}<div className="flex flex-wrap gap-2">{(() => {
         const order = tabs.map(([key]) => key);
         const next = order.find((key) => issuesByTab[key]?.length && key !== activeTab) || (!issuesByTab[activeTab]?.length ? order.find((key) => issuesByTab[key]?.length) : null);
-        return next ? <button type="button" onClick={() => setActiveTab(next)} className="mb-2 w-full rounded border border-amber-600 bg-amber-950/40 px-4 py-2 text-sm font-bold text-amber-200 hover:bg-amber-900/50">Próximo passo: {tabs.find(([key]) => key === next)[1]} →</button> : null;
-      })()}<button onClick={saveCharacter} disabled={saving} className="w-full rounded bg-red-700 px-4 py-3 text-sm font-black text-white transition hover:bg-red-600 disabled:cursor-wait disabled:opacity-60">{saving ? 'Salvando...' : character ? 'Salvar ficha' : 'Criar personagem'}</button>{character && !foraDaMesa && <button onClick={placeOnMap} disabled={placing} className="mt-2 w-full rounded border border-zinc-700 bg-zinc-900 px-4 py-2 text-sm font-bold text-zinc-200 transition hover:border-red-600 disabled:cursor-wait disabled:opacity-60">{placing ? 'Colocando...' : '📍 Colocar no mapa'}</button>}</div>
+        return next ? <button type="button" onClick={() => setActiveTab(next)} className="flex-1 whitespace-nowrap rounded border border-amber-600 bg-amber-950/40 px-3 py-2.5 text-sm font-bold text-amber-200 hover:bg-amber-900/50">Próximo passo: {tabs.find(([key]) => key === next)[1]} →</button> : null;
+      })()}<button onClick={saveCharacter} disabled={saving} className="flex-1 whitespace-nowrap rounded bg-red-700 px-3 py-2.5 text-sm font-black text-white transition hover:bg-red-600 disabled:cursor-wait disabled:opacity-60">{saving ? 'Salvando...' : character ? 'Salvar ficha' : 'Criar personagem'}</button>{character && !foraDaMesa && <button onClick={placeOnMap} disabled={placing} className="flex-1 whitespace-nowrap rounded border border-zinc-700 bg-zinc-900 px-3 py-2.5 text-sm font-bold text-zinc-200 transition hover:border-red-600 disabled:cursor-wait disabled:opacity-60">{placing ? 'Colocando...' : '📍 Colocar no mapa'}</button>}</div></div>
     </div>
   );
 

@@ -4,7 +4,6 @@ import { ARMAS } from '../data/Armas';
 import { ITENS_GERAIS } from '../data/Itens';
 import { trackedUpdate } from '../../../services/Undo';
 import { uid } from '../../../services/Uid';
-import DescansoPanel from './DescansoPanel.jsx';
 
 /**
  * Recompensas do fim da sessão (Livro Básico, pág. 31):
@@ -146,7 +145,6 @@ export default function RewardsPanel({ roomId }) {
 
   return (
     <div className="flex-1 space-y-3 overflow-y-auto p-3">
-      <DescansoPanel roomId={roomId} />
       <section className="space-y-2 rounded-lg border border-zinc-800 bg-zinc-950 p-3">
         <p className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">Para quem</p>
         {players.length === 0 && <p className="text-xs text-zinc-500">Nenhum personagem de jogador na sala.</p>}

@@ -172,6 +172,30 @@ export function poderDaVila(vila, nc) {
   return { id, name: '', level, efeitos };
 }
 
+// ---------- Biblioteca do Mestre: pastas, busca e repetidos ----------
+
+/** Texto para busca: minúsculo e sem acento. */
+export const semAcento = (v) => String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+
+/** "Yami 2" e "Yami 3" são o mesmo "Yami" na lista do mapa. */
+export const nomeBase = (nome) => String(nome || '').trim().replace(/\s+\d+$/, '');
+
+// Não contam para dizer se dois modelos são iguais: a pasta e os ids sorteados das armas.
+const FORA_DA_COMPARACAO = new Set(['pasta', 'uid']);
+const emOrdem = (v) => {
+  if (Array.isArray(v)) return v.map(emOrdem);
+  if (!v || typeof v !== 'object') return v ?? null;
+  return Object.fromEntries(Object.keys(v).sort()
+    .filter((k) => !FORA_DA_COMPARACAO.has(k) && v[k] !== undefined)
+    .map((k) => [k, emOrdem(v[k])]));
+};
+
+/** Dois modelos com a mesma assinatura são iguais em tudo (nome, números, aparência, armas, poderes). */
+export const assinaturaNpc = (npc) => JSON.stringify(emOrdem({
+  nome: semAcento(npc.name), rank: npc.rank, nc: npc.level, vit: npc.hp_max, ck: npc.chakra_max,
+  imagem: npc.avatar_url || null, ficha: npc.attributes,
+}));
+
 export const isNpcTemplate = (character) => Boolean(character?.is_npc && character?.attributes?.npc?.template);
 export const isNpcInstance = (character) => Boolean(character?.is_npc && character?.attributes?.npc && !character.attributes.npc.template);
 

@@ -480,6 +480,7 @@ export function resolveAttack({ modo, maxGrau = 4, target, defense = 'esquiva', 
     falhaCritica: g.falhaCritica,
     naoLetal: Boolean(modo.naoLetal), // dano não-letal não faz sangrar (pág. 258)
     grau: hit ? g.grau : 0,
+    grauRolado: g.falhaCritica ? 0 : g.grau, // tarja (pág. 134): explode mesmo se o alvo escapar, com o grau do arremesso
     dano,
     reason,
   };
@@ -513,7 +514,7 @@ export function rerolarAtaque(item) {
 // ---------------------------------------------------------------------
 
 /** Retorna os campos a gravar em characters (hp_current, attributes, active_modes). */
-export function damageUpdate(character, dano, { critico = false } = {}) {
+export function damageUpdate(character, dano, { critico = false, naoLetal = false, sangramentos = 1 } = {}) {
   const data = character.attributes || {};
   const equipment = data.equipment || null;
   const armor = equipment ? findArmor(equipment.armor) : null;
@@ -529,10 +530,12 @@ export function damageUpdate(character, dano, { critico = false } = {}) {
   }
 
   const hpBefore = Number(character.hp_current ?? character.hp_max ?? 0);
-  const hpAfter = hpBefore - rest; // pode ficar negativo (regra de ferimentos, pág. 258)
+  let hpAfter = hpBefore - rest; // pode ficar negativo (regra de ferimentos, pág. 258)
+  // Dano não letal (págs. 259–260): derruba (inconsciente, −1), mas nunca deixa morrendo nem mata.
+  if (naoLetal && hpAfter <= 0) hpAfter = Math.min(hpBefore, -1);
   const modes = Array.isArray(character.active_modes) ? [...character.active_modes] : [];
-  if (critico && dano > 0) {
-    modes.push({ id: newId(), name: 'Sangrando (crítico)', turns: null, drain: { chakra: 0, hp: 2 } });
+  if (critico && !naoLetal && dano > 0) {
+    for (let i = 0; i < sangramentos; i += 1) modes.push({ id: newId(), name: 'Sangrando (crítico)', turns: null, drain: { chakra: 0, hp: 2 } });
   }
   // Morrendo (−11 a −20, pág. 259): inconsciente e sangrando, −2 Vit por turno até ser estabilizado.
   if (hpAfter <= -11 && hpAfter > -21 && !modes.some((m) => /^morrendo/i.test(m.name || ''))) {

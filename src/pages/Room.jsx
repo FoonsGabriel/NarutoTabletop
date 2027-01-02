@@ -4,6 +4,7 @@ import FichasRecebidas from '../components/FichasRecebidas.jsx';
 import BarraFerramentas from '../components/BarraFerramentas.jsx';
 import { useParams, useNavigate } from 'react-router-dom';
 import { supabase } from '../services/supabase/client';
+import { fichasEmMapasMontados } from '../services/CenasSalvas';
 import { buildRollRow, rollDice } from '../services/Rolls';
 import { actionsForRound, freeSlots, initiativeBonus, perdaPorCondicao, rollTiebreak, acoesDoParceiro, juntarAcoes, useAction as registrarAcao } from '../sistemas/shinobi/services/Combat';
 import { deslocamentoBlocos, movementBudget, spendMovement } from '../sistemas/shinobi/services/Movement';
@@ -787,7 +788,8 @@ export default function Room() {
 
     // Cópia de NPC gerada pelo painel do Mestre: apaga a ficha junto (o modelo continua).
     const character = engineRef.current?.characters[token.character_id];
-    if (isNpcInstance(character)) {
+    const guardadas = isNpcInstance(character) ? await fichasEmMapasMontados(id).catch(() => null) : null;
+    if (guardadas && !guardadas.has(character.id)) { // num mapa montado, ela ainda será usada
       const { error: characterError } = await supabase.from('characters').delete().eq('id', character.id);
       if (characterError) console.error('Erro ao apagar a cópia do NPC:', characterError);
     }

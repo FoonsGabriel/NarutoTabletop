@@ -62,7 +62,7 @@ export const ARMAS = [
   w('Kunai', 'simples', 'arremesso', '2 Ryos cada', 1, { ataque: 'cc_cd', alcance: 15, unidades: 3, tipo: 'Perfuração' }),
   w('Arco Curto', 'simples', 'disparo', '30 Ryos', 1, { alcance: 25, tipo: 'Perfuração' }),
   w('Besta Leve', 'simples', 'disparo', '35 Ryos', 2, { alcance: 25, tipo: 'Perfuração' }),
-  w('Tarja Explosiva', 'simples', 'explosivo', '10 Ryos cada', 0, { danoFixo: 4, area: 5, critico: null, tipo: 'Fogo' }),
+  w('Tarja Explosiva', 'simples', 'explosivo', '10 Ryos cada', 0, { alcance: 15, danoFixo: 4, area: 5, critico: null, tipo: 'Fogo' }),
   w('Bomba de Fumaça', 'simples', 'explosivo', '10 Ryos cada', 0, { semDano: true, area: 10, critico: null }),
   w('Bomba Luminosa', 'simples', 'explosivo', '10 Ryos cada', 0, { semDano: true, area: 10, critico: null }),
 

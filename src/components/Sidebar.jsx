@@ -4,6 +4,7 @@ import {
   PainelCombate as CombatTracker,
   PainelNpcs as NpcPanel,
   Guia as TutorialPanel,
+  PainelDescanso as DescansoPanel,
   PainelPremios as RewardsPanel,
   itensLiberaveis,
 } from '../sistemas/shinobi/Index.js'; // porta de entrada do sistema
@@ -324,8 +325,9 @@ export default function Sidebar({
             {section === 'luzes' && <ScenePanel roomId={roomId} parts={['lights', 'terrain']} />}
             {section === 'nevoa' && <FogPanel roomId={roomId} />}
             {section === 'musica' && <MusicPanel roomId={roomId} />}
-            {section === 'npcs' && <NpcPanel roomId={roomId} playerId={playerId} playerName={playerName} onRoll={performRoll} />}
+            {section === 'npcs' && <NpcPanel roomId={roomId} playerId={playerId} playerName={playerName} onRoll={performRoll} onFecharMenu={onCloseMenu} />}
             {section === 'itens' && <ScenePanel roomId={roomId} parts={['props']} />}
+            {(section === 'descanso' || section === 'fimdecena') && <DescansoPanel roomId={roomId} parte={section} />}
             {section === 'cenas' && <ScenesPanel roomId={roomId} />}
           </div>
         )}
@@ -510,6 +512,8 @@ const GRUPOS_MENU = [
     { id: 'pedidos', icone: '📨', nome: 'Pedidos de ficha' },
   ] },
   { titulo: 'Depois', mestre: true, itens: [
+    { id: 'fimdecena', icone: '🎬', nome: 'Fim de cena', painel: true },
+    { id: 'descanso', icone: '🌙', nome: 'Descanso', painel: true },
     { id: 'recompensas', icone: '🎁', nome: 'Prêmios' },
   ] },
 ];

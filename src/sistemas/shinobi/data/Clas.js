@@ -553,9 +553,6 @@ export const TECNICAS_MOKUTON = [
   tec(7, 'Mokujin no Jutsu (Golem)', 'padrao', 'nivel', 'Golem de madeira Imenso (metade da Vit; regras do efeito Golem); você controla por concentração.', { fica: 'Mokujin (golem)' }),
 ];
 
-const NORMAL = (t) => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
-export const temAptidaoNome = (lista, nome) => lista.some((n) => NORMAL(n) === NORMAL(nome));
-
 // ---------------------------------------------------------------------
 // Livro de Hijutsus Vol. 2 (data/HijutsusVol2.js): entra sem repetir ids.
 // ---------------------------------------------------------------------

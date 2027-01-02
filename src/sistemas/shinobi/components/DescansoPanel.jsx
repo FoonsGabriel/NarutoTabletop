@@ -10,7 +10,7 @@ import { modosComVida } from '../data/Condicoes';
  *    sai de fatigado e exausto que não tenham duração própria; pílulas do soldado zeram.
  *  - Fim de cena: libera o Kawarimi e tira o que só valia na cena (Kinobori, Bunshin, posturas…).
  */
-export default function DescansoPanel({ roomId }) {
+export default function DescansoPanel({ roomId, parte }) {
   const [busy, setBusy] = useState(false);
   const [aviso, setAviso] = useState('');
 
@@ -51,15 +51,17 @@ export default function DescansoPanel({ roomId }) {
     setBusy(false);
   };
 
+  const noite = parte === 'descanso';
   return (
-    <section className="space-y-2 rounded-lg border border-zinc-800 bg-zinc-950 p-3">
-      <p className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">🌙 Descanso e cena</p>
-      <div className="grid grid-cols-2 gap-2">
-        <button type="button" disabled={busy} onClick={descansar} className="rounded border border-indigo-700 bg-indigo-950/50 py-2 text-xs font-bold text-indigo-100 hover:bg-indigo-900/60 disabled:opacity-50">🌙 Noite de descanso</button>
-        <button type="button" disabled={busy} onClick={fimDeCena} className="rounded border border-zinc-700 py-2 text-xs font-bold text-zinc-200 hover:border-orange-600 disabled:opacity-50">🎬 Fim de cena</button>
-      </div>
-      <p className="text-[10px] text-zinc-500">Descanso: +10 + 2×Vigor de Vitalidade e +5 + 2×Espírito de Chakra; tira fatigado/exausto e zera as pílulas (págs. 259–260). Fim de cena: libera o Kawarimi e encerra Kinobori, Bunshin, posturas…</p>
-      {aviso && <p className="text-[11px] text-zinc-300">{aviso}</p>}
+    <section className="space-y-3">
+      <p className="text-sm text-zinc-300">{noite
+        ? 'Uma noite de sono para todos os personagens dos jogadores. Recupera Vitalidade e Chakra, tira o cansaço e zera as pílulas.'
+        : 'Encerra o que só valia na cena: posturas, Bunshin, genjutsu e efeitos em turnos. O Kawarimi volta a poder ser usado.'}</p>
+      <button type="button" disabled={busy} onClick={noite ? descansar : fimDeCena} className="w-full rounded bg-red-600 py-2 text-sm font-black hover:bg-red-500 disabled:opacity-50">
+        {noite ? '🌙 Noite de descanso' : '🎬 Encerrar a cena'}
+      </button>
+      {noite && <p className="text-[11px] text-zinc-500">Vitalidade: +10 + 2×Vigor. Chakra: +5 + 2×Espírito (págs. 259–260).</p>}
+      {aviso && <p role="status" className="rounded border border-emerald-800 bg-emerald-950/40 p-2 text-xs text-emerald-200">{aviso}</p>}
     </section>
   );
 }

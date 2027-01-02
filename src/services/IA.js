@@ -95,9 +95,6 @@ export const ajudarFichaIA = ({ pedido, ficha, limites, nc = 4, papel = 'geral',
 export const interpretarRegraIA = ({ texto, personagens = [] }) =>
   chamar('/regras/interpretar', { texto, personagens, papel: 'mestre' }, { tempo: 300000 });
 
-/** livre: o Mestre marcou "Liberar regras" na ficha (pode misturar poderes de clãs diferentes). */
-export const sugerirFichaIA = ({ descricao, nc = 4, papel = 'geral', livre = false }) => chamar('/ficha', { descricao, nc, papel, livre });
-
 /**
  * Igual a perguntarIA, mas a resposta vai chegando aos pedaços: aoEscrever(textoAtéAgora) é chamado
  * a cada pedaço. Devolve { resposta, fontes }. Se o PC estiver com o servidor antigo, cai no perguntarIA.

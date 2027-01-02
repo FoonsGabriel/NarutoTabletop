@@ -14,19 +14,3 @@ export default function FundoSessaoZero({ children }) {
     </div>
   );
 }
-
-/** Ensō (círculo de pincel) com o selo 忍者 — decoração da tela de entrada. */
-export function TrajetoMarcador({ className = '' }) {
-  return (
-    <svg className={className} viewBox="0 0 420 220" aria-hidden="true">
-      <path d="M210 28 C 290 26, 350 82, 340 140 C 330 196, 250 214, 190 196 C 120 176, 96 110, 140 64 C 160 44, 186 34, 214 32"
-        fill="none" stroke="#1e1a17" strokeWidth="16" strokeLinecap="round" opacity="0.88" />
-      <path d="M214 32 C 236 30, 250 34, 262 40" fill="none" stroke="#1e1a17" strokeWidth="6" strokeLinecap="round" opacity="0.55" />
-      <g transform="translate(330 138) rotate(-4)">
-        <rect x="0" y="0" width="38" height="70" rx="3" fill="none" stroke="#b3261e" strokeWidth="3" />
-        <text x="19" y="30" textAnchor="middle" fontFamily="'Shippori Mincho B1', serif" fontSize="24" fontWeight="800" fill="#b3261e">忍</text>
-        <text x="19" y="60" textAnchor="middle" fontFamily="'Shippori Mincho B1', serif" fontSize="24" fontWeight="800" fill="#b3261e">者</text>
-      </g>
-    </svg>
-  );
-}

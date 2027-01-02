@@ -1,126 +1,66 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { supabase } from '../../../services/supabase/client';
-import ProtecaoErro from '../../../components/ProtecaoErro.jsx';
-import {
-  ATTRIBUTE_KEYS,
-  ATTRIBUTE_LABELS,
-  CREATURE_SIZES,
-  CREATURE_SPECIES,
-  NPC_STYLES,
-  allowedSizes,
-  buildNpc,
-  isNpcInstance,
-  isNpcTemplate,
-  poderDaVila,
-} from '../services/Npc';
-import AppearanceEditor from './AppearanceEditor.jsx';
-import { APARENCIAS_PADRAO, figureFor } from '../data/Aparencias';
-import { GALERIA_NPCS } from '../data/NpcsGaleria';
-import { getEngine, spawnPoints, withActiveMap } from '../../../canvas/Spawn';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { supabase } from '../../../services/supabase/client';
+import { fichasEmMapasMontados } from '../../../services/CenasSalvas';
+import ProtecaoErro from '../../../components/ProtecaoErro.jsx';
+import { assinaturaNpc, isNpcInstance, isNpcTemplate, nomeBase, semAcento } from '../services/Npc';
+import { figureFor } from '../data/Aparencias';
+import { getEngine, spawnPoints, withActiveMap } from '../../../canvas/Spawn';
 import CharacterSheet from './CharacterSheet.jsx';
-import { GRADUACOES, VILAS } from '../data/Ficha';
-import { uid } from '../../../services/Uid';
+import NpcArrumar from './NpcArrumar.jsx';
+import NpcEditar from './NpcEditar.jsx';
+import NpcNovo from './NpcNovo.jsx';
+import { Retrato, StatBlock, defaultAvatar, inputClass } from './NpcPecas.jsx';
 
-/**
- * Gerador rápido: o papel só escolhe o estilo de luta (pág. 281), o foco em Percepção
- * e as armas. Atributos, Vitalidade e Chakra seguem a regra do Bestiário pelo NC.
- */
-const PAPEIS = {
-  lutador: { label: 'Lutador (Taijutsu)', style: 'taijutsu', armas: ['kunai'] },
-  espadachim: { label: 'Espadachim', style: 'taijutsu', armas: ['katana', 'kunai'] },
-  ninjutsu: { label: 'Ninjutsu', style: 'ninjutsu', armas: ['kunai', 'shuriken'] },
-  genjutsu: { label: 'Genjutsu', style: 'genjutsu', armas: ['kunai'] },
-  sensor: { label: 'Sensor', style: 'genjutsu', usePerception: true, armas: ['kunai', 'senbon'] },
-  atirador: { label: 'Atirador (armas de arremesso)', style: 'ninjutsu', usePerception: true, armas: ['shuriken', 'kunai'] },
-  medico: { label: 'Ninja médico', style: 'ninjutsu', armas: ['kunai', 'senbon'] },
-  capanga: { label: 'Capanga (1 de Vitalidade)', capanga: true },
-};
-
-const inputClass = 'w-full rounded border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-sm text-white focus:border-red-500 focus:outline-none';
-const EMPTY_FORM = { type: 'capanga', name: '', nc: 4, style: 'taijutsu', usePerception: false, avatarUrl: '', figure: {}, species: 'caes', size: 'medio', vila: '' };
-
-// Ajustes do Mestre: deixam um bicho padrão mais forte ou mais fraco (só na cópia desta mesa).
-const EMPTY_TUNE = { hpMult: 1, hpBonus: 0, attrBonus: 0, precisaoBonus: 0, danoBonus: 0 };
-
-/** Todos os PdMs padrão do sistema (Livro Básico págs. 280–281 e Kuchiyose dos livros). */
-const SINGULAR = {
-  aguias: 'Águia', caes: 'Cão Ninja', cobras: 'Cobra', lesmas: 'Lesma', macacos: 'Macaco', sapos: 'Sapo',
-  tubaroes: 'Tubarão', baku: 'Baku', doninhas: 'Doninha', mariscos: 'Marisco', salamandras: 'Salamandra', tartarugas: 'Tartaruga',
-};
-
-const BESTIARY = [
-  { key: 'capanga', label: 'Capanga', sub: 'Básico · pág. 281', form: { type: 'capanga' }, img: APARENCIAS_PADRAO.capanga },
-  { key: 'taijutsu', name: 'Ninja de Taijutsu', label: 'Inimigo Taijutsu', sub: 'Básico · pág. 281', form: { type: 'inimigo', style: 'taijutsu' }, img: APARENCIAS_PADRAO.inimigo.taijutsu },
-  { key: 'ninjutsu', name: 'Ninja de Ninjutsu', label: 'Inimigo Ninjutsu', sub: 'Básico · pág. 281', form: { type: 'inimigo', style: 'ninjutsu' }, img: APARENCIAS_PADRAO.inimigo.ninjutsu },
-  { key: 'genjutsu', name: 'Ninja de Genjutsu', label: 'Inimigo Genjutsu', sub: 'Básico · pág. 281', form: { type: 'inimigo', style: 'genjutsu' }, img: APARENCIAS_PADRAO.inimigo.genjutsu },
-  ...Object.entries(APARENCIAS_PADRAO.vila).map(([key, vila]) => ({
-    key: `vila_${key}`,
-    name: `Ninja de ${vila.label}`,
-    label: vila.label,
-    sub: 'Inimigo · escolha o estilo',
-    form: { type: 'inimigo', style: 'taijutsu', vila: key },
-    img: { url: vila.url, fallback: '/sprites/Inimigo-Padrao.png' },
-  })),
-  ...Object.entries(CREATURE_SPECIES).map(([key, species]) => ({
-    key,
-    name: SINGULAR[key] || species.label,
-    label: species.label,
-    sub: species.livro || 'Básico · Kuchiyose',
-    form: { type: 'criatura', species: key },
-    img: { url: APARENCIAS_PADRAO.criatura[key], fallback: '/sprites/Inimigo-Padrao.png' },
-  })),
+const ehFicha = (n) => Boolean(n.attributes?.ficha_mestre);
+const FILTROS = [
+  ['todos', 'Todos', () => true],
+  ['importantes', 'Importantes', ehFicha],
+  ['inimigos', 'Inimigos', (n) => ['inimigo', 'capanga'].includes(n.attributes?.npc?.type)],
+  ['criaturas', 'Criaturas', (n) => n.attributes?.npc?.type === 'criatura'],
 ];
+const pastaDe = (n) => n.attributes?.pasta || '';
+const porNome = (a, b) => a.name.localeCompare(b.name, 'pt-BR', { numeric: true });
+const botao = 'rounded border border-zinc-700 px-2 py-1.5 text-xs font-bold text-zinc-200 hover:border-red-600 disabled:opacity-40';
 
-/** Aplica os ajustes do Mestre na ficha montada pelas regras. */
-function tuneNpc(npc, tune) {
-  const t = { ...EMPTY_TUNE, ...(tune || {}) };
-  const changed = Object.keys(EMPTY_TUNE).some((k) => Number(t[k]) !== EMPTY_TUNE[k]);
-  if (!changed) return npc;
-
-  const data = npc.attributes || {};
-  const meta = { ...(data.npc || {}) };
-  let attributes = data.attributes;
-  if (attributes && Number(t.attrBonus)) {
-    attributes = Object.fromEntries(Object.entries(attributes).map(([k, v]) => [k, Math.max(0, Number(v) + Number(t.attrBonus))]));
-  }
-
-  const precision = Number(t.precisaoBonus) || 0;
-  const damage = Number(t.danoBonus) || 0;
-  let combatBase = data.combat_base;
-  if (meta.type === 'capanga') {
-    meta.precisao_ataque = Number(meta.precisao_ataque || 0) + precision;
-    meta.precisao_defesa = Number(meta.precisao_defesa || 0) + precision;
-    meta.dano = Math.max(0, Number(meta.dano || 0) + damage);
-  } else {
-    if (precision) combatBase = { cc: 3 + precision, cd: 3 + precision, esq: 3 + precision, lm: 3 + precision };
-    if (damage) meta.dano_bonus = damage;
-  }
-
-  const hp = Math.max(1, Math.round(Number(npc.hp_max || 1) * Number(t.hpMult || 1) + Number(t.hpBonus || 0)));
-  meta.ajustes = t;
-  return {
-    ...npc,
-    rank: `${npc.rank} · ajustado`,
-    hp_max: hp,
-    hp_current: hp,
-    attributes: { ...data, attributes, ...(combatBase ? { combat_base: combatBase } : {}), npc: meta },
-  };
+/** Tokens de NPC que estão em algum mapa, lidos do mapa aberto (sem consultar o banco). */
+function useTokensDeNpc(npcs) {
+  const [tokens, setTokens] = useState([]);
+  useEffect(() => {
+    const ids = new Set(npcs.map((n) => n.id));
+    let antes = null;
+    const ler = () => {
+      const engine = getEngine();
+      const lista = Object.values(engine?.tokenRows || {})
+        .filter((t) => ids.has(t.character_id) && !t.is_clone)
+        .map((t) => ({ id: t.id, ficha: t.character_id, oculto: Boolean(t.is_hidden), aqui: engine.onActiveMap(t) }));
+      const agora = JSON.stringify(lista);
+      if (agora !== antes) { antes = agora; setTokens(lista); }
+    };
+    ler();
+    const timer = setInterval(ler, 700);
+    return () => clearInterval(timer);
+  }, [npcs]);
+  return tokens;
 }
 
-const defaultAvatar = (seed) => `https://api.dicebear.com/7.x/adventurer/png?seed=${encodeURIComponent(seed)}`;
-
-/** Painel do Mestre: modelos de NPC (capangas e inimigos) e colocação no mapa. */
-export default function NpcPanel({ roomId, playerId, playerName, onRoll }) {
-  // Abas: 📋 NPCs com ficha feita pelo Mestre (como jogador) | 📖 genéricos (bestiário e gerador).
-  const [aba, setAba] = useState('fichas');
-  const [fichaAberta, setFichaAberta] = useState(null); // id da ficha completa aberta
+/**
+ * 👤 NPCs do Mestre: quem está no mapa agora e a biblioteca (busca, filtros e pastas).
+ * Criar fica em NpcNovo; a limpeza de repetidos, em NpcArrumar.
+ */
+export default function NpcPanel({ roomId, playerId, playerName, onRoll, onFecharMenu }) {
+  const [tela, mudarTela] = useState('lista'); // lista | novo | arrumar
   const [npcs, setNpcs] = useState([]);
-  const [gridSize, setGridSize] = useState(64);
-  const [form, setForm] = useState(null); // null = formulário fechado
-  const [editingId, setEditingId] = useState(null);
+  const [fichaAberta, setFichaAberta] = useState(null); // id da ficha completa aberta
+  const [busca, setBusca] = useState('');
+  const [filtro, setFiltro] = useState('todos');
+  const [aberto, setAberto] = useState(null); // linha aberta
+  const [pastasAbertas, setPastasAbertas] = useState(() => new Set());
+  const [grupoAberto, setGrupoAberto] = useState(null);
+  const [selecao, setSelecao] = useState(null); // Set de ids, ou null = não está selecionando
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
+  const topo = useRef(null);
 
   const loadNpcs = useCallback(async () => {
     const { data, error } = await supabase
@@ -135,27 +75,176 @@ export default function NpcPanel({ roomId, playerId, playerName, onRoll }) {
 
   useEffect(() => {
     loadNpcs();
-    supabase.from('rooms').select('grid_size').eq('id', roomId).single()
-      .then(({ data }) => setGridSize(data?.grid_size || 64));
-
+    // No combate chegam vários avisos seguidos: junta tudo numa leitura só.
+    let timer = null;
+    const logo = () => { clearTimeout(timer); timer = setTimeout(loadNpcs, 300); };
     const channel = supabase
       .channel(`npcs_${roomId}`)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'characters', filter: `room_id=eq.${roomId}` }, loadNpcs)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'characters', filter: `room_id=eq.${roomId}` }, logo)
       // Exclusões chegam só com o id (sem room_id), então o filtro por sala as descartaria.
       .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'characters' }, (payload) => {
-        setNpcs((list) => list.filter((npc) => npc.id !== payload.old.id));
+        setNpcs((list) => (list.some((n) => n.id === payload.old.id) ? list.filter((n) => n.id !== payload.old.id) : list));
       })
       .subscribe();
 
     return () => {
+      clearTimeout(timer);
       supabase.removeChannel(channel);
     };
   }, [roomId, loadNpcs]);
 
-  const templates = useMemo(() => npcs.filter(isNpcTemplate), [npcs]);
-  const fichasMestre = useMemo(() => npcs.filter((n) => n.attributes?.ficha_mestre), [npcs]);
+  const setTela = (nova) => { setNotice(''); mudarTela(nova); };
+  const avisar = (texto) => { setNotice(texto); topo.current?.scrollTo({ top: 0 }); };
+  useEffect(() => {
+    if (!notice) return undefined;
+    const timer = setTimeout(() => setNotice(''), 6000);
+    return () => clearTimeout(timer);
+  }, [notice]);
 
-  // ---------------- 📋 Fichas do Mestre ----------------
+  const tokens = useTokensDeNpc(npcs);
+  const biblioteca = useMemo(() => npcs.filter((n) => isNpcTemplate(n) || ehFicha(n)).sort(porNome), [npcs]);
+  const pastas = useMemo(() => [...new Set(biblioteca.map(pastaDe).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'pt-BR')), [biblioteca]);
+
+  // ---------------- No mapa agora ----------------
+
+  const noMapa = useMemo(() => {
+    const porId = new Map(npcs.map((n) => [n.id, n]));
+    const grupos = new Map();
+    tokens.filter((t) => t.aqui && porId.has(t.ficha)).forEach((t) => {
+      const npc = porId.get(t.ficha);
+      const nome = nomeBase(npc.name) || 'NPC';
+      if (!grupos.has(nome)) grupos.set(nome, []);
+      grupos.get(nome).push({ ...t, npc });
+    });
+    return [...grupos].map(([nome, itens]) => ({ nome, itens: itens.sort((a, b) => porNome(a.npc, b.npc)) }))
+      .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+  }, [npcs, tokens]);
+  const totalNoMapa = noMapa.reduce((n, g) => n + g.itens.length, 0);
+  const foraDaqui = tokens.filter((t) => !t.aqui).length;
+
+  const verNoMapa = (tokenId) => {
+    const engine = getEngine();
+    const t = engine?.tokenRows?.[tokenId];
+    if (!t) return;
+    engine.centerOn?.(Number(t.x || 0), Number(t.y || 0));
+    if (window.innerWidth < 768) onFecharMenu?.(); // no celular o menu cobre o mapa
+  };
+
+  const mudarOculto = async (itens, oculto) => {
+    const { data, error } = await supabase.from('map_tokens').update({ is_hidden: oculto }).in('id', itens.map((i) => i.id)).select('*');
+    if (error) { alert('Não deu para mudar: ' + error.message); return; }
+    (data || []).forEach((row) => getEngine()?.upsertToken?.(row));
+  };
+
+  const tirarDoMapa = async (itens) => {
+    const quem = itens.length === 1 ? itens[0].npc.name : `os ${itens.length} "${nomeBase(itens[0].npc.name)}"`;
+    if (!window.confirm(`Tirar ${quem} do mapa?`)) return;
+    setBusy(true);
+    try {
+      const ids = itens.map((i) => i.id);
+      const fichas = itens.map((i) => i.ficha);
+      const { data: fila, error: erroFila } = await supabase.from('room_combat').select('character_id').in('character_id', fichas);
+      if (erroFila) throw erroFila;
+      if (fila.length) { avisar('Está na luta: tire da fila do combate primeiro.'); return; }
+      const guardadas = await fichasEmMapasMontados(roomId);
+      const { error } = await supabase.from('map_tokens').delete().in('id', ids);
+      if (error) throw error;
+      ids.forEach((id) => getEngine()?.removeToken?.(id));
+      // A cópia some junto; o original fica na biblioteca. Quem está num mapa montado é mantido.
+      const copias = itens.filter((i) => isNpcInstance(i.npc) && !guardadas.has(i.ficha)).map((i) => i.ficha);
+      if (copias.length) {
+        const { error: erroFicha } = await supabase.from('characters').delete().in('id', copias);
+        if (erroFicha) throw erroFicha;
+      }
+    } catch (e) {
+      alert('Não deu para tirar do mapa: ' + e.message);
+    } finally {
+      setBusy(false);
+      loadNpcs();
+    }
+  };
+
+  // ---------------- Colocar no mapa ----------------
+
+  const tokenDe = (npc, lugar) => ({
+    room_id: roomId, character_id: npc.id, name: npc.name,
+    image_url: npc.avatar_url || defaultAvatar(npc.name),
+    x: lugar.x, y: lugar.y, width: 1, height: 1, rotation: 0, layer: 'token',
+    is_hidden: true, // nasce oculto: o Mestre revela quando quiser
+    is_clone: false, sprite: withActiveMap(figureFor(npc)), // preso ao mapa em uso
+  });
+
+  /** Cópias novas de um modelo (cada uma com a sua Vitalidade). */
+  const criarCopias = async (modelo, quantos) => {
+    const base = nomeBase(modelo.name);
+    const usados = new Set(npcs.filter((n) => isNpcInstance(n)).map((n) => n.name.trim()));
+    const nomes = [];
+    if (quantos === 1 && !usados.has(modelo.name.trim())) nomes.push(modelo.name.trim());
+    for (let i = 1; nomes.length < quantos; i += 1) if (!usados.has(`${base} ${i}`)) nomes.push(`${base} ${i}`);
+    // eslint-disable-next-line no-unused-vars
+    const { id, created_at, ...campos } = modelo;
+    // eslint-disable-next-line no-unused-vars
+    const { pasta, ...atributos } = modelo.attributes;
+    const { data, error } = await supabase.from('characters').insert(nomes.map((name) => ({
+      ...campos, name, active_modes: [],
+      attributes: { ...atributos, npc: { ...atributos.npc, template: false, template_id: modelo.id } },
+    }))).select('*');
+    if (error) throw error;
+    return data;
+  };
+
+  /** Ficha completa é única: se está presa a outro mapa, vem para este; se já está neste, não duplica. */
+  const prepararFicha = async (ficha) => {
+    const { data: linhas, error } = await supabase.from('map_tokens').select('*').eq('character_id', ficha.id);
+    if (error) throw error;
+    if (linhas.some((t) => getEngine()?.onActiveMap?.(t))) return [];
+    if (linhas.length) await supabase.from('map_tokens').delete().in('id', linhas.map((t) => t.id));
+    // Saiu da montagem: daqui em diante a vida e o chakra atuais são do jogo.
+    if (ficha.attributes?.npc_novo) await supabase.from('characters').update({ attributes: { ...ficha.attributes, npc_novo: false } }).eq('id', ficha.id);
+    return [ficha];
+  };
+
+  const colocar = async (lista, quantos = 1) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const novos = [];
+      for (const npc of lista) novos.push(...(ehFicha(npc) ? await prepararFicha(npc) : await criarCopias(npc, quantos)));
+      if (!novos.length) { avisar('Já está no mapa.'); return; }
+      const lugares = spawnPoints(novos.length);
+      const { error } = await supabase.from('map_tokens').insert(novos.map((npc, i) => tokenDe(npc, lugares[i])));
+      if (error) throw error;
+      avisar(`${novos.length === 1 ? novos[0].name : `${novos.length} NPCs`} no mapa. Os jogadores só veem depois que você revelar.`);
+      setSelecao(null);
+    } catch (e) {
+      alert('Não deu para colocar no mapa: ' + e.message);
+    } finally {
+      setBusy(false);
+      loadNpcs();
+    }
+  };
+
+  // ---------------- Criar ----------------
+
+  /** Já existe um igual na biblioteca? Usa ele, em vez de criar outro com o mesmo nome. */
+  const criar = async (npc, quantos) => {
+    if (busy) return;
+    const chave = assinaturaNpc(npc);
+    let modelo = npcs.find((n) => isNpcTemplate(n) && assinaturaNpc(n) === chave);
+    if (!modelo) {
+      setBusy(true);
+      const { data, error } = await supabase.from('characters').insert({
+        ...npc, room_id: roomId, owner_id: null, is_npc: true, active_modes: [], overrides: {},
+      }).select('*').single();
+      setBusy(false);
+      if (error) { alert('Erro ao criar NPC: ' + error.message); return; }
+      modelo = data;
+    }
+    setTela('lista');
+    if (quantos > 0) await colocar([modelo], quantos);
+    else { avisar(`${modelo.name} está na biblioteca.`); loadNpcs(); }
+  };
+
   const novaFicha = async () => {
     if (busy) return;
     setBusy(true);
@@ -166,610 +255,244 @@ export default function NpcPanel({ roomId, playerId, playerName, onRoll }) {
     }).select('*').single();
     setBusy(false);
     if (error) { alert('Erro ao criar a ficha: ' + error.message); return; }
+    setTela('lista');
     loadNpcs();
     setFichaAberta(criada.id);
   };
 
-  // Único no mapa: se já está, mostra onde; se não, coloca (oculto, como todo NPC novo).
-  const [noMapaIds, setNoMapaIds] = useState(() => new Set());
-  const tokenDaFicha = (ficha) => noMapaIds.has(ficha.id) || Object.values(getEngine()?.tokenRows || {}).some((t) => t.character_id === ficha.id);
-  const fichaNoMapa = async (ficha) => {
-    const engine = getEngine();
-    const { data: linhas } = await supabase.from('map_tokens').select('*').eq('character_id', ficha.id);
-    const ja = (linhas || [])[0] || null;
-    if (ja && engine?.onActiveMap?.(ja)) {
-      engine.centerOn?.(Number(ja.x || 0), Number(ja.y || 0));
-      setNotice(`${ficha.name} já está no mapa: a câmera foi até ele.`);
-      return;
-    }
-    if (ja) await supabase.from('map_tokens').delete().eq('id', ja.id); // estava preso a outro mapa: traz para este
-    const [spot] = spawnPoints(1, gridSize);
-    const { error } = await supabase.from('map_tokens').insert({
-      room_id: roomId, character_id: ficha.id, name: ficha.name,
-      image_url: ficha.avatar_url || defaultAvatar(ficha.name),
-      x: spot.x, y: spot.y, width: 1, height: 1, rotation: 0, layer: 'token',
-      is_hidden: true, is_clone: false, sprite: withActiveMap(figureFor(ficha)),
-    });
-    if (error) { alert('Erro ao colocar no mapa: ' + error.message); return; }
-    setNoMapaIds((s) => new Set([...s, ficha.id]));
-    // Saiu da montagem: daqui em diante a vida e o chakra atuais são do jogo.
-    if (ficha.attributes?.npc_novo) await supabase.from('characters').update({ attributes: { ...ficha.attributes, npc_novo: false } }).eq('id', ficha.id);
-    setNotice(`${ficha.name} está no mapa (👻 oculto: clique nele e em "Revelar" quando quiser).`);
-  };
+  // ---------------- Editar, pasta e apagar ----------------
 
-  const apagarFicha = async (ficha) => {
-    if (!window.confirm(`Apagar a ficha de "${ficha.name}" para sempre? O token dele no mapa também some.`)) return;
-    await supabase.from('map_tokens').delete().eq('character_id', ficha.id);
-    const { error } = await supabase.from('characters').delete().eq('id', ficha.id);
-    if (error) alert('Erro ao apagar: ' + error.message);
-    else loadNpcs();
-  };
-  const instancesOf = (templateId) => npcs.filter((npc) => isNpcInstance(npc) && npc.attributes.npc.template_id === templateId);
-
-  // ---------------- Criar modelo ----------------
-
-  const createTemplate = async (event) => {
-    event.preventDefault();
-    if (busy) return;
-    setBusy(true);
-
-    const npc = tuneNpc(buildNpc(form), form.tune);
-    if (form.figure?.url) npc.attributes.npc.figure = form.figure;
-    if (form.vila && form.type !== 'criatura') npc.attributes.npc.vila = form.vila;
-    // Inimigo de Ninjutsu: já vem com o elemento da vila (sem vila: Ninpou).
-    if (form.type === 'inimigo' && form.style === 'ninjutsu') npc.attributes.powers_list = [poderDaVila(form.vila, form.nc)];
-    const { data: created, error } = await supabase.from('characters').insert({
-      ...npc,
-      room_id: roomId,
-      owner_id: null,
-      is_npc: true,
-      active_modes: [],
-      overrides: {},
-    }).select('*').single();
-
-    setBusy(false);
-    if (error) {
-      alert('Erro ao criar NPC: ' + error.message);
-      return;
-    }
-    const quantity = Number(form.placeNow || 0);
-    setForm(null);
+  const salvar = async (npc, patch) => {
+    const { error } = await supabase.from('characters').update(patch).eq('id', npc.id);
+    if (error) { alert('Erro ao salvar: ' + error.message); return; }
+    avisar('Salvo. Quem já está no mapa não muda.');
     loadNpcs();
-    if (created && quantity > 0) {
-      await placeOnMap(created, quantity);
-    } else {
-      setNotice(`${npc.name} salvo nos modelos da mesa. Use "Colocar no mapa" para adicioná-lo ao tabuleiro.`);
-    }
   };
 
-  // ---------------- Colocar no mapa ----------------
-
-  /** Cria N cópias independentes (cada uma com sua própria Vitalidade) e seus tokens. */
-  const placeOnMap = async (template, quantity) => {
-    if (busy) return;
+  const moverParaPasta = async (lista, escolha) => {
+    const pasta = (escolha === '＋' ? window.prompt('Nome da pasta:') : escolha)?.trim();
+    if (pasta == null || (escolha === '＋' && !pasta)) return;
     setBusy(true);
-    setNotice('');
-
-    const existing = instancesOf(template.id).length;
-    const copies = Array.from({ length: quantity }, (_, index) => {
+    for (const npc of lista) {
+      // Lê a ficha na hora: assim não grava por cima do que acabou de mudar nela.
+      const { data, error: lerErro } = await supabase.from('characters').select('attributes').eq('id', npc.id).single();
       // eslint-disable-next-line no-unused-vars
-      const { id, created_at, ...fields } = template;
-      return {
-        ...fields,
-        name: quantity === 1 && existing === 0 ? template.name : `${template.name} ${existing + index + 1}`,
-        attributes: {
-          ...template.attributes,
-          npc: { ...template.attributes.npc, template: false, template_id: template.id },
-        },
-        active_modes: [],
-      };
-    });
-
-    const { data: created, error } = await supabase.from('characters').insert(copies).select('*');
-    if (error) {
-      setBusy(false);
-      alert('Erro ao criar as cópias: ' + error.message);
-      return;
+      const { pasta: _antes, ...resto } = data?.attributes || {};
+      const { error } = lerErro ? { error: lerErro } : await supabase.from('characters').update({ attributes: pasta ? { ...resto, pasta } : resto }).eq('id', npc.id);
+      if (error) { alert(`Não deu para mover ${npc.name}: ${error.message}`); break; }
     }
-
-    // Tokens no meio da tela de quem clicou, em blocos livres ao redor.
-    const spots = spawnPoints(created.length, gridSize);
-    const tokens = created.map((character, index) => ({
-      room_id: roomId,
-      character_id: character.id,
-      name: character.name,
-      image_url: template.avatar_url || defaultAvatar(template.name),
-      x: spots[index].x,
-      y: spots[index].y,
-      width: 1,
-      height: 1,
-      rotation: 0,
-      layer: 'token',
-      is_hidden: true, // NPC novo nasce oculto: o Mestre revela quando quiser
-      is_clone: false,
-      sprite: withActiveMap(figureFor(template)), // corpo inteiro do modelo (preso ao mapa em uso)
-    }));
-
-    const { error: tokenError } = await supabase.from('map_tokens').insert(tokens);
     setBusy(false);
-
-    if (tokenError) {
-      alert('As fichas foram criadas, mas os tokens não: ' + tokenError.message);
-      return;
-    }
-    setNotice(`${quantity}× ${template.name} no mapa.`);
-  };
-
-  // ---------------- Gerador rápido ----------------
-
-  const [quick, setQuick] = useState({ vila: 'Konoha', grad: 'Chuunin', papel: 'lutador', qtd: 2 });
-
-  const quickCreate = async () => {
-    if (busy) return;
-    const papel = PAPEIS[quick.papel];
-    const grad = GRADUACOES.find((g) => g.valor === quick.grad) || GRADUACOES[1];
-    const vila = VILAS.find((v) => v.valor === quick.vila);
-    const vilaNome = quick.vila === 'Nukenin' ? 'Nukenin' : `de ${quick.vila}`;
-    const name = papel.capanga ? `Capanga ${vilaNome}` : `${grad.valor} ${vilaNome}${quick.papel === 'lutador' ? '' : ` (${papel.label.replace(/ \(.*\)$/, '')})`}`;
-    const npc = buildNpc({ type: papel.capanga ? 'capanga' : 'inimigo', name, nc: grad.nc, style: papel.style, usePerception: Boolean(papel.usePerception) });
-    if (vila && quick.vila !== 'Nukenin') npc.attributes.npc.vila = quick.vila.toLowerCase();
-    if (papel.armas) npc.attributes.equipment = { weapons: papel.armas.map((id) => ({ uid: uid(), id })), armor: 'nenhuma' };
-    // Ninjutsu: já vem com o elemento da vila (Konoha Katon, Suna Fuuton…; outras vilas: Ninpou).
-    if (quick.papel === 'ninjutsu') npc.attributes.powers_list = [poderDaVila(quick.vila, grad.nc)];
-    npc.attributes.npc.notas = `${papel.label} · ${grad.valor} (NC ${grad.nc}) · gerado pelo gerador rápido`;
-
-    setBusy(true);
-    const { data: created, error } = await supabase.from('characters').insert({
-      ...npc, room_id: roomId, owner_id: null, is_npc: true, active_modes: [], overrides: {},
-    }).select('*').single();
-    setBusy(false);
-    if (error) { alert('Erro ao criar NPC: ' + error.message); return; }
+    setSelecao(null);
+    if (pasta) setPastasAbertas((s) => new Set([...s, pasta]));
     loadNpcs();
-    if (created) await placeOnMap(created, Math.max(1, Math.min(8, Number(quick.qtd) || 1)));
   };
 
-  // ---------------- Editar / apagar modelo ----------------
-
-  const saveTemplate = async (template, patch) => {
-    const { error } = await supabase.from('characters').update(patch).eq('id', template.id);
-    if (error) alert('Erro ao salvar: ' + error.message);
-    else {
-      setEditingId(null);
-      loadNpcs();
-    }
+  const apagar = async (lista) => {
+    const nomes = lista.length === 1 ? `"${lista[0].name}"` : `${lista.length} NPCs`;
+    const aviso = lista.some(ehFicha) ? 'Ficha completa sai do mapa também.' : 'As cópias que já estão no mapa continuam.';
+    if (!window.confirm(`Apagar ${nomes} da biblioteca para sempre? ${aviso}`)) return;
+    const { error } = await supabase.from('characters').delete().in('id', lista.map((n) => n.id)); // o token da ficha sai junto (banco)
+    if (error) { alert('Erro ao apagar: ' + error.message); return; }
+    setSelecao(null);
+    setAberto(null);
+    loadNpcs();
   };
 
-  const deleteTemplate = async (template) => {
-    if (!window.confirm(`Apagar o modelo "${template.name}"? As cópias que já estão no mapa continuam.`)) return;
-    const { error } = await supabase.from('characters').delete().eq('id', template.id);
-    if (error) alert('Erro ao apagar: ' + error.message);
-    else loadNpcs();
-  };
+  // ---------------- Lista da biblioteca ----------------
 
-  const preview = form ? tuneNpc(buildNpc(form), form.tune) : null;
-  const openFromBestiary = (entry) => {
-    const base = { ...EMPTY_FORM, ...entry.form, name: entry.name || entry.label, tune: { ...EMPTY_TUNE }, placeNow: 1 };
-    const sizes = allowedSizes(base.species, base.nc);
-    setForm({ ...base, size: sizes.includes('medio') ? 'medio' : sizes[sizes.length - 1] });
+  const passa = FILTROS.find(([id]) => id === filtro)[2];
+  const texto = semAcento(busca);
+  const achados = biblioteca.filter((n) => passa(n) && (!texto || semAcento(`${n.name} ${n.rank} ${pastaDe(n)}`).includes(texto)));
+  const escolhidos = selecao ? biblioteca.filter((n) => selecao.has(n.id)) : [];
+  const alternar = (ids) => setSelecao((atual) => {
+    const novo = new Set(atual);
+    const todos = ids.every((id) => novo.has(id));
+    ids.forEach((id) => (todos ? novo.delete(id) : novo.add(id)));
+    return novo;
+  });
+
+  const escolherPasta = (lista, valor = '') => (
+    <select value={valor} disabled={busy} aria-label="Pasta" onChange={(e) => moverParaPasta(lista, e.target.value === '-' ? '' : e.target.value)} className={inputClass}>
+      {lista === escolhidos && <option value="" disabled>📁 Pasta…</option>}
+      <option value={lista === escolhidos ? '-' : ''}>Sem pasta</option>
+      {pastas.map((p) => <option key={p} value={p}>{p}</option>)}
+      <option value="＋">＋ Nova pasta…</option>
+    </select>
+  );
+
+  const linha = (npc) => {
+    const ficha = ehFicha(npc);
+    const token = ficha ? tokens.find((t) => t.ficha === npc.id && t.aqui) : null;
+    const expandido = !selecao && aberto === npc.id;
+    return (
+      <li key={npc.id} className="rounded border border-zinc-800 bg-zinc-950">
+        <div className="flex items-center gap-2 p-1.5">
+          {selecao && <input type="checkbox" checked={selecao.has(npc.id)} onChange={() => alternar([npc.id])} aria-label={`Selecionar ${npc.name}`} className="ml-1 h-4 w-4" />}
+          <button type="button" aria-expanded={selecao ? undefined : expandido} onClick={() => (selecao ? alternar([npc.id]) : setAberto(expandido ? null : npc.id))} className="flex min-w-0 flex-1 items-center gap-2 text-left">
+            <Retrato npc={npc} />
+            <span className="min-w-0">
+              <span className="block truncate text-sm font-bold">{npc.name}</span>
+              <span className="block truncate text-[11px] text-zinc-500">{[ficha ? '★ Importante' : npc.rank.replace(/^Inimigo · |^Criatura · /, ''), `NC ${npc.level || npc.attributes?.nc || 4}`, `Vit ${npc.hp_max}`].join(' · ')}</span>
+            </span>
+          </button>
+          {!selecao && (token
+            ? <button type="button" onClick={() => verNoMapa(token.id)} className={botao}>🎯 Ver</button>
+            : <button type="button" disabled={busy} onClick={() => colocar([npc])} className={botao}>Colocar</button>)}
+        </div>
+        {expandido && <Detalhes npc={npc} ficha={ficha} busy={busy} pasta={escolherPasta([npc], pastaDe(npc))}
+          onColocar={(q) => colocar([npc], q)} onSalvar={(patch) => salvar(npc, patch)} onFicha={() => setFichaAberta(npc.id)} onApagar={() => apagar([npc])} />}
+      </li>
+    );
   };
 
   return (
-    <div className="flex h-full flex-col overflow-hidden bg-zinc-900 text-white">
-      <div className="border-b border-zinc-800 p-3">
-        <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-red-400">Painel do Mestre</p>
-        <div className="mt-1 grid grid-cols-2 gap-1">
-          {[['fichas', '📋 Fichas do Mestre'], ['genericos', '📖 Genéricos']].map(([id, rotulo]) => (
-            <button key={id} type="button" onClick={() => setAba(id)}
-              className={`rounded border px-2 py-1.5 text-xs font-black ${aba === id ? 'border-red-600 bg-red-950/50 text-red-100' : 'border-zinc-700 text-zinc-400 hover:text-white'}`}>{rotulo}</button>
-          ))}
-        </div>
-        <p className="mt-1 text-[10px] text-zinc-500">{aba === 'fichas'
-          ? 'NPCs importantes, com ficha completa igual à de jogador (atributos, perícias, poderes, equipamento). Cada um é único no mapa.'
-          : 'Inimigos e criaturas padrão do sistema, prontos em segundos. Ajuste o NC, o tamanho e, se quiser, deixe mais forte ou mais fraco.'}</p>
-      </div>
+    <div className="flex h-full flex-col overflow-hidden text-white">
+      <div ref={topo} className="flex-1 space-y-3 overflow-y-auto">
+        {notice && <p role="status" className="rounded border border-emerald-800 bg-emerald-950/40 p-2 text-xs text-emerald-200">{notice}</p>}
 
-      <div className="flex-1 space-y-3 overflow-y-auto p-3">
-        {notice && <div className="rounded border border-emerald-800 bg-emerald-950/40 p-2 text-xs text-emerald-200">{notice}</div>}
+        {tela === 'novo' && <NpcNovo busy={busy} onCriar={criar} onFichaCompleta={novaFicha} onVoltar={() => setTela('lista')} />}
+        {tela === 'arrumar' && <NpcArrumar roomId={roomId} onVoltar={() => { setTela('lista'); loadNpcs(); }} onFeito={(t) => { setTela('lista'); avisar(t); loadNpcs(); }} />}
 
-        {aba === 'fichas' && (
-          <section className="space-y-2">
-            <button type="button" disabled={busy} onClick={novaFicha}
-              className="w-full rounded-lg bg-red-700 py-2 text-sm font-black hover:bg-red-600 disabled:opacity-50">＋ Nova ficha de NPC (em branco)</button>
-            {!fichasMestre.length && <p className="rounded border border-zinc-800 p-2 text-xs text-zinc-500">Nenhuma ficha ainda. Crie uma e monte do jeito que quiser, como se fosse um jogador.</p>}
-            {fichasMestre.map((f) => {
-              const noMapa = Boolean(tokenDaFicha(f));
-              return (
-                <div key={f.id} className="rounded-lg border border-zinc-800 bg-zinc-950 p-2">
-                  <div className="flex items-center gap-2">
-                    <img src={figureFor(f).url} onError={(e) => { e.currentTarget.onerror = null; e.currentTarget.src = f.avatar_url || defaultAvatar(f.name); }} alt="" className="h-10 w-10 shrink-0 rounded bg-zinc-800 object-contain" />
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-bold">{f.name}</p>
-                      <p className="truncate text-[10px] text-zinc-500">{[f.rank, f.clan, `NC ${f.level || f.attributes?.nc || 4}`].filter(Boolean).join(' · ')} · ❤ {f.hp_current}/{f.hp_max} · 🔷 {f.chakra_current}/{f.chakra_max}</p>
-                    </div>
-                  </div>
-                  <div className="mt-1.5 grid grid-cols-[1fr_1fr_auto] gap-1">
-                    <button type="button" onClick={() => setFichaAberta(f.id)} className="rounded border border-zinc-700 py-1 text-[11px] font-bold text-zinc-200 hover:border-red-600">✏️ Ficha</button>
-                    <button type="button" onClick={() => fichaNoMapa(f)} className="rounded border border-zinc-700 py-1 text-[11px] font-bold text-zinc-200 hover:border-red-600">{noMapa ? '🎯 Ver no mapa' : '📍 Colocar no mapa'}</button>
-                    <button type="button" onClick={() => apagarFicha(f)} title="Apagar a ficha" className="rounded border border-zinc-800 px-2 text-[11px] text-zinc-500 hover:text-red-400">🗑</button>
-                  </div>
-                </div>
-              );
-            })}
-          </section>
-        )}
-        {fichaAberta && createPortal((
-          <div className="fixed inset-0 z-[70] overflow-y-auto bg-black/85 p-2 sm:p-6">
-            <div className="mx-auto max-w-4xl">
-              <ProtecaoErro nome="a ficha"><CharacterSheet foraDaMesa fichaId={fichaAberta} roomId={roomId} playerId={playerId} playerName={playerName} onRoll={onRoll}
-                onFechar={() => { setFichaAberta(null); loadNpcs(); }} onSalvo={() => loadNpcs()} /></ProtecaoErro>
-            </div>
-          </div>
-        ), document.body)}
-
-        {aba === 'genericos' && <>
-
-        {/* ---------- Gerador rápido ---------- */}
-        {!form && (
-          <section className="space-y-2 rounded-lg border border-red-900/60 bg-red-950/20 p-3">
-            <p className="text-[10px] font-bold uppercase tracking-wider text-red-300">⚡ Gerador rápido</p>
-            <div className="grid grid-cols-2 gap-2">
-              <label className="text-[10px] text-zinc-400">Vila
-                <select value={quick.vila} onChange={(e) => setQuick({ ...quick, vila: e.target.value })} className={`${inputClass} mt-0.5`}>
-                  {VILAS.map((v) => <option key={v.valor} value={v.valor}>{v.rotulo}</option>)}
-                </select>
-              </label>
-              <label className="text-[10px] text-zinc-400">Graduação
-                <select value={quick.grad} onChange={(e) => setQuick({ ...quick, grad: e.target.value })} className={`${inputClass} mt-0.5`}>
-                  {GRADUACOES.map((g) => <option key={g.valor} value={g.valor}>{g.valor} (NC {g.nc})</option>)}
-                </select>
-              </label>
-              <label className="text-[10px] text-zinc-400">Papel
-                <select value={quick.papel} onChange={(e) => setQuick({ ...quick, papel: e.target.value })} className={`${inputClass} mt-0.5`}>
-                  {Object.entries(PAPEIS).map(([key, p]) => <option key={key} value={key}>{p.label}</option>)}
-                </select>
-              </label>
-              <label className="text-[10px] text-zinc-400">Quantos
-                <select value={quick.qtd} onChange={(e) => setQuick({ ...quick, qtd: Number(e.target.value) })} className={`${inputClass} mt-0.5`}>
-                  {[1, 2, 3, 4, 5, 6, 8].map((n) => <option key={n} value={n}>{n}</option>)}
-                </select>
-              </label>
-            </div>
-            <button type="button" disabled={busy} onClick={quickCreate} className="w-full rounded bg-red-600 py-2 text-sm font-black text-white hover:bg-red-500 disabled:opacity-50">
-              Gerar e colocar no mapa
-            </button>
-          </section>
-        )}
-
-        {/* ---------- Galeria do Bestiário ---------- */}
-        {!form && (
-          <div className="grid grid-cols-3 gap-1.5">
-            {BESTIARY.map((entry) => (
-              <button key={entry.key} type="button" onClick={() => openFromBestiary(entry)}
-                className="flex flex-col items-center rounded-lg border border-zinc-800 bg-zinc-950 p-1.5 text-center hover:border-red-600">
-                <BestiaryImage img={entry.img} />
-                <span className="mt-1 text-[11px] font-bold leading-tight">{entry.label}</span>
-                <span className="text-[9px] leading-tight text-zinc-500">{entry.sub}</span>
-              </button>
-            ))}
-            <button type="button" onClick={() => setForm({ ...EMPTY_FORM, tune: { ...EMPTY_TUNE }, placeNow: 1 })}
-              className="flex flex-col items-center justify-center rounded-lg border border-dashed border-zinc-700 p-1.5 text-[11px] font-bold text-zinc-400 hover:border-red-600 hover:text-white">
-              <span className="text-2xl">✏️</span>Do zero
-            </button>
-          </div>
-        )}
-
-        {/* ---------- Galeria extra (imagens prontas; o Mestre ajusta tipo e nome) ---------- */}
-        {!form && (
-          <details className="rounded-lg border border-zinc-800 bg-zinc-950/60 p-2">
-            <summary className="cursor-pointer text-[11px] font-bold uppercase tracking-wider text-zinc-300">🖼️ Mais NPCs ({GALERIA_NPCS.length})</summary>
-            <p className="mt-1 text-[10px] text-zinc-500">Imagens prontas. Nome, tipo e altura são um palpite: confira no formulário antes de criar.</p>
-            <div className="mt-2 grid grid-cols-3 gap-1.5">
-              {GALERIA_NPCS.map((g) => (
-                <button key={g.arquivo} type="button"
-                  onClick={() => openFromBestiary({ name: g.nome, form: { ...g.form, figure: { url: `/sprites/${g.arquivo}`, heightCells: g.altura, fallback: '/sprites/Inimigo-Padrao.png' } } })}
-                  className="flex flex-col items-center rounded-lg border border-zinc-800 bg-zinc-950 p-1.5 text-center hover:border-red-600">
-                  <BestiaryImage img={{ url: `/sprites/${g.arquivo}`, fallback: '/sprites/Inimigo-Padrao.png' }} />
-                  <span className="mt-1 text-[11px] font-bold leading-tight">{g.nome}</span>
-                  <span className="text-[9px] leading-tight text-zinc-500">{g.form.type === 'criatura' ? 'Criatura' : g.form.type === 'capanga' ? 'Capanga' : `Inimigo · ${g.form.style}`}</span>
-                </button>
-              ))}
-            </div>
-          </details>
-        )}
-
-        {/* ---------- Formulário de criação ---------- */}
-        {form && (
-          <form onSubmit={createTemplate} className="space-y-2 rounded-lg border border-red-900 bg-zinc-950 p-3">
-            <div className="grid grid-cols-3 gap-1">
-              {[['capanga', 'Capanga'], ['inimigo', 'Inimigo'], ['criatura', 'Criatura']].map(([value, label]) => (
-                <button key={value} type="button" onClick={() => setForm({ ...form, type: value })}
-                  className={`rounded border py-1.5 text-xs font-bold ${form.type === value ? 'border-red-500 bg-red-900/60' : 'border-zinc-700 text-zinc-400'}`}>
-                  {label}
-                </button>
-              ))}
+        {tela === 'lista' && (
+          <>
+            <div className="flex gap-2">
+              <input type="search" value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Buscar NPC…" aria-label="Buscar NPC" className={`${inputClass} min-w-0 flex-1`} />
+              <button type="button" onClick={() => setTela('novo')} className="shrink-0 rounded bg-red-600 px-3 text-sm font-black hover:bg-red-500">＋ Novo</button>
             </div>
 
-            <div className="grid grid-cols-3 gap-1">
-              <input autoFocus value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder={form.type === 'capanga' ? 'Ex.: Bandido' : 'Ex.: Nukenin da Névoa'} className={`${inputClass} col-span-2`} />
-              <input type="number" min="4" max="20" value={form.nc} onChange={(e) => {
-                const nc = Number(e.target.value);
-                const sizes = allowedSizes(form.species, nc);
-                setForm({ ...form, nc, size: sizes.includes(form.size) ? form.size : (sizes.includes('medio') ? 'medio' : sizes[sizes.length - 1]) });
-              }} title="Nível da Campanha (NC)" className={inputClass} />
-            </div>
+            {/* ---------- No mapa agora ---------- */}
+            {!texto && (
+              <section>
+                <p className="mb-1 text-xs font-bold text-zinc-400">No mapa agora ({totalNoMapa})</p>
+                {!totalNoMapa && <p className="text-xs text-zinc-500">Ninguém neste mapa.</p>}
+                <ul className="space-y-1">
+                  {noMapa.map(({ nome, itens }) => {
+                    const varios = itens.length > 1;
+                    const ver = grupoAberto === nome;
+                    return (
+                      <li key={nome} className="rounded border border-zinc-800 bg-zinc-950 p-1.5">
+                        <NoMapa nome={varios ? `${nome} ×${itens.length} ${ver ? '▾' : '▸'}` : itens[0].npc.name} itens={itens} busy={busy}
+                          onNome={() => (varios ? setGrupoAberto(ver ? null : nome) : verNoMapa(itens[0].id))} onOculto={mudarOculto} onTirar={tirarDoMapa} />
+                        {varios && ver && (
+                          <ul className="mt-1 space-y-1 border-l-2 border-zinc-800 pl-2">
+                            {itens.map((i) => (
+                              <li key={i.id}><NoMapa nome={i.npc.name} itens={[i]} busy={busy} onNome={() => verNoMapa(i.id)} onOculto={mudarOculto} onTirar={tirarDoMapa} /></li>
+                            ))}
+                          </ul>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+                {foraDaqui > 0 && <p className="mt-1 text-[11px] text-zinc-500">Mais {foraDaqui} em outros mapas.</p>}
+              </section>
+            )}
 
-            {form.type === 'criatura' && (
-              <div className="grid grid-cols-2 gap-1">
-                <select
-                  value={form.species}
-                  onChange={(e) => {
-                    const species = e.target.value;
-                    const sizes = allowedSizes(species, form.nc);
-                    setForm({ ...form, species, size: sizes.includes(form.size) ? form.size : 'medio' });
-                  }}
-                  className={inputClass}
-                >
-                  {Object.entries(CREATURE_SPECIES).map(([key, species]) => <option key={key} value={key}>{species.label}</option>)}
-                </select>
-                <select
-                  value={form.size}
-                  onChange={(e) => {
-                    const size = e.target.value;
-                    // Altura no mapa acompanha o tamanho (se já tiver imagem).
-                    const figure = form.figure?.url ? { ...form.figure, heightCells: CREATURE_SIZES[size].heightCells } : form.figure;
-                    setForm({ ...form, size, figure });
-                  }}
-                  className={inputClass}
-                >
-                  {allowedSizes(form.species, form.nc).map((key) => <option key={key} value={key}>{CREATURE_SIZES[key].label}</option>)}
-                </select>
+            {/* ---------- Biblioteca ---------- */}
+            <section className="space-y-2">
+              <div className="flex items-center gap-2">
+                <p className="flex-1 text-xs font-bold text-zinc-400">Biblioteca ({biblioteca.length})</p>
+                {biblioteca.length > 0 && <button type="button" onClick={() => setSelecao(selecao ? null : new Set())} className={botao}>{selecao ? 'Cancelar' : 'Selecionar'}</button>}
+                {!selecao && npcs.length > 0 && <button type="button" onClick={() => setTela('arrumar')} className={botao}>🧹 Arrumar</button>}
               </div>
-            )}
 
-            {form.type === 'inimigo' && (
-              <>
-                <select value={form.style} onChange={(e) => setForm({ ...form, style: e.target.value })} className={inputClass}>
-                  {Object.entries(NPC_STYLES).map(([key, style]) => <option key={key} value={key}>{style.label}</option>)}
-                </select>
-                {form.style !== 'taijutsu' && (
-                  <label className="flex items-center gap-2 text-xs text-zinc-400">
-                    <input type="checkbox" checked={form.usePerception} onChange={(e) => setForm({ ...form, usePerception: e.target.checked })} />
-                    Focar Percepção no lugar de Agilidade
-                  </label>
-                )}
-              </>
-            )}
+              <div role="group" aria-label="Filtro" className="flex gap-1">
+                {FILTROS.map(([id, nome]) => (
+                  <button key={id} type="button" aria-pressed={filtro === id} onClick={() => setFiltro(id)}
+                    className={`flex-1 rounded border py-1 text-[11px] font-bold ${filtro === id ? 'border-red-600 bg-red-950/50 text-red-100' : 'border-zinc-800 text-zinc-400 hover:text-white'}`}>{nome}</button>
+                ))}
+              </div>
 
-            {form.type !== 'criatura' && (
-              <select value={form.vila || ''} onChange={(e) => setForm({ ...form, vila: e.target.value })} title="Vila (muda a aparência)" className={inputClass}>
-                <option value="">Sem vila (aparência do estilo)</option>
-                {Object.entries(APARENCIAS_PADRAO.vila).map(([key, vila]) => <option key={key} value={key}>{vila.label}</option>)}
-              </select>
-            )}
+              {selecao && (
+                <div className="sticky top-0 z-10 space-y-1 rounded border border-red-900 bg-zinc-900 p-2">
+                  <p className="text-xs font-bold">{escolhidos.length ? `${escolhidos.length} selecionado${escolhidos.length > 1 ? 's' : ''}` : 'Toque em quem quer selecionar'}</p>
+                  {escolhidos.length > 0 && (
+                    <>
+                      {escolherPasta(escolhidos)}
+                      <div className="flex gap-1">
+                        <button type="button" disabled={busy} onClick={() => colocar(escolhidos)} className={`${botao} flex-1`}>Colocar no mapa</button>
+                        <button type="button" disabled={busy} onClick={() => apagar(escolhidos)} className={`${botao} text-red-300`}>Apagar</button>
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
 
-            <AppearanceEditor value={form.figure} onChange={(figure) => setForm({ ...form, figure })} />
+              {!biblioteca.length && <p className="text-xs text-zinc-500">Nenhum NPC ainda. Toque em ＋ Novo.</p>}
+              {biblioteca.length > 0 && !achados.length && <p className="text-xs text-zinc-500">Nenhum NPC assim.</p>}
 
-            <TuneEditor tune={form.tune || EMPTY_TUNE} isCapanga={form.type === 'capanga'} onChange={(tune) => setForm({ ...form, tune })} />
-
-            {preview && <StatBlock npc={preview} />}
-
-            <p className="text-[10px] text-zinc-600">
-              {form.type === 'capanga'
-                ? 'Regra do livro (pág. 281): precisão 3 + NC, dano NC − 3, 1 de Vitalidade.'
-                : form.type === 'criatura'
-                  ? 'Regra do Kuchiyose (págs. 225–229): atributos principais da espécie, ajuste de tamanho, Vitalidade pela metade, dano = Força − 3.'
-                  : 'Regra do livro (pág. 281): máximo de pontos nos atributos do estilo; perícias usam o nível do atributo.'}
-            </p>
-
-            <div className="flex gap-1">
-              <label className="flex items-center gap-1 text-[11px] text-zinc-400" title="Quantos colocar no mapa agora (0 = só salvar o modelo)">
-                No mapa
-                <input type="number" min="0" max="20" value={form.placeNow ?? 1} onChange={(e) => setForm({ ...form, placeNow: Math.max(0, Math.min(20, Number(e.target.value) || 0)) })}
-                  className="w-12 rounded border border-zinc-700 bg-zinc-900 px-1 py-1.5 text-center text-sm text-white" />
-              </label>
-              <button type="submit" disabled={busy || !form.name.trim()} className="flex-1 rounded bg-red-600 py-2 text-sm font-bold hover:bg-red-700 disabled:opacity-40">
-                {Number(form.placeNow ?? 1) > 0 ? `Criar e colocar ${form.placeNow ?? 1}` : 'Salvar modelo'}
-              </button>
-              <button type="button" onClick={() => setForm(null)} className="rounded border border-zinc-700 px-3 text-sm text-zinc-400 hover:text-white">Cancelar</button>
-            </div>
-          </form>
+              {pastas.map((pasta) => {
+                const dentro = achados.filter((n) => pastaDe(n) === pasta);
+                if (!dentro.length) return null;
+                const ver = Boolean(texto) || pastasAbertas.has(pasta);
+                return (
+                  <div key={pasta}>
+                    <div className="flex items-center gap-2">
+                      {selecao && <input type="checkbox" checked={dentro.every((n) => selecao.has(n.id))} onChange={() => alternar(dentro.map((n) => n.id))} aria-label={`Selecionar a pasta ${pasta}`} className="ml-2 h-4 w-4" />}
+                      <button type="button" aria-expanded={ver} onClick={() => setPastasAbertas((s) => { const n = new Set(s); if (!n.delete(pasta)) n.add(pasta); return n; })}
+                        className="flex min-w-0 flex-1 items-center gap-2 rounded px-1 py-2 text-left text-sm font-bold text-zinc-200 hover:bg-zinc-800">
+                        <span aria-hidden="true">📁</span><span className="min-w-0 flex-1 truncate">{pasta} ({dentro.length})</span><span className="text-zinc-500" aria-hidden="true">{ver ? '▾' : '▸'}</span>
+                      </button>
+                    </div>
+                    {ver && <ul className="mt-1 space-y-1 pl-3">{dentro.map(linha)}</ul>}
+                  </div>
+                );
+              })}
+              <ul className="space-y-1">{achados.filter((n) => !pastaDe(n)).map(linha)}</ul>
+            </section>
+          </>
         )}
-
-        {/* ---------- Lista de modelos ---------- */}
-        {templates.length > 0 && <p className="pt-1 text-[10px] font-bold uppercase tracking-wider text-zinc-500">Modelos desta mesa</p>}
-
-        {templates.map((template) => (
-          <TemplateCard
-            key={template.id}
-            template={template}
-            onMap={instancesOf(template.id).length}
-            editing={editingId === template.id}
-            busy={busy}
-            onEdit={() => setEditingId(editingId === template.id ? null : template.id)}
-            onPlace={(quantity) => placeOnMap(template, quantity)}
-            onSave={(patch) => saveTemplate(template, patch)}
-            onDelete={() => deleteTemplate(template)}
-          />
-        ))}
-        </>}
-      </div>
-    </div>
-  );
-}
-
-/** Resumo dos números de um NPC. */
-function StatBlock({ npc }) {
-  const info = npc.attributes?.npc || {};
-  const attrs = npc.attributes?.attributes;
-
-  return (
-    <div className="rounded border border-zinc-800 bg-zinc-900 p-2 text-[11px]">
-      <div className="mb-1 flex justify-between">
-        <span className="text-zinc-400">{npc.rank} · NC {npc.level}</span>
-        <span className="font-bold">VIT {npc.hp_max} · CK {npc.chakra_max}</span>
       </div>
 
-      {info.type === 'capanga' ? (
-        <p className="text-zinc-300">Ataque +{info.precisao_ataque} · Defesa +{info.precisao_defesa} · Dano {info.dano} · Iniciativa +{info.iniciativa}</p>
-      ) : (
-        <>
-          <div className="grid grid-cols-4 gap-x-2 gap-y-0.5">
-            {ATTRIBUTE_KEYS.map((key) => (
-              <span key={key} className="flex justify-between text-zinc-400">
-                {ATTRIBUTE_LABELS[key].slice(0, 3)} <b className="text-white">{attrs?.[key] ?? 0}</b>
-              </span>
-            ))}
+      {fichaAberta && createPortal((
+        <div className="fixed inset-0 z-[70] overflow-y-auto bg-black/85 p-2 sm:p-6">
+          <div className="mx-auto max-w-4xl">
+            <ProtecaoErro nome="a ficha"><CharacterSheet foraDaMesa fichaId={fichaAberta} roomId={roomId} playerId={playerId} playerName={playerName} onRoll={onRoll}
+              onFechar={() => { setFichaAberta(null); loadNpcs(); }} onSalvo={() => loadNpcs()} /></ProtecaoErro>
           </div>
-          <p className="mt-1 text-zinc-400">
-            Iniciativa +{info.iniciativa}
-            {info.type === 'criatura' && <> · Dano {info.dano} · {info.pontos_poder} pts de poder</>}
-          </p>
-          {info.type === 'criatura' && info.notas && (
-            <details className="mt-1">
-              <summary className="cursor-pointer text-zinc-500 hover:text-zinc-300">Regras da espécie</summary>
-              <p className="mt-1 whitespace-pre-line text-[10px] leading-snug text-zinc-400">{info.notas}</p>
-            </details>
-          )}
-        </>
-      )}
-    </div>
-  );
-}
-
-function TemplateCard({ template, onMap, editing, busy, onEdit, onPlace, onSave, onDelete }) {
-  const [quantity, setQuantity] = useState(1);
-  const info = template.attributes?.npc || {};
-  const [draft, setDraft] = useState(null);
-
-  useEffect(() => {
-    if (editing) {
-      setDraft({
-        name: template.name,
-        avatar_url: template.avatar_url || '',
-        hp_max: template.hp_max,
-        chakra_max: template.chakra_max,
-        iniciativa: info.iniciativa ?? 0,
-        precisao_ataque: info.precisao_ataque ?? 0,
-        precisao_defesa: info.precisao_defesa ?? 0,
-        dano: info.dano ?? 0,
-        notas: info.notas || '',
-        figure: info.figure || {},
-      });
-    }
-  }, [editing]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const save = () => {
-    const npc = {
-      ...info,
-      iniciativa: Number(draft.iniciativa),
-      notas: draft.notas,
-      figure: draft.figure?.url ? draft.figure : undefined,
-      ...(info.type === 'capanga'
-        ? { precisao_ataque: Number(draft.precisao_ataque), precisao_defesa: Number(draft.precisao_defesa), dano: Number(draft.dano) }
-        : {}),
-    };
-    onSave({
-      name: draft.name.trim() || template.name,
-      avatar_url: draft.avatar_url || null,
-      hp_max: Number(draft.hp_max),
-      hp_current: Number(draft.hp_max),
-      chakra_max: Number(draft.chakra_max),
-      chakra_current: Number(draft.chakra_max),
-      attributes: { ...template.attributes, npc },
-    });
-  };
-
-  const field = (key, label) => (
-    <label className="text-[10px] text-zinc-500">
-      {label}
-      <input type="number" value={draft[key]} onChange={(e) => setDraft({ ...draft, [key]: e.target.value })} className={inputClass} />
-    </label>
-  );
-
-  return (
-    <div className="overflow-hidden rounded-lg border border-zinc-800 bg-zinc-950">
-      <div className="flex items-center gap-2 p-2">
-        <img src={figureFor(template).url} onError={(e) => { e.currentTarget.onerror = null; e.currentTarget.src = template.avatar_url || defaultAvatar(template.name); }} alt="" className="h-10 w-10 shrink-0 rounded bg-zinc-800 object-contain" />
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-black">{template.name}</p>
-          <p className="truncate text-[10px] text-zinc-500">{template.rank} · NC {template.level}{onMap ? ` · ${onMap} no mapa` : ''}</p>
         </div>
-        <button onClick={onEdit} title="Editar modelo" className="text-xs text-zinc-500 hover:text-white">✏️</button>
-        <button onClick={onDelete} title="Apagar modelo" className="text-xs text-zinc-600 hover:text-red-400">✕</button>
-      </div>
+      ), document.body)}
+    </div>
+  );
+}
 
-      {!editing && <div className="px-2 pb-2"><StatBlock npc={template} /></div>}
+/** Uma linha de "No mapa agora": um NPC ou o grupo inteiro. */
+function NoMapa({ nome, itens, busy, onNome, onOculto, onTirar }) {
+  const ocultos = itens.filter((i) => i.oculto).length;
+  const npc = itens[0].npc;
+  return (
+    <div className="flex items-center gap-2">
+      <button type="button" onClick={onNome} title={itens.length > 1 ? 'Ver um por um' : 'Ver no mapa'} className="flex min-w-0 flex-1 items-center gap-2 text-left">
+        <Retrato npc={npc} className="h-8 w-8" />
+        <span className="min-w-0">
+          <span className="block truncate text-sm font-bold">{nome}</span>
+          <span className="block text-[11px] text-zinc-500">{itens.length === 1 ? `Vit ${npc.hp_current}/${npc.hp_max}` : ''}{ocultos ? `${itens.length === 1 ? ' · ' : ''}${ocultos === itens.length ? 'oculto' : `${ocultos} ocultos`}` : ''}</span>
+        </span>
+      </button>
+      <button type="button" onClick={() => onOculto(itens, !ocultos)} className={botao}>{ocultos ? 'Revelar' : 'Ocultar'}</button>
+      <button type="button" disabled={busy} onClick={() => onTirar(itens)} aria-label={`Tirar ${nome} do mapa`} title="Tirar do mapa" className="px-1.5 py-1 text-zinc-500 hover:text-red-400">✕</button>
+    </div>
+  );
+}
 
-      {editing && draft && (
-        <div className="space-y-2 border-t border-zinc-800 p-2">
-          <input value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} className={inputClass} />
-          <input value={draft.avatar_url} onChange={(e) => setDraft({ ...draft, avatar_url: e.target.value })} placeholder="URL da imagem" className={inputClass} />
-          <div className="grid grid-cols-3 gap-1">
-            {field('hp_max', 'Vitalidade')}
-            {field('chakra_max', 'Chakra')}
-            {field('iniciativa', 'Iniciativa')}
-            {info.type === 'capanga' && field('precisao_ataque', 'Ataque')}
-            {info.type === 'capanga' && field('precisao_defesa', 'Defesa')}
-            {info.type === 'capanga' && field('dano', 'Dano')}
-          </div>
-          <AppearanceEditor value={draft.figure} onChange={(figure) => setDraft({ ...draft, figure })} />
-          <textarea value={draft.notas} onChange={(e) => setDraft({ ...draft, notas: e.target.value })} placeholder="Notas (técnicas, táticas…)" className={`${inputClass} min-h-14`} />
-          <p className="text-[10px] text-zinc-600">Mudanças valem para as próximas cópias; as que já estão no mapa não mudam.</p>
-          <button onClick={save} className="w-full rounded bg-emerald-700 py-1.5 text-xs font-bold hover:bg-emerald-600">Salvar modelo</button>
+/** O que aparece ao tocar num NPC da biblioteca. */
+function Detalhes({ npc, ficha, busy, pasta, onColocar, onSalvar, onFicha, onApagar }) {
+  const [quantos, setQuantos] = useState(1);
+  const [editando, setEditando] = useState(false);
+  return (
+    <div className="space-y-2 border-t border-zinc-800 p-2">
+      {editando ? <NpcEditar template={npc} onSave={(patch) => { onSalvar(patch); setEditando(false); }} /> : !ficha && <StatBlock npc={npc} />}
+      {!ficha && !editando && (
+        <div className="flex gap-1">
+          <input type="number" min="1" max="20" value={quantos} onChange={(e) => setQuantos(Math.max(1, Math.min(20, Number(e.target.value) || 1)))} aria-label="Quantos" className="w-14 rounded border border-zinc-700 bg-zinc-900 px-1 text-center text-sm" />
+          <button type="button" disabled={busy} onClick={() => onColocar(quantos)} className={`${botao} flex-1`}>Colocar {quantos > 1 ? `${quantos} ` : ''}no mapa</button>
         </div>
       )}
-
-      <div className="flex gap-1 border-t border-zinc-800 p-2">
-        <input type="number" min="1" max="20" value={quantity} onChange={(e) => setQuantity(Math.max(1, Math.min(20, Number(e.target.value) || 1)))} title="Quantidade" className="w-14 rounded border border-zinc-700 bg-zinc-900 px-1 text-center text-sm" />
-        <button onClick={() => onPlace(quantity)} disabled={busy} className="flex-1 rounded bg-zinc-800 py-1.5 text-xs font-bold hover:bg-zinc-700 disabled:opacity-40">
-          📍 Colocar {quantity > 1 ? `${quantity}×` : ''} no mapa
-        </button>
+      <label className="block text-[11px] text-zinc-400">Pasta{pasta}</label>
+      <div className="flex gap-1">
+        <button type="button" onClick={ficha ? onFicha : () => setEditando(!editando)} className={`${botao} flex-1`}>{ficha ? 'Abrir ficha' : editando ? 'Cancelar edição' : 'Editar'}</button>
+        <button type="button" onClick={onApagar} className={`${botao} text-red-300`}>Apagar</button>
       </div>
     </div>
-  );
-}
-
-/** Imagem do card do Bestiário: tenta a imagem do tipo, depois a genérica, depois um ícone. */
-function BestiaryImage({ img }) {
-  const [src, setSrc] = useState(img?.url);
-  const [failed, setFailed] = useState(false);
-  if (failed || !src) return <div className="flex h-14 w-12 items-center justify-center text-2xl">🐾</div>;
-  return (
-    <img
-      src={src}
-      alt=""
-      className="h-14 w-12 object-contain"
-      onError={() => {
-        if (img?.fallback && src !== img.fallback) setSrc(img.fallback);
-        else setFailed(true);
-      }}
-    />
-  );
-}
-
-/** Ajustes do Mestre: fortalecer ou enfraquecer o bicho padrão. */
-function TuneEditor({ tune, isCapanga, onChange }) {
-  const set = (key, value) => onChange({ ...tune, [key]: value });
-  const num = (key, props = {}) => (
-    <input type="number" value={tune[key]} onChange={(e) => set(key, Number(e.target.value) || 0)}
-      className="w-full rounded border border-zinc-700 bg-zinc-900 px-1 py-1 text-center text-sm text-white" {...props} />
-  );
-  return (
-    <details className="rounded border border-amber-900/60 bg-amber-950/10">
-      <summary className="cursor-pointer px-2 py-1.5 text-[11px] font-bold text-amber-300">⚙️ Ajustes do Mestre (mais forte / mais fraco)</summary>
-      <div className="grid grid-cols-2 gap-1.5 p-2 text-[10px] text-zinc-400">
-        <label>Vitalidade ×
-          <select value={tune.hpMult} onChange={(e) => set('hpMult', Number(e.target.value))}
-            className="w-full rounded border border-zinc-700 bg-zinc-900 px-1 py-1 text-sm text-white">
-            {[0.5, 1, 1.5, 2, 3, 5].map((m) => <option key={m} value={m}>×{m}</option>)}
-          </select>
-        </label>
-        <label>Vitalidade +/−{num('hpBonus')}</label>
-        {!isCapanga && <label>Todos os atributos +/−{num('attrBonus', { min: -5, max: 10 })}</label>}
-        <label>Precisão +/−{num('precisaoBonus', { min: -5, max: 10 })}</label>
-        <label>Dano base +/−{num('danoBonus', { min: -5, max: 20 })}</label>
-        <p className="col-span-2 text-[10px] text-zinc-500">Vale só para este modelo da mesa; o bicho padrão do livro não muda.</p>
-      </div>
-    </details>
   );
 }

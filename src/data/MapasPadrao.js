@@ -192,6 +192,3 @@ export async function colocarItensPadrao(roomId, mapId) {
   const { error } = await supabase.from('map_tokens').insert(linhas);
   if (error) console.warn('Itens do mapa padrão não entraram:', error.message);
 }
-
-/** Luzes do mapa padrão para um mapa já existente (mesas antigas). */
-export const luzesPadrao = (mapId) => LUZES.map((l) => ({ ...l, id: uid(), mapId }));

@@ -813,6 +813,8 @@ export default function JutsuPanel({
       const full = {
         ...res, dano, id: uid(), attackerName: actor.name, targetName: s.character.name,
         targetCharacterId: s.character.id, targetTokenId: s.token.id, attackerTokenId: actorTokenId, weapon: jutsu.nome, danoBase: mode.danoBase,
+        // Crítico que já causa outra condição: 1 sangramento a cada 4 de dano base (pág. 278).
+        sangramentos: jutsu.efeito.aplica ? Math.max(1, Math.floor(mode.danoBase / 4)) : 1,
         drenar: res.hit ? params.drena : 0, // Kikai Ninpou / Kikaichuu: chakra drenado do alvo
       };
       // Dokujutsu (pág. 201): ao ferir, o veneno escolhido entra (resistência 8 + Venefício).

@@ -22,6 +22,7 @@ export { default as MenuDoTurno } from './components/TurnMenu.jsx';
 export { default as CardDoToken } from './components/TokenCard.jsx';
 export { default as PainelNpcs } from './components/NpcPanel.jsx';
 export { default as PainelCombate } from './components/CombatTracker.jsx';
+export { default as PainelDescanso } from './components/DescansoPanel.jsx';
 export { default as PainelPremios } from './components/RewardsPanel.jsx';
 export { default as Guia } from './components/TutorialPanel.jsx';
 export { default as EditorAparencia } from './components/AppearanceEditor.jsx';

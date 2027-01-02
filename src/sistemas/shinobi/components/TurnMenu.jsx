@@ -512,6 +512,45 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
     return sacou && registerAction('padrao', sacou, true) ? '' : 'sem ação para sacar';
   };
 
+  // ---------- Tarja Explosiva (pág. 134): esfera de 5 m ----------
+  const explode = (option) => Boolean(option?.arma?.grupo === 'explosivo' && option.modo.area && option.modo.danoBase > 0);
+  /** Quem mais está na explosão: os blocos em volta do alvo. NPC oculto fica de fora (o aviso o entregaria). */
+  const naExplosao = (tokenId) => {
+    const engine = engineRef.current;
+    const centro = engine?.tokens?.[tokenId];
+    if (!centro) return [];
+    return Object.values(engine.tokens)
+      .filter((t) => t !== centro && t.mode !== 'prop' && !t.data.is_hidden && engine.targeting.distanceBlocks(centro, t) <= 1)
+      .map((t) => ({ token: t.data, ficha: engine.characters[fichaDoToken(t.data)] }))
+      .filter((x) => x.ficha && Number(x.ficha.hp_current ?? 1) > -21);
+  };
+  const nomesNaExplosao = (lista) => lista.map((x) => (x.ficha.id === actor?.id && !x.token.is_clone ? `${x.ficha.name} (quem ataca)` : x.ficha.name)).join(', ');
+
+  /** Cada um testa Agilidade ou Prontidão (o melhor) contra 7 + Inteligência de quem lançou; quem falha leva o dano. */
+  const explodirEmVolta = async ({ pegos, base, grau, dif, attackerName, attackerTokenId }) => {
+    if (!grau || !pegos.length) return;
+    const feridos = [];
+    const linhas = pegos.map(({ token, ficha }) => {
+      const sheet = ficha.attributes || {};
+      const preso = condicoesDe(ficha).some((c) => c.regras?.semNada || c.regras?.semAcoes || c.regras?.autoSucesso || c.regras?.deslocamento === 0);
+      if (!preso && sheet.npc?.type !== 'capanga') { // capanga falha sozinho em teste de atributo (pág. 281)
+        const bonus = Math.max(Number(sheet.attributes?.agilidade || 0), Number(sheet.skill_totals?.prontidao || 0)) - (cloneDoToken(token)?.tipo === 'solido' ? 3 : 0);
+        const teste = testar(bonus, dif);
+        if (teste.ok) return `${ficha.name} escapou (${teste.total} contra ${dif})`;
+        feridos.push({ token, ficha });
+        return `${ficha.name} não escapou (${teste.total} contra ${dif})`;
+      }
+      feridos.push({ token, ficha });
+      return `${ficha.name} não teve como escapar`;
+    });
+    await postChat(`💥 A explosão pegou quem estava perto: ${linhas.join(' · ')}.`);
+    for (const { token, ficha } of feridos) {
+      if (cloneDoToken(token)) { await desinvocar([token.id]); continue; }
+      const dureza = Number(combatProfile(ficha)?.durezaCorpo || 0);
+      await applyResult({ dano: Math.max(0, base - dureza) * grau, attackerName, attackerTokenId, targetName: ficha.name, targetCharacterId: ficha.id, targetTokenId: token.id });
+    }
+  };
+
   /** Atacar: um toque no alvo; as armas que alcançam são comparadas e a melhor já vem escolhida. */
   const atacar = () => {
     const engine = engineRef.current;
@@ -539,7 +578,8 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
     if (!data) { setStep('menu'); setAviso('Não consegui ler a ficha do alvo. Tente de novo.'); return; }
     const engine = engineRef.current;
     const distancia = engine.targeting.distanceBlocks(engine.tokens[actorTokenId], engine.tokens[tokenData.id]);
-    const alvo = { token: tokenData, character: data, flanked: isFlanked(tokenData.id), colado: temInimigoColado(), distancia };
+    const pegos = naExplosao(tokenData.id);
+    const alvo = { pegos, token: tokenData, character: data, flanked: isFlanked(tokenData.id), colado: temInimigoColado(), distancia };
     setTarget(alvo);
     setDefense(null);
     setOpcoes({});
@@ -561,8 +601,10 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
       const prev = Object.fromEntries(DEFENSES.map((d) => [d.key, forecast({ modo: sit.modo, maxGrau: profile.maxGrau, target: sit.target, defense: d.key })]));
       const f = prev[melhorDefesa(prev, sit.target.defenses.bloqueio.possivel && !option.modo.semBloqueio)];
       const longe = alvo.distancia > (Number(option.modo.alcanceBlocos) || 1);
+      // Explosivo com alguém do próprio lado perto: nunca é a escolha automática.
+      const fereAliado = explode(option) && alvo.pegos.some((x) => Boolean(x.ficha.is_npc) === Boolean(actor.is_npc));
       // Empate (ou quase): fica com a que já está na mão, para não gastar a Parcial à toa.
-      return { option, hit: f.hit, dano: danoMedio(f), peso: f.expected * (estaGuardada(option) ? 0.85 : 1), motivo: longe ? 'não alcança' : motivoSemArma(option) };
+      return { option, hit: f.hit, dano: danoMedio(f), peso: fereAliado ? -1 : f.expected * (estaGuardada(option) ? 0.85 : 1), motivo: longe ? 'não alcança' : motivoSemArma(option) };
     }).sort((a, b) => Number(Boolean(a.motivo)) - Number(Boolean(b.motivo)) || b.peso - a.peso);
   };
 
@@ -602,7 +644,7 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
       const { data, error: lerErro } = await supabase.from('characters').select('*').eq('id', res.targetCharacterId).single();
       if (lerErro || !data) { alert('Não consegui ler a ficha do alvo; o dano não entrou. ' + (lerErro?.message || '')); return null; }
       fresh = data;
-      update = damageUpdate(fresh, res.dano, { critico: res.critico && !res.naoLetal });
+      update = damageUpdate(fresh, res.dano, { critico: res.critico, naoLetal: res.naoLetal, sangramentos: res.sangramentos });
       const patch = { hp_current: update.patch.hp_current };
       if (update.absorbed) patch.attributes = update.patch.attributes; // só a armadura mexe na ficha
       if (update.patch.active_modes.length !== (Array.isArray(fresh.active_modes) ? fresh.active_modes.length : 0)) patch.active_modes = update.patch.active_modes;
@@ -624,7 +666,7 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
     const blood = intensity > 0 ? { intensity, critico: Boolean(res.critico), fromTokenId: res.attackerTokenId || null } : null;
     if (parts.length) broadcastFx({ tokenId: res.targetTokenId, text: parts.join(' '), color: res.critico ? 0xfacc15 : res.dano ? 0xff4444 : 0xa78bfa, blood });
     const msg = [];
-    if (res.dano) msg.push(`${res.dano} de dano${update.absorbed ? ` (${update.absorbed} na armadura)` : ''}. Vitalidade ${update.hpBefore} → ${update.hpAfter}${state ? ` · ${state}` : ''}${res.critico && !res.naoLetal ? ' · sangrando' : ''}`);
+    if (res.dano) msg.push(`${res.dano} de dano${update.absorbed ? ` (${update.absorbed} na armadura)` : ''}. Vitalidade ${update.hpBefore} → ${update.hpAfter}${state ? ` · ${state}` : ''}${res.critico && !res.naoLetal ? ` · sangrando${res.sangramentos > 1 ? ` ×${res.sangramentos}` : ''}` : ''}`);
     if (drenar) msg.push(`${drenar} de chakra drenado. Chakra ${chakraBefore} → ${chakraBefore - drenar}${chakraBefore - drenar < 0 ? ' (abaixo de zero: risco de morte, pág. 144)' : ''}`);
     await postChat(`${res.attackerName} → ${res.targetName}: ${msg.join(' · ') || 'sem dano'}.`);
     // Kuchiyose (pág. 225): com a Vitalidade em zero, a invocação volta para casa por instinto.
@@ -725,12 +767,15 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
       const resto = modos.filter((m) => !(m.condicao === 'fintado' && m.por === actor.id));
       if (resto.length !== modos.length) await supabase.from('characters').update({ active_modes: resto }).eq('id', target.character.id);
     }
+    const explosao = explode(attack) ? { base: attack.modo.danoBase, dif: 7 + Number(actor.attributes?.attributes?.inteligencia || 0) } : null;
+    const pegos = explosao ? naExplosao(target.token.id) : []; // antes do dano: o alvo pode sumir do mapa
     const anim = { from: actorTokenId, to: [target.token.id], ...fxFor({ tipo: attack.modo.tipo, arma: attack.arma }) };
     // Ataque de NPC: nada aparece para os jogadores (nem animação, nem dados) até o Mestre decidir.
     if (aprovar && !res.kawarimi && !cloneAlvo) {
       setPending((list) => [...list, {
         ...res, id: uid(), attackerName: actor.name, targetName: target.character.name, targetCharacterId: target.character.id,
         targetTokenId: target.token.id, attackerTokenId: actorTokenId, weapon: attack.nome, doMestre: true, secreto, anim,
+        explosao, tambemPega: nomesNaExplosao(pegos),
         defesaUsada: usedDefense, misericordia: Boolean(opcoes.misericordia && alvoIndefeso),
         rerolar: dadosParaRerolar({ modo: situation.modo, maxGrau: profile.maxGrau, target: targetProfile, defense: usedDefense === 'kawarimi' ? 'esquiva' : usedDefense, ajustes: { divisor: divisorDano } }),
       }]);
@@ -779,6 +824,7 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
       if (opcoes.misericordia && alvoIndefeso) await testeMisericordia(target.character);
       setResult({ ...full, applied: Boolean(update), hpAfter: update?.hpAfter });
     }
+    if (explosao) await explodirEmVolta({ ...explosao, pegos, grau: res.grauRolado, attackerName: actor.name, attackerTokenId: actorTokenId });
     setStep('result');
     setBusy(false);
   };
@@ -832,9 +878,7 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
       return;
     }
     const vigor = Number(alvo.attributes?.attributes?.vigor || 0);
-    const dados = rollDice(2, 8);
-    const soma = dados[0] + dados[1];
-    const ok = soma >= 15 || (soma > 3 && soma + vigor >= 10);
+    const { dados, soma, ok } = testar(vigor, 10);
     await postChat(`Golpe de misericórdia: ${alvo.name} testa Vigor ${dados.join('+')} + ${vigor} = ${soma + vigor} contra 10 → ${ok ? 'resistiu' : `falhou: morre ou desmaia, à escolha de ${actor.name}`}.`);
   }
 
@@ -908,10 +952,13 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
         await supabase.from('room_rolls').insert(buildRollRow({ roomId, playerId, playerName: item.targetName, label: `Defesa (${item.defesaUsada === 'bloqueio' ? 'Bloquear' : 'Antecipar'}): ${item.targetName}`, sides: 8, dice: ultima.dice, modifier: def.precisao }));
       }
     }
+    const pegos = item.explosao && dano !== null ? naExplosao(item.targetTokenId) : [];
+    const emVolta = () => explodirEmVolta({ ...item.explosao, pegos, grau: item.grauRolado, attackerName: item.attackerName, attackerTokenId: item.attackerTokenId });
     if (!acertou) {
       const texto = { esquiva: 'Esquivou!', bloqueio: 'Bloqueou!', antecipar: 'Antecipou!' }[item.defesaUsada] || 'Errou!';
       broadcastFx({ tokenId: item.targetTokenId, text: dano === null ? 'Errou!' : item.falhaCritica && !item.secreto ? 'Falha crítica!' : texto, color: 0xd4d4d8 });
       await postChat(`${item.attackerName} atacou ${item.targetName} com ${item.weapon}: ${item.secreto || dano === null ? 'errou.' : item.reason}`);
+      if (pegos.length) await emVolta();
       return;
     }
     await postChat(`${item.attackerName} atacou ${item.targetName} com ${item.weapon}: ${item.secreto ? 'acertou' : `${item.reason} Grau ${item.grau}`}.`);
@@ -920,6 +967,7 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
       const { data: alvo } = await supabase.from('characters').select('*').eq('id', item.targetCharacterId).single();
       if (alvo) await testeMisericordia(alvo);
     }
+    if (pegos.length) await emVolta();
   };
 
   // ---------------------------------------------------------------
@@ -1158,6 +1206,7 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
 
             {step === 'forecast' && forecasts && (
               <Previsao
+                tambemPega={explode(attack) ? nomesNaExplosao(target.pegos) : ''}
                 attack={attack}
                 situation={situation}
                 target={target}
@@ -1196,6 +1245,13 @@ export default function TurnMenu({ roomId, playerName, playerId, isGM, engineRef
       </div>
     </>
   );
+}
+
+/** Teste de 2d8 + bônus contra uma dificuldade: 15 e 16 sempre passam, 2 e 3 sempre falham. */
+function testar(bonus, dif) {
+  const dados = rollDice(2, 8);
+  const soma = dados[0] + dados[1];
+  return { dados, soma, total: soma + bonus, ok: soma >= 15 || (soma > 3 && soma + bonus >= dif) };
 }
 
 /** Manobras que vão junto com o ataque (págs. 261–265). */
@@ -1277,7 +1333,7 @@ function BigButton({ icon, label, sub, disabled = false, onClick }) {
  * Previsão do ataque: a chance (já contando a melhor defesa do alvo), o dano e o botão.
  * Trocar arma, opções do golpe (children) e a conta completa ficam recolhidas.
  */
-function Previsao({ attack, situation, target, armas, onArma, guardada, forecasts, defense, onDefense, quemDefende, busy, onConfirm, onBack, children }) {
+function Previsao({ tambemPega, attack, situation, target, armas, onArma, guardada, forecasts, defense, onDefense, quemDefende, busy, onConfirm, onBack, children }) {
   const f = forecasts[defense];
   const { modo, notes = [], target: alvo } = situation;
   const podeBloquear = alvo.defenses.bloqueio.possivel && !attack.modo.semBloqueio;
@@ -1292,6 +1348,7 @@ function Previsao({ attack, situation, target, armas, onArma, guardada, forecast
           <p className="truncate text-sm"><b>{attack.nome}</b> em <b>{target.character.name}</b></p>
           <p className="text-xl font-black leading-tight">{pct(f.hit)} <span className="text-sm font-bold text-zinc-300">de acertar · cerca de {danoMedio(f)} de dano</span></p>
           {guardada && <p className="text-[11px] text-amber-300">🎒 Guardada: saca (ação Parcial) e ataca.</p>}
+          {tambemPega && <p className="text-xs font-bold text-amber-300">💥 A explosão também pega: {tambemPega}.</p>}
           {avisos.map((n) => <p key={n} className="text-[11px] text-amber-300">{n}</p>)}
         </div>
       </div>
@@ -1351,6 +1408,7 @@ function PendingCard({ item, onResolve, onRerolar }) {
   return (
     <div className="space-y-2 rounded-lg border-2 border-amber-600 bg-zinc-950/95 p-3 text-xs text-zinc-100 shadow-2xl">
       <p className="text-sm"><b>{item.attackerName}</b> {errou ? 'errou' : 'acertou'} <b>{item.targetName}</b>{errou ? '' : <>: <b className="text-red-300">{item.dano} de dano</b>{item.critico ? ' · CRÍTICO' : ''}</>}</p>
+      {item.tambemPega && <p className="text-amber-300">💥 A explosão também pega: {item.tambemPega}.</p>}
       {mudando && !errou && (
         <label className="flex items-center gap-2 text-zinc-400">Novo dano
           <input type="number" min="0" autoFocus value={value} onChange={(e) => setValue(Math.max(0, Number(e.target.value)))}
