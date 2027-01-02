@@ -908,7 +908,7 @@ export class CanvasEngine {
 
   /** Quadros por segundo: PC livre (até a taxa da tela), celular 60, modo leve 30. */
   pickMaxFps() {
-    return this.lowPower ? 30 : this.isMobile || this.vista3d ? 60 : 0;
+    return this.lowPower ? 31 : this.isMobile || this.vista3d ? 62 : 0; // 1 ou 2 a mais: em tela de 60 Hz, limite justo pula quadros
   }
 
   /**
@@ -924,6 +924,8 @@ export class CanvasEngine {
     fps.frames = 0;
     fps.time = 0;
     if ((this.lowPower && !this.vista3d) || document.hidden) { fps.slowSince = 0; return; }
+    // No 3D a nitidez baixa sozinha primeiro; só avisa se nem assim resolveu.
+    if (this.vista3d && !this.vista3d.noMinimo) { fps.slowSince = 0; return; }
     const now = performance.now();
     if (fps.value < 22) {
       if (!fps.slowSince) fps.slowSince = now;

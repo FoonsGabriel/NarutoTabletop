@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import InvocacoesPanel from './InvocacoesPanel.jsx';
 import FichaComIA from './FichaComIA.jsx';
+import { IA_LIGADA } from '../../../services/IA';
 import VersoesFicha from './VersoesFicha.jsx';
 import { ehCriatura } from '../services/Invocacao';
 import { supabase } from '../../../services/supabase/client';
@@ -1223,7 +1224,7 @@ export default function CharacterSheet({ roomId, playerId, playerName, onRoll, f
           <h2 className="titulo-shinobi min-w-0 flex-1 truncate text-xl">Ficha do Shinobi</h2>
           <div className="order-last flex w-full flex-wrap items-center gap-1.5 lg:order-none lg:w-auto lg:gap-2">
             <span className="rounded border border-red-900 bg-red-950/60 px-2 py-1 text-xs font-bold text-red-300">NC {draft.level || NC_DEFAULT}</span>
-            <button onClick={() => setComIA(true)} className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs font-bold text-zinc-200 hover:border-red-600 hover:text-white" title="Peça ajuda à IA em qualquer parte da ficha; você vê o antes e o depois">✨ IA</button>
+            {IA_LIGADA && <button onClick={() => setComIA(true)} className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs font-bold text-zinc-200 hover:border-red-600 hover:text-white" title="Peça ajuda à IA em qualquer parte da ficha; você vê o antes e o depois">✨ IA</button>}
             <button onClick={baixarPdf} disabled={gerandoPdf} className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs font-bold text-zinc-200 hover:border-red-600 hover:text-white disabled:opacity-50" title="Baixar a ficha oficial do Shinobi no Sho preenchida (PDF para imprimir ou mandar para o Mestre)">{gerandoPdf ? '…' : '📄 PDF'}</button>
             {<button onClick={() => setVerVersoes(true)} className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs font-bold text-zinc-200 hover:border-red-600 hover:text-white" title="Voltar para uma versão salva antes">🕘 Versões</button>}
             <button onClick={mudarSimples} className={`rounded border px-2 py-1 text-xs font-bold ${simples ? 'border-emerald-700 bg-emerald-950/50 text-emerald-200' : 'border-zinc-700 bg-zinc-900 text-zinc-300 hover:text-white'}`} title={simples ? 'Modo simples: só o essencial. Clique para ver a ficha completa.' : 'Ficha completa. Clique para o modo simples (só o essencial).'}>{simples ? '🙂 Simples' : '🧠 Completa'}</button>

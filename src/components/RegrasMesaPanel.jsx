@@ -138,7 +138,7 @@ export default function RegrasMesaPanel({ roomId, isGM, playerId, liberaveis = [
         <p className="text-sm font-bold text-zinc-100">Regras do Mestre</p>
         <p className="mt-0.5 text-[11px] text-zinc-500">
           {isGM
-            ? 'Valem mais que o livro. A IA usa todas ao responder; as ocultas ela aplica sem dizer que foi você.'
+            ? iaConfigurada ? 'Valem mais que o livro. A IA usa todas ao responder; as ocultas ela aplica sem dizer que foi você.' : 'Valem mais que o livro.'
             : 'Regras da casa desta mesa. Valem mais que o livro.'}
         </p>
       </div>
@@ -193,16 +193,16 @@ export default function RegrasMesaPanel({ roomId, isGM, playerId, liberaveis = [
 
       {isGM && !form && (
         <div className="space-y-2 rounded-lg border border-zinc-800 bg-zinc-950 p-3">
-          <form onSubmit={criarComIA} className="space-y-1.5">
+          {iaConfigurada && <form onSubmit={criarComIA} className="space-y-1.5">
             <label htmlFor="regra-ia" className="block text-xs font-bold text-zinc-300">✨ Criar com a IA</label>
             <textarea id="regra-ia" rows={2} value={pedidoIA} onChange={(e) => setPedidoIA(e.target.value)} maxLength={1200}
               placeholder="Ex.: Na roleta, o Gabriel tirou Areia de Ferro: pode usar mesmo sendo Aburame."
               className="w-full rounded-md border border-zinc-700 bg-zinc-900 px-2 py-1.5 text-sm text-zinc-50 placeholder:text-zinc-600 focus:border-red-500 focus:outline-none" />
             <button type="submit" disabled={!pedidoIA.trim() || pensando || !iaConfigurada}
               className="w-full rounded-md bg-red-700 py-1.5 text-sm font-bold text-zinc-50 hover:bg-red-600 disabled:opacity-50">
-              {pensando ? 'A IA está montando a regra…' : iaConfigurada ? 'Montar regra' : 'IA desligada'}
+              {pensando ? 'A IA está montando a regra…' : 'Montar regra'}
             </button>
-          </form>
+          </form>}
           <button type="button" onClick={() => { setExplicacaoIA(''); setForm({ ...VAZIA }); }}
             className="w-full rounded-md border border-zinc-700 py-1.5 text-sm font-bold text-zinc-200 hover:border-red-600">＋ Escrever regra à mão</button>
         </div>

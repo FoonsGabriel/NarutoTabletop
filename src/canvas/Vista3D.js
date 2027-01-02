@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import * as PIXI from 'pixi.js';
 import { Golpes3D, Nuvem3D } from './Ar3D.js';
 import { Cena3D } from './Cena3D.js';
+import { materialCarta, Sombras3D } from './Cartas3D.js';
 import { FAIXA, Folhas3D } from './Folhas3D.js';
 
 /**
@@ -15,6 +16,9 @@ import { FAIXA, Folhas3D } from './Folhas3D.js';
  * O clique faz o caminho contrário: o ponto da tela vira um ponto do chão (ou a carta tocada), e o
  * mapa 2D recebe esse ponto como se fosse o clique dele (mapPositionToPoint).
  *
+ * O desenho do chão é o que mais pesa, então só é refeito quando a câmera sai da área desenhada ou quando
+ * algo muda nele (ritmoDoChao). Entre um e outro, a câmera gira e anda sobre o desenho pronto.
+ *
  * Unidades: 1 = 1 bloco. x do mapa → x; y do mapa → z; altura → y.
  */
 
@@ -23,7 +27,15 @@ const INCLINACAO = { min: 0.42, max: 1.5, inicial: 0.9 }; // rad: quase rente ao
 const DISTANCIA = { min: 4, max: 90 };
 const LADO_CHAO = { leve: 1024, celular: 1536, pc: 2048 }; // px do desenho do chão
 const FUNDO = 0x111111;
+const TOMBO = 0.7; // quanto o personagem se inclina para a câmera (0 = reto, 1 = de frente para ela)
+const SOBRA = 0.14; // folga do desenho do chão em volta do que a câmera vê
+const CHAVE_NITIDEZ = 'vtt_3d_nitidez';
 const limitar = (v, a, b) => Math.min(b, Math.max(a, v));
+
+/** Nitidez que funcionou bem neste aparelho da última vez. */
+function lerNitidez() {
+  try { return Number(localStorage.getItem(CHAVE_NITIDEZ)) || 0; } catch { return 0; }
+}
 
 export class Vista3D {
   constructor(engine) {
@@ -48,7 +60,7 @@ export class Vista3D {
     this.antes2D = { resizeTo: app.resizeTo, escala: s };
 
     // Se a placa de vídeo recusar, o erro sobe e a mesa continua no 2D.
-    this.renderer = new THREE.WebGLRenderer({ antialias: !engine.isMobile, powerPreference: 'high-performance' });
+    this.renderer = new THREE.WebGLRenderer({ antialias: !engine.isMobile && (window.devicePixelRatio || 1) < 1.5, powerPreference: 'high-performance' });
     this.cena = new THREE.Scene();
     this.cena.background = new THREE.Color(FUNDO);
     this.cena.fog = new THREE.Fog(FUNDO, 30, 80);
@@ -65,6 +77,7 @@ export class Vista3D {
     const uv = this.formaCarta.attributes.uv;
     for (let i = 0; i < uv.count; i += 1) uv.setY(i, 1 - uv.getY(i));
 
+    this.sombras = new Sombras3D(this);
     this.nuvem = new Nuvem3D(this.cena, engine.lowPower ? 700 : 1600);
     this.golpes = new Golpes3D(this);
     this.cenario = new Cena3D(this);
@@ -74,6 +87,7 @@ export class Vista3D {
     this.montarControles();
     this.ajustarTamanho();
     this.folhas = new Folhas3D(this);
+    app.ticker.remove(app.render, app); // quem manda desenhar o chão agora é o depois()
     app.ticker.add(this.antes, this, PIXI.UPDATE_PRIORITY.HIGH);
     app.ticker.add(this.depois, this, PIXI.UPDATE_PRIORITY.UTILITY); // logo depois do desenho 2D
     this.posicionarCamera();
@@ -91,7 +105,7 @@ export class Vista3D {
     // O mapa 2D fica por cima e invisível: é ele que recebe o mouse e o dedo.
     app.canvas.style.opacity = '0';
     this.camadaNomes = document.createElement('div');
-    this.camadaNomes.style.cssText = 'position:absolute;inset:0;overflow:hidden;pointer-events:none';
+    this.camadaNomes.style.cssText = 'position:absolute;inset:0;overflow:hidden;pointer-events:none;z-index:0;isolation:isolate'; // os nomes nunca passam por cima dos menus
     container.appendChild(this.camadaNomes);
     this.observador = new ResizeObserver(() => this.ajustarTamanho());
     this.observador.observe(container);
@@ -113,7 +127,9 @@ export class Vista3D {
     const { app, container, lowPower, isMobile } = this.engine;
     this.largura = Math.max(1, container.clientWidth);
     this.altura = Math.max(1, container.clientHeight);
-    this.renderer.setPixelRatio(lowPower ? 1 : Math.min(window.devicePixelRatio || 1, 1.5));
+    this.tetoNitidez = lowPower ? 1 : Math.min(window.devicePixelRatio || 1, isMobile ? 1.5 : 2);
+    this.nitidez = Math.min(this.tetoNitidez, this.nitidez || lerNitidez() || this.tetoNitidez);
+    this.renderer.setPixelRatio(this.nitidez);
     this.renderer.setSize(this.largura, this.altura);
     this.camera.aspect = this.largura / this.altura;
     this.camera.updateProjectionMatrix();
@@ -136,6 +152,7 @@ export class Vista3D {
       this.chao.material.map = textura;
       this.chao.material.needsUpdate = true;
     }
+    this.area = null; // o desenho do chão perdeu o conteúdo: refaz
     app.canvas.style.width = '100%';
     app.canvas.style.height = '100%';
   }
@@ -160,6 +177,7 @@ export class Vista3D {
 
     // Antes do 2D ver o toque: guarda a distância entre a carta e o chão atrás dela (arrastar sem pulo).
     this.aoApertar = (e) => {
+      this.mexeuEm = performance.now();
       if (e.button === 2) { this.girando = { x: e.clientX, y: e.clientY, andou: 0 }; return; }
       if (this.montador) { this.montador.apertar(e); return; }
       const token = this.cartaEm(e.clientX, e.clientY);
@@ -168,6 +186,7 @@ export class Vista3D {
       this.pegou = token && chao ? { dx: token.container.x - chao.x, dy: token.container.y - chao.y } : null;
     };
     this.aoMover = (e) => {
+      if (this.apertado) this.mexeuEm = performance.now();
       if (!this.girando) return;
       const dx = e.clientX - this.girando.x;
       const dy = e.clientY - this.girando.y;
@@ -175,6 +194,7 @@ export class Vista3D {
       if (this.girando.andou > 5) this.girar(-dx * 0.006, dy * 0.005);
     };
     this.aoSoltar = () => {
+      this.mexeuEm = performance.now();
       if (this.girando?.andou > 5) this.girouEm = performance.now();
       this.girando = null;
       setTimeout(() => { this.apertado = false; this.pegou = null; }, 0); // depois do 2D tratar o soltar
@@ -230,6 +250,7 @@ export class Vista3D {
     }
     const fx = this.foco.x / this.g;
     const fz = this.foco.y / this.g;
+    this.tombo = this.inclinacao * TOMBO;
     const plano = Math.cos(this.inclinacao) * this.distancia;
     this.camera.position.set(fx + Math.sin(this.giro) * plano, Math.sin(this.inclinacao) * this.distancia, fz + Math.cos(this.giro) * plano);
     this.camera.lookAt(fx, 0, fz);
@@ -259,7 +280,19 @@ export class Vista3D {
       x1 = Math.min(x1, mapa.width / this.g); z1 = Math.min(z1, mapa.height / this.g);
     }
     if (!(x1 > x0) || !(z1 > z0)) { x0 = fx - 5; x1 = fx + 5; z0 = fz - 5; z1 = fz + 5; }
+    // A câmera ainda está dentro do que já foi desenhado, e com nitidez parecida: aproveita.
+    const a0 = this.area;
+    const precisa = Math.max(x1 - x0, z1 - z0);
+    if (a0 && a0.mapa === mapa && x0 >= a0.x0 - 0.01 && x1 <= a0.x1 + 0.01 && z0 >= a0.z0 - 0.01 && z1 <= a0.z1 + 0.01 && a0.lado < precisa * 1.7) return;
+    const sobra = precisa * SOBRA;
+    x0 -= sobra; x1 += sobra; z0 -= sobra; z1 += sobra;
+    if (mapa) {
+      x0 = Math.max(x0, 0); z0 = Math.max(z0, 0);
+      x1 = Math.min(x1, mapa.width / this.g); z1 = Math.min(z1, mapa.height / this.g);
+    }
     const lado = Math.max(x1 - x0, z1 - z0);
+    this.area = { x0, x1, z0, z1, lado, mapa };
+    this.chaoVelho = true;
     const cx = (x0 + x1) / 2;
     const cz = (z0 + z1) / 2;
     const { viewport } = this.engine;
@@ -310,7 +343,7 @@ export class Vista3D {
     this.cartas.forEach(({ mesh }, token) => {
       if (!mesh.visible || token.container.eventMode !== 'static') return;
       const pe = this.naTela(mesh.position.x, 0, mesh.position.z);
-      const topo = this.naTela(mesh.position.x, token.heightPx / this.g, mesh.position.z);
+      const topo = this.naTela(mesh.position.x, token.heightPx / this.g, mesh.position.z, !token.comModelo);
       if (!pe || !topo || pe.longe > (melhor?.longe ?? Infinity)) return;
       const bloco = this.altura / (2 * Math.tan((FOV * Math.PI) / 360) * pe.longe); // px por bloco nesta distância
       const meia = Math.max(14, (Math.min(Math.abs(mesh.scale.x), token.mode === 'prop' ? 99 : 1.1) * bloco) / 2);
@@ -320,7 +353,14 @@ export class Vista3D {
     return melhor?.token || null;
   }
 
-  naTela(x, y, z) {
+  /** naCarta: y é a altura no corpo do personagem, que se inclina para a câmera. */
+  naTela(x, y, z, naCarta = false) {
+    if (naCarta) {
+      const recuo = y * Math.sin(this.tombo);
+      x -= Math.sin(this.giro) * recuo;
+      z -= Math.cos(this.giro) * recuo;
+      y *= Math.cos(this.tombo);
+    }
     const longe = this.v.set(x, y, z).distanceTo(this.camera.position);
     this.v.project(this.camera);
     if (this.v.z > 1) return null; // atrás da câmera
@@ -345,22 +385,86 @@ export class Vista3D {
 
   antes() { this.posicionarCamera(); }
 
+  /** Desenhos do chão por segundo: cheio quando alguém mexe nele, quase nada quando está parado. */
+  ritmoDoChao(tokens) {
+    const { planner, targeting, marks, fog, terrain, lightEdit, selecao, dangerZone, atmosphere, blood, cena } = this.engine;
+    const mexendo = this.comFaixa || planner?.plan || targeting?.isActive || marks?.mode || marks?.items?.length || fog?.editing
+      || terrain?.editing || lightEdit?.editing || selecao?.ids.size || performance.now() - (this.mexeuEm || 0) < 700
+      || tokens.some((t) => t.target || t.isDragging || (t.downStage && t.fallProgress < 1));
+    if (mexendo) return 30;
+    const vivo = dangerZone?.layer?.visible || blood?.drops.length || atmosphere?.env.weather === 'fog' || atmosphere?.env.weather === 'storm'
+      || (atmosphere?.darkness > 0.05 && atmosphere.sceneLights?.some((l) => l.flicker)) || this.versaoCena !== cena?.versao;
+    this.versaoCena = cena?.versao;
+    return vivo ? 10 : 4;
+  }
+
+  /** Nada andando nem brilhando: metade dos quadros basta (o vento nas folhas continua macio). */
+  paradinho(tokens) {
+    const c = this.camera.position;
+    const camera = `${c.x.toFixed(3)},${c.y.toFixed(3)},${c.z.toFixed(3)}`;
+    const mesma = camera === this.cameraAntes;
+    this.cameraAntes = camera;
+    return mesma && !this.engine.lowPower && !this.montador && !this.comFaixa && !this.numeros.length && !this.golpes.ocupado
+      && performance.now() - (this.mexeuEm || 0) > 700 && !tokens.some((t) => t.target || t.isDragging);
+  }
+
+  /** Ajusta a nitidez à máquina: abaixo de ~40 quadros, menos pixels; sobrando folga, tenta subir uma vez. */
+  cuidarDaNitidez(ms) {
+    if (document.hidden || ms > 1500) { this.medida = null; return; }
+    const m = this.medida || (this.medida = { t: 0, n: 0 });
+    m.t += ms;
+    m.n += 1;
+    if (m.t < 2000) return;
+    const quadros = (m.n * 1000) / m.t;
+    this.medida = null;
+    this.medidas = (this.medidas || 0) + 1;
+    if (this.medidas < 3) return; // abrindo: ainda está carregando
+    const meta = this.engine.lowPower ? 22 : 40;
+    let nova = this.nitidez;
+    const piso = quadros < 25 ? 0.8 : 1; // abaixo de 1 fica borrado: só se estiver travando mesmo
+    this.noMinimo = quadros < meta && this.nitidez <= piso + 0.02;
+    if (quadros < meta) {
+      nova = Math.max(Math.min(piso, this.nitidez), this.nitidez * (quadros < meta / 2 ? 0.7 : 0.85));
+      if (nova < this.nitidez) this.tetoNitidez = nova * 1.02;
+      this.folga = 0;
+    } else if (quadros > 55 && this.nitidez < this.tetoNitidez) {
+      this.folga = (this.folga || 0) + 1;
+      if (this.folga > 4) { nova = Math.min(this.tetoNitidez, this.nitidez * 1.2); this.folga = 0; }
+    }
+    if (Math.abs(nova - this.nitidez) < 0.03) return;
+    this.nitidez = nova;
+    this.renderer.setPixelRatio(nova);
+    try { localStorage.setItem(CHAVE_NITIDEZ, nova.toFixed(2)); } catch { /* só não lembra */ }
+  }
+
   depois(ticker) {
     const tokens = Object.values(this.engine.tokens);
+    this.cuidarDaNitidez(ticker.elapsedMS);
+    this.guardado = (this.guardado || 0) + ticker.deltaMS;
+    this.meio = !this.meio;
+    if (this.meio && !this.chaoVelho && this.paradinho(tokens)) return;
+    const passou = this.guardado;
+    this.guardado = 0;
     const vivos = new Set(tokens);
     for (const token of [...this.cartas.keys()]) if (!vivos.has(token)) this.tirar(token);
     this.cenario.modelos.forEach((k, token) => { if (!vivos.has(token)) this.cenario.esquecer(token); });
     this.nuvem.limpar();
     tokens.forEach((token) => { this.atualizarCarta(token); this.atualizarEtiqueta(token); });
-    this.cenario.atualizar(Math.min(ticker.deltaMS, 100) / 1000);
-    this.golpes.tick(Math.min(ticker.deltaMS, 100));
+    this.cenario.atualizar(Math.min(passou, 100) / 1000);
+    this.golpes.tick(Math.min(passou, 100));
     this.particulasDoMapa();
     this.nuvem.enviar((this.altura * this.renderer.getPixelRatio()) / (2 * Math.tan((FOV * Math.PI) / 360)));
     this.folhas.atualizarEfeitos();
     this.atualizarTextos();
-    this.atualizarNumeros(ticker.deltaMS);
-    this.atualizarClima(Math.min(ticker.deltaMS, 100) / 1000);
-    this.chao.material.map.needsUpdate = true;
+    this.atualizarNumeros(passou);
+    this.atualizarClima(Math.min(passou, 100) / 1000);
+    const agora = performance.now();
+    if (this.chaoVelho || agora - (this.desenhouEm || 0) > 1000 / this.ritmoDoChao(tokens) - 8) {
+      this.chaoVelho = false;
+      this.desenhouEm = agora;
+      this.engine.app.render();
+      this.chao.material.map.needsUpdate = true; // copiar o desenho tem de ser logo depois dele
+    }
     this.renderer.render(this.cena, this.camera);
   }
 
@@ -453,15 +557,18 @@ export class Vista3D {
     if (!fonte) { if (carta) this.tirarCarta(token); return; }
     if (!carta || carta.fonte !== fonte) {
       if (carta) this.tirarCarta(token);
-      const mesh = new THREE.Mesh(this.formaCarta, new THREE.MeshBasicMaterial({ map: this.pegarTextura(fonte), transparent: true, alphaTest: 0.06, side: THREE.DoubleSide }));
+      const textura = this.pegarTextura(fonte);
+      const mesh = new THREE.Mesh(this.formaCarta, materialCarta(textura));
       this.cena.add(mesh);
-      carta = { mesh, fonte };
+      const figura = token.mode !== 'disc' && token.sprite.builtin !== 'vazio';
+      carta = { mesh, fonte, sombra: figura || token.mode === 'disc' ? this.sombras.criar(textura, figura && !this.engine.lowPower) : null };
       this.cartas.set(token, carta);
     }
 
     const { mesh } = carta;
     mesh.visible = !escondido && !deitado && container.visible;
-    if (!mesh.visible) return;
+    this.sombra2D(token, deitado);
+    if (!mesh.visible) { if (carta.sombra) this.sombras.esconder(carta.sombra); return; }
     const g = this.g;
     const alto = token.heightPx / g;
     const largo = (alto * imagem.texture.width) / imagem.texture.height;
@@ -469,12 +576,18 @@ export class Vista3D {
     const folga = token.mode === 'disc' ? 0 : (imagem.y || 0) / g; // borda transparente embaixo da imagem
     const visto = Math.cos(this.giro) < 0 ? -1 : 1; // câmera do outro lado: o lado para onde ele olha inverte na tela
     // pivot = avanço, tremida e esquiva do golpe (AttackFx.motion).
-    mesh.position.set((container.x - container.pivot.x) / g, passo - folga, (container.y - container.pivot.y) / g + 0.02);
+    const [x, z] = [(container.x - container.pivot.x) / g, (container.y - container.pivot.y) / g];
+    const subida = passo - folga;
+    mesh.position.set(x - Math.sin(this.giro) * Math.sin(this.tombo) * subida, Math.cos(this.tombo) * subida, z - Math.cos(this.giro) * Math.sin(this.tombo) * subida);
     mesh.renderOrder = 2;
     mesh.scale.set(largo * body.scale.x * visto, alto * body.scale.y, 1);
-    mesh.rotation.set(0, this.giro, -body.rotation * visto + body.skew.x, 'YXZ');
+    mesh.rotation.set(-this.tombo, this.giro, -body.rotation * visto + body.skew.x, 'YXZ');
     mesh.material.opacity = container.alpha * (imagem.alpha ?? 1) * (body.alpha ?? 1);
     this.iluminar(mesh.material.color, token, imagem.tint ?? 0xffffff);
+    if (carta.sombra) {
+      const base = limitar(((token.baseWidth || g * 0.7) / g) * 1.5, 0.55, 4);
+      this.sombras.atualizar(carta.sombra, { x, z, alto, largo: largo * Math.sign(body.scale.x || 1), base, folga, passo: Math.max(0, passo), alfa: mesh.material.opacity });
+    }
   }
 
   pegarTextura(fonte) {
@@ -483,6 +596,7 @@ export class Vista3D {
       const textura = new THREE.Texture(fonte);
       textura.flipY = false;
       textura.colorSpace = THREE.SRGBColorSpace;
+      textura.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
       textura.needsUpdate = true;
       t = { textura, usos: 0 };
       this.texturas.set(fonte, t);
@@ -498,6 +612,14 @@ export class Vista3D {
     if (t.usos > 0) return;
     t.textura.dispose();
     this.texturas.delete(fonte);
+  }
+
+  /** As sombras do 2D (mancha e silhueta) só valem para quem caiu; em pé, a sombra é a do 3D. */
+  sombra2D(token, mostra) {
+    if (token.comSombra2D === mostra && (!token.castShadow || token.castShadow.renderable === mostra)) return;
+    token.comSombra2D = mostra;
+    if (!token.shadow.destroyed) token.shadow.visible = mostra;
+    if (token.castShadow) token.castShadow.renderable = mostra;
   }
 
   /** Mesma luz do chão: a cor do horário, clareada pelas luzes perto. */
@@ -535,6 +657,7 @@ export class Vista3D {
       if (!token.shadow.destroyed) token.shadow.visible = true;
       this.cartas.delete(token); this.cenario.esquecer(token); return; }
     this.cena.remove(carta.mesh);
+    if (carta.sombra) this.sombras.tirar(carta.sombra);
     this.soltarTextura(carta.fonte);
     carta.mesh.material.dispose();
     this.cartas.delete(token);
@@ -564,7 +687,7 @@ export class Vista3D {
     const { hud, nameText, iconesText, hpBar, chakraBar } = token;
     const topo = token.downStage && token.mode === 'figure' ? 0.5 : token.heightPx / this.g;
     const { container: c } = token;
-    const p = this.naTela((c.x - c.pivot.x) / this.g, topo + 0.08, (c.y - c.pivot.y) / this.g);
+    const p = this.naTela((c.x - c.pivot.x) / this.g, topo + 0.08, (c.y - c.pivot.y) / this.g, !token.downStage);
     const aparece = hud.visible && hud.renderable !== false && p && p.longe < this.cena.fog.far * 0.8;
     e.el.style.display = aparece ? 'flex' : 'none';
     if (!aparece) return;
@@ -606,7 +729,7 @@ export class Vista3D {
     el.textContent = texto;
     el.style.cssText = `position:absolute;left:0;top:0;z-index:20000;font:900 26px Arial,sans-serif;color:#${cor.toString(16).padStart(6, '0')};-webkit-text-stroke:5px #000;paint-order:stroke fill;white-space:nowrap`;
     this.camadaNomes.appendChild(el);
-    this.numeros.push({ el, vida: 0, x: token.container.x / this.g, y: (token.heightPx * 0.9) / this.g, z: token.container.y / this.g });
+    this.numeros.push({ el, vida: 0, x: token.container.x / this.g, y: (token.heightPx * 0.9) / this.g, z: token.container.y / this.g, naCarta: !token.downStage });
   }
 
   /** Carimbo vermelho com o nome do clã, em cima de quem usou a técnica. */
@@ -615,14 +738,14 @@ export class Vista3D {
     el.textContent = texto;
     el.style.cssText = 'position:absolute;left:0;top:0;z-index:20000;padding:3px 9px;border-radius:4px;background:#b3261e;color:#fbf4e4;border:1.5px solid #fbf4e4;font:800 16px "Shippori Mincho B1",Georgia,serif;letter-spacing:1px;white-space:nowrap';
     this.camadaNomes.appendChild(el);
-    this.numeros.push({ el, vida: -500, x: token.container.x / this.g, y: token.heightPx / this.g + 0.5, z: token.container.y / this.g });
+    this.numeros.push({ el, vida: -500, x: token.container.x / this.g, y: token.heightPx / this.g + 0.5, z: token.container.y / this.g, naCarta: true });
   }
 
   atualizarNumeros(deltaMS) {
     this.numeros = this.numeros.filter((n) => {
       n.vida += deltaMS;
       if (n.vida > 1400) { n.el.remove(); return false; }
-      const p = this.naTela(n.x, n.y, n.z);
+      const p = this.naTela(n.x, n.y, n.z, n.naCarta);
       n.el.style.display = p ? '' : 'none';
       if (p) n.el.style.transform = `translate(${p.x}px,${p.y - Math.max(0, n.vida) * 0.04}px) translate(-50%,-100%)`;
       n.el.style.opacity = String(Math.max(0, 1 - Math.max(0, n.vida - 700) / 700));
@@ -695,7 +818,7 @@ export class Vista3D {
     window.removeEventListener('pointerup', this.aoSoltar, true);
     window.removeEventListener('pointercancel', this.aoSoltar, true);
     this.observador.disconnect();
-    Object.values(this.engine.tokens).forEach((t) => { this.devolverClique(t); if (!t.container.destroyed) t.body.visible = true; });
+    Object.values(this.engine.tokens).forEach((t) => { this.devolverClique(t); if (!t.container.destroyed) { t.body.visible = true; this.sombra2D(t, true); } });
     [...this.cartas.keys()].forEach((t) => this.tirar(t));
     this.cenario.destroy();
     this.folhas.destroy();
@@ -708,6 +831,7 @@ export class Vista3D {
     if (attackFx) attackFx.layer.visible = true;
     if (blood) blood.dropLayer.visible = true;
     if (this.chuva?.obj) { this.chuva.obj.geometry.dispose(); this.chuva.obj.material.dispose(); }
+    this.sombras.destroy();
     this.formaCarta.dispose();
     this.chao.geometry.dispose();
     this.tabuleiro.geometry.dispose();
@@ -719,6 +843,7 @@ export class Vista3D {
     this.renderer.domElement.remove();
     this.camadaNomes.remove();
     if (!app?.renderer || !viewport) return;
+    app.ticker.add(app.render, app, PIXI.UPDATE_PRIORITY.LOW);
     app.renderer.events.mapPositionToPoint = this.mapear2D;
     app.canvas.style.opacity = '';
     app.renderer.background.alpha = 1;

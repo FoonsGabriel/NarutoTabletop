@@ -520,7 +520,7 @@ export class Atmosphere {
   updateCastShadows() {
     const darkness = this.darkness;
     const lights = darkness > 0.05 ? (this.sceneLights || []) : [];
-    const limit = this.engine.lowPower ? 0 : isMobile() ? 24 : 60; // modo leve: sem sombras projetadas
+    const limit = this.engine.lowPower || this.engine.vista3d ? 0 : isMobile() ? 24 : 60; // modo leve: sem sombras projetadas
     const seen = new Set();
     let count = 0;
 

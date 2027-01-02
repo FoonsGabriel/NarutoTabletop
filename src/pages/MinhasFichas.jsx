@@ -6,6 +6,7 @@ import FundoShinobi from '../sistemas/shinobi/components/FundoShinobi';
 import Configuracoes from '../components/Configuracoes';
 import MenuSessao from '../components/MenuSessao';
 import Chatbot from '../components/Chatbot';
+import { IA_LIGADA } from '../services/IA';
 import {
   apagarFicha, cancelarPedido, erroDeBanco, listarMinhasFichas, meusPedidos, minhasMesas, pedirParaMesa, tirarDaMesa,
 } from '../services/Fichas';
@@ -61,7 +62,7 @@ export default function MinhasFichas() {
         <div className="mx-auto flex max-w-5xl items-center gap-3 px-4 py-3">
           <MenuSessao itens={[
             { id: 'mesas', icone: '🏯', label: 'Minhas mesas', onClick: () => navigate(`/lobby/${sistemaId}`) },
-            { id: 'chatbot', icone: '💬', label: 'Chatbot (dúvidas de regras)', onClick: () => setChat(true) },
+            ...(IA_LIGADA ? [{ id: 'chatbot', icone: '💬', label: 'Chatbot (dúvidas de regras)', onClick: () => setChat(true) }] : []),
             { id: 'sistema', icone: '⇄', label: 'Trocar de sistema', onClick: () => navigate('/lobby') },
             { id: 'sair', icone: '🚪', label: 'Sair', onClick: sair },
           ]} />

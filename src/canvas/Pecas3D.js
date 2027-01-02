@@ -177,6 +177,7 @@ export class Pecas3D {
   encher(k, indices) {
     const lote = this.lotes.get(k);
     lote.itens = indices;
+    lote.antes = [];
     indices.forEach((i, n) => {
       const p = this.lista[i];
       this.aux.position.set(p.x, p.y || 0, p.z);
@@ -191,12 +192,20 @@ export class Pecas3D {
   /** Cor de cada peça (luz do horário) e quanto ela some: pintar(peça, cor) devolve 0…1. */
   pintar(fn) {
     this.lotes.forEach((lote) => {
+      let mudou = false; // só manda para a placa de vídeo o que mudou
       lote.itens.forEach((i, n) => {
         const p = this.lista[i];
         if (!p) return;
-        lote.some.setX(n, fn(p, this.cor.setRGB(1, 1, 1)));
-        lote.malhas.forEach((m) => m.instanceColor.setXYZ(n, this.cor.r, this.cor.g, this.cor.b));
+        const some = fn(p, this.cor.setRGB(1, 1, 1));
+        const { r, g, b } = this.cor;
+        const antes = lote.antes[n];
+        if (antes && antes[0] === some && antes[1] === r && antes[2] === g && antes[3] === b) return;
+        lote.antes[n] = [some, r, g, b];
+        mudou = true;
+        lote.some.setX(n, some);
+        lote.malhas.forEach((m) => m.instanceColor.setXYZ(n, r, g, b));
       });
+      if (!mudou) return;
       lote.some.needsUpdate = true;
       lote.malhas.forEach((m) => { m.instanceColor.needsUpdate = true; });
     });

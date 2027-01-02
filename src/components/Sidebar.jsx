@@ -20,6 +20,7 @@ import FogPanel from './FogPanel.jsx';
 import ScenesPanel from './ScenesPanel.jsx';
 import MusicPanel from './MusicPanel.jsx';
 import Chatbot from './Chatbot.jsx';
+import { IA_LIGADA } from '../services/IA';
 import PedidosFicha, { usePedidosFicha } from './PedidosFicha.jsx';
 import RegrasMesaPanel from './RegrasMesaPanel.jsx';
 
@@ -471,7 +472,7 @@ const ABAS_DIREITA = [
   { id: 'pericias', icon: '🎯', label: 'Perícias', dica: 'Rolar testes de perícia e atributo com um clique' },
   { id: 'dados', icon: '🎲', label: 'Dados', dica: 'Rolar dados e ver o histórico' },
   { id: 'ia', icon: '🤖', label: 'IA', dica: 'Perguntar regras para a IA' },
-];
+].filter((a) => a.id !== 'ia' || IA_LIGADA);
 
 /** As mesmas abas no alto da janela aberta (troca sem fechar). */
 function AbasJanela({ ativa, onAbrir }) {

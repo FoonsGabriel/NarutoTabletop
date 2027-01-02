@@ -1095,9 +1095,10 @@ export default function Room() {
           {slowHint && (em3d || !lowPower) && (
             <div className={`absolute left-1/2 top-2 z-30 flex w-max max-w-[calc(100%-6rem)] -translate-x-1/2 items-center gap-2 rounded-lg border border-amber-600 bg-zinc-950/95 px-2 py-1.5 text-[11px] text-amber-100 shadow-xl`}>
               <span>🐢 Está lento por aqui ({slowHint} FPS).</span>
-              {em3d ? <button type="button" onClick={() => { definirMapa3D(false); setSlowHint(null); }}
-                className="rounded bg-amber-600 px-2 py-0.5 font-bold text-black hover:bg-amber-500">Voltar ao 2D</button> : <button type="button" onClick={() => { setLowPower(true); engineRef.current?.setLowPower(true); setSlowHint(null); }}
+              {!lowPower && <button type="button" onClick={() => { setLowPower(true); engineRef.current?.setLowPower(true); setSlowHint(null); }}
                 className="rounded bg-amber-600 px-2 py-0.5 font-bold text-black hover:bg-amber-500">Ligar modo leve</button>}
+              {em3d && <button type="button" onClick={() => { definirMapa3D(false); setSlowHint(null); }}
+                className="rounded border border-amber-600 px-2 py-0.5 font-bold hover:bg-amber-900/40">Voltar ao 2D</button>}
               <button type="button" onClick={() => setSlowHint(null)} className="px-1 text-zinc-400 hover:text-white" title="Fechar">✕</button>
             </div>
           )}

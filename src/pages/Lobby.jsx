@@ -6,6 +6,7 @@ import FundoShinobi from '../sistemas/shinobi/components/FundoShinobi';
 import Configuracoes from '../components/Configuracoes';
 import MenuSessao from '../components/MenuSessao';
 import Chatbot from '../components/Chatbot';
+import { IA_LIGADA } from '../services/IA';
 import { pedidosPendentes } from '../services/Fichas';
 import { animar, reduzMovimento } from '../services/Animacoes';
 import { aplicarMapasPadrao } from '../data/MapasPadrao';
@@ -231,7 +232,7 @@ export default function Lobby() {
           <div className="flex items-center gap-3">
             <MenuSessao itens={[
               { id: 'fichas', icone: '📋', label: 'Minhas fichas', onClick: () => navigate(`/fichas/${sistemaId}`) },
-              { id: 'chatbot', icone: '💬', label: 'Chatbot (dúvidas de regras)', onClick: () => setChat(true) },
+              ...(IA_LIGADA ? [{ id: 'chatbot', icone: '💬', label: 'Chatbot (dúvidas de regras)', onClick: () => setChat(true) }] : []),
               { id: 'sistema', icone: '⇄', label: 'Trocar de sistema', onClick: () => navigate('/lobby') },
               { id: 'sair', icone: '🚪', label: 'Sair', onClick: handleLogout },
             ]} />

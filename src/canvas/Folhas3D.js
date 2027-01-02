@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import * as PIXI from 'pixi.js';
+import { materialFolha } from './Cartas3D.js';
 
 /**
  * Auras e jutsus que o 2D desenha em volta de um boneco, em pé na cena 3D.
@@ -21,7 +22,7 @@ export class Folhas3D {
     this.ocupados = new Set();
     this.auras = new Map();  // token → { tras, frente, corpo }
     this.efeitos = [];       // camadas de EfeitosVisuais.js
-    this.forma = new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0);
+    this.forma = new THREE.PlaneGeometry(1, 1).translate(0, 0.35, 0); // 15% da folha fica abaixo do pé
   }
 
   /** Reserva n × n quadros e devolve a folha; null se a faixa está cheia (o efeito só não aparece). */
@@ -40,7 +41,7 @@ export class Folhas3D {
         quadro.addChild(recorte, dentro);
         quadro.mask = recorte;
         this.palco.addChild(quadro);
-        const mesh = new THREE.Mesh(this.forma.clone(), new THREE.MeshBasicMaterial({ transparent: true, premultipliedAlpha: true, depthWrite: false, side: THREE.DoubleSide }));
+        const mesh = new THREE.Mesh(this.forma.clone(), materialFolha());
         mesh.scale.set(blocos, blocos, 1);
         this.vista.cena.add(mesh);
         this.vista.usarFaixa(true);
@@ -78,8 +79,8 @@ export class Folhas3D {
     uv.needsUpdate = true;
     if (f.mesh.material.map !== textura) { f.mesh.material.map = textura; f.mesh.material.needsUpdate = true; }
     f.mesh.renderOrder = ordem;
-    f.mesh.rotation.y = giro;
-    f.mesh.position.set(x + Math.sin(giro) * frente, -f.blocos * 0.15, z + Math.cos(giro) * frente);
+    f.mesh.rotation.set(-this.vista.tombo, giro, 0, 'YXZ');
+    f.mesh.position.set(x + Math.sin(giro) * frente, 0, z + Math.cos(giro) * frente);
   }
 
   // ---------------- Auras dos personagens ----------------

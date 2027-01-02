@@ -90,6 +90,8 @@ export class Golpes3D {
 
   get fx2d() { return this.vista.engine.attackFx; } // avanço, tremida e esquiva do corpo são as do 2D
 
+  get ocupado() { return this.soltas.length > 0 || this.tarefas.length > 0; }
+
   get quanto() { return this.vista.engine.lowPower ? 0.35 : 1; }
 
   /** Peito do token. */
@@ -97,7 +99,10 @@ export class Golpes3D {
     const t = this.vista.engine.tokens[id];
     if (!t) return null;
     const g = this.vista.g;
-    return new THREE.Vector3(t.container.x / g, ((t.heightPx || g) / g) * 0.55, t.container.y / g);
+    const alto = ((t.heightPx || g) / g) * 0.55;
+    const { giro, tombo } = this.vista; // o corpo se inclina para a câmera: o golpe acerta onde ele aparece
+    const recuo = alto * Math.sin(tombo);
+    return new THREE.Vector3(t.container.x / g - Math.sin(giro) * recuo, alto * Math.cos(tombo), t.container.y / g - Math.cos(giro) * recuo);
   }
 
   tarefa(dur, tick, done = () => {}) { this.tarefas.push({ t: 0, dur, tick, done }); }

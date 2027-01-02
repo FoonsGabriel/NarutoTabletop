@@ -8,6 +8,9 @@
 // =====================================================================
 import { supabase } from './supabase/client';
 
+/** IA desligada por enquanto (Gabriel, 02/01/2027). Com `true`, os botões dela voltam a aparecer no site. */
+export const IA_LIGADA = false;
+
 const limpar = (u) => (u || '').replace(/\/+$/, '');
 const RESERVA = limpar(import.meta.env?.VITE_IA_URL);
 let endereco = RESERVA;
@@ -40,7 +43,7 @@ async function buscarIA(caminho, opcoes) {
 }
 
 // A IA pode estar ligada mesmo sem VITE_IA_URL (o endereço vem do Supabase); quem diz se está online é o /saude.
-export const iaConfigurada = true;
+export const iaConfigurada = IA_LIGADA;
 
 async function chamar(caminho, corpo, { tempo = 200000 } = {}) {
   const controle = new AbortController();

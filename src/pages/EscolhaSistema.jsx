@@ -6,6 +6,7 @@ import { SISTEMAS } from '../sistemas/Sistemas';
 import FundoSessaoZero from '../components/FundoSessaoZero';
 import MenuSessao from '../components/MenuSessao';
 import Chatbot from '../components/Chatbot';
+import { IA_LIGADA } from '../services/IA';
 
 /**
  * Escolha do sistema (PLANEJAMENTO-IA seção 10 — tela 2).
@@ -55,7 +56,7 @@ export default function EscolhaSistema() {
           <MenuSessao tema="sz" itens={[
             // Só o Shinobi tem fichas por enquanto; com mais sistemas, esta tela lista as de todos.
             { id: 'fichas', icone: '📋', label: 'Minhas fichas', onClick: () => navigate('/fichas/shinobi') },
-            { id: 'chatbot', icone: '💬', label: 'Chatbot (dúvidas de regras)', onClick: () => setChat(true) },
+            ...(IA_LIGADA ? [{ id: 'chatbot', icone: '💬', label: 'Chatbot (dúvidas de regras)', onClick: () => setChat(true) }] : []),
             { id: 'sair', icone: '🚪', label: 'Sair', onClick: sair },
           ]} />
           <span className="sz-marcador -rotate-2 text-3xl text-sz-tinta">Sessão Zero</span>
