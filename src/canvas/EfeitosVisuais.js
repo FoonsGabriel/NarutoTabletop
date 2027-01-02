@@ -48,6 +48,7 @@ function animar(engine, ms, passo, { abaixo = false } = {}) {
   const g = new PIXI.Graphics();
   camada.addChild(g);
   engine.viewport.addChild(camada);
+  if (!abaixo) engine.vista3d?.folhas.erguer(camada, engine.ancoraEfeito); // no 3D o desenho fica em pé
   const inicio = performance.now();
   const tick = () => {
     const t = performance.now() - inicio;
@@ -326,6 +327,7 @@ export function tocarEfeito(engine, visual = {}, tokenId) {
   const fn = EFEITOS[visual.tipo];
   if (!fn) return;
   try {
+    engine.ancoraEfeito = lugar(engine, visual.alvoId || visual.tokenId || tokenId);
     fn(engine, { ...visual, tokenId: visual.tokenId || tokenId, cor: visual.cor ?? 0x60a5fa });
   } catch (e) {
     console.warn('Animação do jutsu falhou:', e);

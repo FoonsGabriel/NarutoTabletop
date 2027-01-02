@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import * as PIXI from 'pixi.js';
+import { Golpes3D, Nuvem3D } from './Ar3D.js';
+import { FAIXA, Folhas3D } from './Folhas3D.js';
 
 /**
  * 🧊 Mapa em 3D (opção de cada aparelho; services/Mapa3D.js).
@@ -61,9 +63,14 @@ export class Vista3D {
     const uv = this.formaCarta.attributes.uv;
     for (let i = 0; i < uv.count; i += 1) uv.setY(i, 1 - uv.getY(i));
 
+    this.nuvem = new Nuvem3D(this.cena, engine.lowPower ? 700 : 1600);
+    this.golpes = new Golpes3D(this);
+    this.textos = new Map(); // texto do PIXI → etiqueta em pé
+
     this.montarTela();
     this.montarControles();
     this.ajustarTamanho();
+    this.folhas = new Folhas3D(this);
     app.ticker.add(this.antes, this, PIXI.UPDATE_PRIORITY.HIGH);
     app.ticker.add(this.depois, this, PIXI.UPDATE_PRIORITY.UTILITY); // logo depois do desenho 2D
     this.posicionarCamera();
@@ -87,7 +94,15 @@ export class Vista3D {
     this.observador.observe(container);
     app.resizeTo = null;
     this.engine.hudLayer.visible = false; // nomes e barras viram etiquetas em pé
-    this.engine.atmosphere.particleLayer.visible = false; // chuva e neve caem de verdade (Chuva3D)
+    this.engine.atmosphere.particleLayer.visible = false; // chuva e neve caem de verdade (atualizarClima)
+    // Golpes e sangue no ar têm versão 3D; no chão ficam só as manchas.
+    this.engine.attackFx.layer.visible = false;
+    this.engine.blood.dropLayer.visible = false;
+    // O fundo do desenho fica transparente para as folhas (Folhas3D.js); o mapa é recortado para não invadi-las.
+    app.renderer.background.alpha = 0;
+    this.recorte = new PIXI.Graphics();
+    app.stage.addChild(this.recorte);
+    this.engine.viewport.mask = this.recorte;
   }
 
   ajustarTamanho() {
@@ -100,20 +115,32 @@ export class Vista3D {
     this.camera.updateProjectionMatrix();
 
     const lado = lowPower ? LADO_CHAO.leve : isMobile ? LADO_CHAO.celular : LADO_CHAO.pc;
-    if (this.lado !== lado || app.renderer.resolution !== 1) {
+    const alturaCanvas = lado + (this.comFaixa ? FAIXA : 0);
+    if (this.lado !== lado || this.alturaCanvas !== alturaCanvas || app.renderer.resolution !== 1) {
       this.lado = lado;
+      this.alturaCanvas = alturaCanvas;
+      this.recorte.clear().rect(0, 0, lado, lado).fill(0xffffff);
       app.renderer.resolution = 1;
-      app.renderer.resize(lado, lado);
+      app.renderer.resize(lado, alturaCanvas);
       this.chao.material.map?.dispose();
       const textura = new THREE.CanvasTexture(app.canvas);
       textura.colorSpace = THREE.SRGBColorSpace;
       textura.generateMipmaps = false;
       textura.minFilter = THREE.LinearFilter;
+      textura.premultiplyAlpha = true; // como o PIXI desenha: bordas de aura sem contorno escuro
+      this.textura = textura;
       this.chao.material.map = textura;
       this.chao.material.needsUpdate = true;
     }
     app.canvas.style.width = '100%';
     app.canvas.style.height = '100%';
+  }
+
+  /** Liga a faixa das folhas só enquanto existe alguma (desligar espera um pouco: auras piscam). */
+  usarFaixa(sim) {
+    clearTimeout(this.fecharFaixa);
+    if (sim) { if (!this.comFaixa) { this.comFaixa = true; this.ajustarTamanho(); } return; }
+    this.fecharFaixa = setTimeout(() => { if (!this.acabou) { this.comFaixa = false; this.ajustarTamanho(); } }, 4000);
   }
 
   montarControles() {
@@ -238,9 +265,12 @@ export class Vista3D {
     // O desenho é quadrado, mas o chão mostra só a parte dentro do mapa (sem cobrir a borda do tabuleiro).
     const [l, a] = [(x1 - x0) / lado, (z1 - z0) / lado];
     this.chao.scale.set(x1 - x0, 1, z1 - z0);
-    const { map } = this.chao.material;
-    map.repeat.set(l, a);
-    map.offset.set((1 - l) / 2, (1 - a) / 2);
+    const parte = this.lado / this.alturaCanvas; // o chão ocupa o alto do canvas; a faixa das folhas, o pé
+    const [u0, u1] = [(1 - l) / 2, (1 + l) / 2];
+    const [v0, v1] = [1 - parte + ((1 - a) / 2) * parte, 1 - parte + ((1 + a) / 2) * parte];
+    const uv = this.chao.geometry.attributes.uv; // na malha, e não na textura, que as folhas também usam
+    uv.setXY(0, u0, v1); uv.setXY(1, u1, v1); uv.setXY(2, u0, v0); uv.setXY(3, u1, v0);
+    uv.needsUpdate = true;
   }
 
   // ---------------------------------------------------------------
@@ -283,6 +313,9 @@ export class Vista3D {
     return { x: ((this.v.x + 1) / 2) * this.largura, y: ((1 - this.v.y) / 2) * this.altura, longe };
   }
 
+  /** Para que lado da tela vai quem anda de A para B (−1 esquerda, 1 direita). */
+  ladoNaTela(a, b) { return Math.sign((b.x - a.x) * Math.cos(this.giro) - (b.z - a.z) * Math.sin(this.giro)) || 1; }
+
   pontoDoMapa(clientX, clientY) {
     if (!this.apertado) {
       const token = this.cartaEm(clientX, clientY);
@@ -302,16 +335,77 @@ export class Vista3D {
     const tokens = Object.values(this.engine.tokens);
     const vivos = new Set(tokens);
     for (const token of [...this.cartas.keys()]) if (!vivos.has(token)) this.tirar(token);
+    this.nuvem.limpar();
     tokens.forEach((token) => { this.atualizarCarta(token); this.atualizarEtiqueta(token); });
+    this.golpes.tick(Math.min(ticker.deltaMS, 100));
+    this.particulasDoMapa();
+    this.nuvem.enviar((this.altura * this.renderer.getPixelRatio()) / (2 * Math.tan((FOV * Math.PI) / 360)));
+    this.folhas.atualizarEfeitos();
+    this.atualizarTextos();
     this.atualizarNumeros(ticker.deltaMS);
     this.atualizarClima(Math.min(ticker.deltaMS, 100) / 1000);
     this.chao.material.map.needsUpdate = true;
     this.renderer.render(this.cena, this.camera);
   }
 
+  /** Fogo, fumaça e folhas dos itens, e sangue no ar: as partículas do 2D, postas em pé. */
+  particulasDoMapa() {
+    const { propFx, blood, tokens } = this.engine;
+    const g = this.g;
+    const [dx, dz] = [Math.cos(this.giro), -Math.sin(this.giro)]; // "para o lado" na tela
+    const donos = new Map();
+    Object.entries(propFx.emitters).forEach(([id, e]) => {
+      e.container.renderable = false; // o desenho 2D ficaria deitado no chão
+      const t = tokens[id];
+      if (t && !this.engine.fog?.hidesToken(t)) donos.set(e.container, { x: t.container.x, pe: t.container.y + t.footY });
+      if (donos.has(e.container) && e.glow?.visible) this.bolinha(e.glow, donos.get(e.container), 64, dx, dz, true);
+    });
+    propFx.particles.forEach((p) => {
+      const d = !p.sprite.destroyed && donos.get(p.sprite.parent);
+      if (d) this.bolinha(p.sprite, d, p.sprite.texture.width, dx, dz, p.sprite.blendMode === 'add');
+    });
+    blood.drops.forEach((d) => this.nuvem.por(d.x / g, d.z / g, d.y / g, d.sprite.tint, (d.size / g) * 1.3, 1, false));
+  }
+
+  bolinha(s, dono, tex, dx, dz, brilha) {
+    const g = this.g;
+    const lado = (s.x - dono.x) / g;
+    // Um pouco à frente do item: a chama não some atrás da própria lenha.
+    this.nuvem.por(dono.x / g + dx * lado + Math.sin(this.giro) * 0.12, Math.max(0.02, (dono.pe - s.y) / g), dono.pe / g + dz * lado + Math.cos(this.giro) * 0.12,
+      s.tint, (tex * s.scale.x) / g, s.alpha, brilha);
+  }
+
+  /** Textos que o 2D escreve no mapa (distância do caminho, régua, nome do ping): legíveis de qualquer lado. */
+  atualizarTextos() {
+    const { planner, marks } = this.engine;
+    const lista = [planner?.label, marks?.previewText, ...(marks?.items || []).map((i) => i.label)];
+    const vivos = new Set();
+    lista.forEach((t) => {
+      if (!t || t.destroyed) return;
+      t.renderable = false;
+      if (!t.text || t.visible === false) return;
+      vivos.add(t);
+      let el = this.textos.get(t);
+      if (!el) {
+        el = document.createElement('div');
+        el.style.cssText = 'position:absolute;left:0;top:0;z-index:15000;font:bold 15px Arial,sans-serif;white-space:pre;text-align:center;-webkit-text-stroke:4px #000;paint-order:stroke fill';
+        this.camadaNomes.appendChild(el);
+        this.textos.set(t, el);
+      }
+      const p = this.naTela(t.x / this.g, 0.25, t.y / this.g);
+      if (el.textContent !== t.text) el.textContent = t.text;
+      el.style.color = new THREE.Color(new PIXI.Color(t.style.fill ?? 0xffffff).toNumber()).getStyle();
+      el.style.opacity = String(t.alpha);
+      el.style.display = p ? '' : 'none';
+      if (p) el.style.transform = `translate(${p.x.toFixed(1)}px,${p.y.toFixed(1)}px) translate(-50%,-100%)`;
+    });
+    this.textos.forEach((el, t) => { if (!vivos.has(t)) { el.remove(); this.textos.delete(t); } });
+  }
+
   atualizarCarta(token) {
     const { body, container } = token;
     const escondido = Boolean(this.engine.fog?.hidesToken(token));
+    if (token.mode !== 'prop') this.folhas.atualizarAura(token, !escondido && container.visible);
     const deitado = Boolean(token.downStage) && token.mode === 'figure';
     const imagem = token.mode === 'disc' ? token.visual?.children?.[0] : token.visual;
     const fonte = imagem?.texture?.source?.resource || null;
@@ -343,7 +437,9 @@ export class Vista3D {
     const passo = (token.footY - body.y) / g; // sobe e desce ao andar
     const folga = token.mode === 'disc' ? 0 : (imagem.y || 0) / g; // borda transparente embaixo da imagem
     const visto = Math.cos(this.giro) < 0 ? -1 : 1; // câmera do outro lado: o lado para onde ele olha inverte na tela
-    mesh.position.set(container.x / g, passo - folga, container.y / g + 0.02);
+    // pivot = avanço, tremida e esquiva do golpe (AttackFx.motion).
+    mesh.position.set((container.x - container.pivot.x) / g, passo - folga, (container.y - container.pivot.y) / g + 0.02);
+    mesh.renderOrder = 2;
     mesh.scale.set(largo * body.scale.x * visto, alto * body.scale.y, 1);
     mesh.rotation.set(0, this.giro, -body.rotation * visto + body.skew.x, 'YXZ');
     mesh.material.opacity = container.alpha * (imagem.alpha ?? 1) * (body.alpha ?? 1);
@@ -405,6 +501,7 @@ export class Vista3D {
   }
 
   tirar(token) {
+    this.folhas.devolverAura(token);
     this.tirarCarta(token);
     this.etiquetas.get(token)?.el.remove();
     this.etiquetas.delete(token);
@@ -426,7 +523,8 @@ export class Vista3D {
     }
     const { hud, nameText, iconesText, hpBar, chakraBar } = token;
     const topo = token.downStage && token.mode === 'figure' ? 0.5 : token.heightPx / this.g;
-    const p = this.naTela(token.container.x / this.g, topo + 0.08, token.container.y / this.g);
+    const { container: c } = token;
+    const p = this.naTela((c.x - c.pivot.x) / this.g, topo + 0.08, (c.y - c.pivot.y) / this.g);
     const aparece = hud.visible && hud.renderable !== false && p && p.longe < this.cena.fog.far * 0.8;
     e.el.style.display = aparece ? 'flex' : 'none';
     if (!aparece) return;
@@ -471,13 +569,22 @@ export class Vista3D {
     this.numeros.push({ el, vida: 0, x: token.container.x / this.g, y: (token.heightPx * 0.9) / this.g, z: token.container.y / this.g });
   }
 
+  /** Carimbo vermelho com o nome do clã, em cima de quem usou a técnica. */
+  selo(token, texto) {
+    const el = document.createElement('div');
+    el.textContent = texto;
+    el.style.cssText = 'position:absolute;left:0;top:0;z-index:20000;padding:3px 9px;border-radius:4px;background:#b3261e;color:#fbf4e4;border:1.5px solid #fbf4e4;font:800 16px "Shippori Mincho B1",Georgia,serif;letter-spacing:1px;white-space:nowrap';
+    this.camadaNomes.appendChild(el);
+    this.numeros.push({ el, vida: -500, x: token.container.x / this.g, y: token.heightPx / this.g + 0.5, z: token.container.y / this.g });
+  }
+
   atualizarNumeros(deltaMS) {
     this.numeros = this.numeros.filter((n) => {
       n.vida += deltaMS;
       if (n.vida > 1400) { n.el.remove(); return false; }
       const p = this.naTela(n.x, n.y, n.z);
       n.el.style.display = p ? '' : 'none';
-      if (p) n.el.style.transform = `translate(${p.x}px,${p.y - n.vida * 0.04}px) translate(-50%,-100%)`;
+      if (p) n.el.style.transform = `translate(${p.x}px,${p.y - Math.max(0, n.vida) * 0.04}px) translate(-50%,-100%)`;
       n.el.style.opacity = String(Math.max(0, 1 - Math.max(0, n.vida - 700) / 700));
       return true;
     });
@@ -535,6 +642,8 @@ export class Vista3D {
 
   /** Volta ao 2D, olhando para o mesmo lugar. */
   destroy() {
+    this.acabou = true;
+    clearTimeout(this.fecharFaixa);
     const { app, container, viewport } = this.engine;
     app?.ticker.remove(this.antes, this);
     app?.ticker.remove(this.depois, this);
@@ -546,6 +655,15 @@ export class Vista3D {
     this.observador.disconnect();
     Object.values(this.engine.tokens).forEach((t) => { this.devolverClique(t); if (!t.container.destroyed) t.body.visible = true; });
     [...this.cartas.keys()].forEach((t) => this.tirar(t));
+    this.folhas.destroy();
+    this.golpes.destroy();
+    this.nuvem.destroy();
+    this.textos.forEach((el, t) => { if (!t.destroyed) t.renderable = true; });
+    const { planner, marks, propFx, attackFx, blood } = this.engine;
+    [planner?.label, marks?.previewText, ...(marks?.items || []).map((i) => i.label)].forEach((t) => { if (t && !t.destroyed) t.renderable = true; });
+    Object.values(propFx?.emitters || {}).forEach((e) => { e.container.renderable = true; });
+    if (attackFx) attackFx.layer.visible = true;
+    if (blood) blood.dropLayer.visible = true;
     if (this.chuva?.obj) { this.chuva.obj.geometry.dispose(); this.chuva.obj.material.dispose(); }
     this.formaCarta.dispose();
     this.chao.geometry.dispose();
@@ -560,6 +678,9 @@ export class Vista3D {
     if (!app?.renderer || !viewport) return;
     app.renderer.events.mapPositionToPoint = this.mapear2D;
     app.canvas.style.opacity = '';
+    app.renderer.background.alpha = 1;
+    viewport.mask = null;
+    this.recorte.destroy();
     this.engine.hudLayer.visible = true;
     if (this.engine.atmosphere) this.engine.atmosphere.particleLayer.visible = true;
     app.renderer.resolution = this.engine.pickResolution();

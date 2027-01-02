@@ -103,6 +103,7 @@ export class CanvasEngine {
     await app.init({
       resizeTo: this.container, // acompanha o tamanho da div automaticamente
       background: 0x111111,
+      backgroundAlpha: 0.99, // canvas com transparência (o mapa 3D usa); logo abaixo volta a ser opaco
       preference: 'webgl',
       antialias: !this.isMobile, // no celular o antialias custa caro e quase não se vê
       autoDensity: true,
@@ -116,6 +117,7 @@ export class CanvasEngine {
       return;
     }
 
+    app.renderer.background.alpha = 1;
     const canvas = app.canvas;
     canvas.style.position = 'absolute';
     canvas.style.inset = '0';
@@ -506,6 +508,7 @@ export class CanvasEngine {
     if (token && this.attackFx?.ring) {
       const { x, y } = token.container;
       [0, 260, 520].forEach((atraso) => setTimeout(() => {
+        if (this.vista3d) { const p = this.vista3d.golpes.ancora(tokenId); if (p) this.vista3d.golpes.anel(p, 0xa855f7, 1.6, { dur: 700, emPe: true }); return; }
         try { this.attackFx.ring(x, y - this.gridSize * 0.4, 0xa855f7, this.gridSize * 1.6, 700); } catch { /* sem efeito */ }
       }, atraso));
     }
@@ -540,6 +543,7 @@ export class CanvasEngine {
   mostrarSeloCla(tokenId, cla) {
     const token = this.tokens[tokenId];
     if (!token || !this.viewport || !cla) return;
+    if (this.vista3d) { this.vista3d.selo(token, String(cla).toUpperCase()); return; }
     const g = this.gridSize;
     const selo = new PIXI.Container();
     const texto = new PIXI.Text({
@@ -593,7 +597,7 @@ export class CanvasEngine {
       circulo = new PIXI.Container();
       const pe = invocador.mode === 'disc' ? 0 : invocador.footY || 0;
       circulo.position.set(invocador.container.x, invocador.container.y + pe);
-      circulo.scale.set(1, 0.42);
+      circulo.scale.set(1, this.vista3d ? 1 : 0.42); // no 3D quem achata é a câmera
       const tinta = new PIXI.Graphics()
         .circle(0, 0, g * 1.1).stroke({ width: 3, color: 0x111111, alpha: 0.85 })
         .circle(0, 0, g * 0.95).stroke({ width: 1.5, color: 0x111111, alpha: 0.7 })
@@ -620,7 +624,8 @@ export class CanvasEngine {
     const nuvens = [];
     const lugares = pontos.length ? pontos : (invocador ? [{ x: invocador.container.x, y: invocador.container.y }] : []);
     const qtd = this.lowPower ? 9 : 18;
-    lugares.forEach((p) => {
+    if (this.vista3d) this.vista3d.golpes.puff(lugares);
+    else lugares.forEach((p) => {
       for (let i = 0; i < qtd; i += 1) {
         const a = Math.random() * Math.PI * 2;
         const raio = g * (0.2 + Math.random() * 0.16);
@@ -789,7 +794,7 @@ export class CanvasEngine {
 
   /** Animação de ataque: { from, to: [tokenIds], element, shape, hit: [bool] } (ver AttackFx.js). */
   playAttack(opts) {
-    try { this.attackFx?.play(opts); } catch (error) { console.warn('Animação de ataque falhou:', error); }
+    try { (this.vista3d?.golpes || this.attackFx)?.play(opts); } catch (error) { console.warn('Animação de ataque falhou:', error); }
     try { playAttackSound(opts); } catch { /* sem som neste aparelho */ }
   }
 
