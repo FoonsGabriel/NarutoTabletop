@@ -15,6 +15,8 @@ import { DangerZone } from './DangerZone.js';
 import { AttackFx } from './AttackFx.js';
 import { Blood } from './Blood.js';
 import { PropFx } from './PropFx.js';
+import { CenaPecas } from './CenaPecas';
+import { chaoRepetido } from '../data/Cenas3D';
 import { groundLimit, isMobileDevice, loadGroundTexture, releaseGroundTexture } from './Textures.js';
 import { TargetPicker } from './TargetPicker.js';
 import { clearActiveEngine, lightOnMap, setActiveEngine, terrainFor } from './Spawn.js';
@@ -154,6 +156,7 @@ export class CanvasEngine {
     };
     this.dangerZone = new DangerZone(this);
     this.attackFx = new AttackFx(this);
+    this.cena = new CenaPecas(this); // 🧱 peças do cenário (árvores, muros, casas…)
     this.propFx = new PropFx(this);
     this.blood = new Blood(this); // sangue dos golpes (gotas e manchas no chão)
     app.ticker.maxFPS = this.pickMaxFps();
@@ -176,6 +179,7 @@ export class CanvasEngine {
     this.propsLocked = Boolean(roomData?.scene_env?.props_locked);
     this.fog.setMaps(roomData?.scene_env?.fog_maps);
 
+    this.envCena = roomData?.scene_env || null;
     await this.loadGround(roomData);
     if (this.isDestroyed) return;
 
@@ -194,6 +198,14 @@ export class CanvasEngine {
 
   async loadGround(roomData) {
     this.blood?.clear(); // mapa novo, chão limpo
+    // Só o pedido mais novo vale: trocar de mapa (ou 2D/3D) no meio do carregamento não deixa dois chãos.
+    this.chaoVez = (this.chaoVez || 0) + 1;
+    const vez = this.chaoVez;
+    const velho = () => this.isDestroyed || vez !== this.chaoVez;
+    this.chaoSala = { map_url: roomData?.map_url || null, map_layout: roomData?.map_layout || null };
+    this.cena?.atualizar(this.envCena, this.activeMapId, this.chaoSala.map_url);
+    const chaoUrl = this.urlDoChao();
+    this.chaoUrl = chaoUrl;
     const layout = roomData?.map_layout;
     const hasTiles = layout && Object.keys(layout.tiles || {}).length > 0;
 
@@ -204,13 +216,31 @@ export class CanvasEngine {
       return;
     }
 
-    if (roomData?.map_url) {
+    const repete = chaoRepetido(chaoUrl);
+    if (repete) {
+      try {
+        const textura = await PIXI.Assets.load(repete.url);
+        if (velho()) return;
+        const [width, height] = [repete.cols * this.gridSize, repete.rows * this.gridSize];
+        const chao = new PIXI.TilingSprite({ texture: textura, width, height });
+        chao.zIndex = GROUND_Z;
+        this.viewport.addChild(chao);
+        this.groundSprite = chao;
+        this.drawGrid(width, height);
+        return;
+      } catch (error) {
+        console.warn('Chão que se repete não carregou:', error);
+        if (velho()) return;
+      }
+    }
+
+    if (chaoUrl && !repete) {
       // Imagem única: reduzida para o limite do aparelho (maior que isso fica PRETA no celular),
       // mas desenhada no tamanho original para os tokens continuarem no lugar.
       try {
         const maxSize = groundLimit(this.app.renderer, { lowPower: this.lowPower });
-        const result = await loadGroundTexture(roomData.map_url, { maxSize });
-        if (this.isDestroyed) { releaseGroundTexture(result.key); return; }
+        const result = await loadGroundTexture(chaoUrl, { maxSize });
+        if (velho()) { releaseGroundTexture(result.key); return; }
         const sprite = new PIXI.Sprite(result.texture);
         sprite.width = result.width;
         sprite.height = result.height;
@@ -222,12 +252,12 @@ export class CanvasEngine {
         return;
       } catch (error) {
         console.warn('Mapa: usando o carregamento antigo.', error);
-        if (this.isDestroyed) return;
+        if (velho()) return;
       }
 
       try {
-        const texture = await PIXI.Assets.load(roomData.map_url);
-        if (this.isDestroyed) return;
+        const texture = await PIXI.Assets.load(chaoUrl);
+        if (velho()) return;
 
         const sprite = new PIXI.Sprite(texture);
         sprite.zIndex = GROUND_Z; // chão: sempre atrás de personagens e itens
@@ -237,11 +267,41 @@ export class CanvasEngine {
         return;
       } catch (error) {
         console.warn('Erro ao carregar mapa:', error);
-        if (this.isDestroyed) return;
+        if (velho()) return;
       }
     }
 
     this.drawDefaultBoard();
+  }
+
+  /** Endereço do chão: com as peças em pé, o desenho limpo (sem os objetos pintados). */
+  urlDoChao() {
+    const cena = this.cena?.atual;
+    const limpo = cena?.chao && (!cena.pintada || this.vista3d);
+    return limpo ? cena.chao : this.chaoSala?.map_url || null;
+  }
+
+  /** A cena mudou, ou entrou/saiu do 3D: refaz as peças e troca o chão se for outro desenho. */
+  async atualizarCena(env = this.envCena, trocouVista = false) {
+    this.envCena = env;
+    if (!this.cena || !this.chaoSala) return;
+    const mudou = this.cena.atualizar(env, this.activeMapId, this.chaoSala.map_url);
+    if (trocouVista && !mudou) this.cena.desenhar2D();
+    if (mudou) this.fog?.revealAroundPlayers(true);
+    const temPedacos = Object.keys(this.chaoSala.map_layout?.tiles || {}).length > 0;
+    if (temPedacos || this.urlDoChao() === this.chaoUrl) return;
+    const antigo = { sprite: this.groundSprite, chave: this.groundTextureKey };
+    this.groundSprite = null;
+    this.groundTextureKey = null;
+    await this.loadGround(this.chaoSala); // o antigo só sai quando o novo chegou: sem piscar
+    antigo.sprite?.destroy();
+    if (antigo.chave) releaseGroundTexture(antigo.chave);
+  }
+
+  /** O montador gravou: a cena da sala passa a ser a que já está na tela. */
+  atualizarCenaMontada(env) {
+    this.envCena = env;
+    if (!this.montador) this.atualizarCena(env);
   }
 
   /** Troca o mapa ao vivo (o Mestre mudou o mapa). Tokens continuam no lugar. */
@@ -681,7 +741,9 @@ export class CanvasEngine {
   async setVista3D(ligar) {
     this.querVista3D = Boolean(ligar);
     if (!ligar) {
+      const estava = Boolean(this.vista3d);
       this.vista3d?.destroy();
+      if (estava) this.atualizarCena(this.envCena, true);
       if (this.app?.ticker) this.app.ticker.maxFPS = this.pickMaxFps();
       return;
     }
@@ -690,6 +752,7 @@ export class CanvasEngine {
     // Enquanto baixava, a pessoa pode ter desligado ou saído da mesa.
     if (!this.querVista3D || this.vista3d || !this.isReady || this.isDestroyed) return;
     this.vista3d = new Vista3D(this);
+    this.atualizarCena(this.envCena, true);
     this.app.ticker.maxFPS = this.pickMaxFps();
     this.fps.warned = false;
     this.fps.slowSince = 0;
@@ -737,6 +800,7 @@ export class CanvasEngine {
   setSceneEnv(env) {
     if (env && 'active_map_id' in env) this.setActiveMap(env.active_map_id);
     this.atmosphere?.setEnv(env);
+    if (env && ('cenas3d' in env || 'saved_maps' in env) && !this.montador) this.atualizarCena(env);
     this.refreshLightMarkers();
     this.terrain?.setCells(terrainFor(env, this.activeMapId));
     this.applyFlags(env);
@@ -1081,7 +1145,7 @@ export class CanvasEngine {
     this.setupTouch();
 
     this.viewport.on('pointerdown', (event) => {
-      if (event.button !== 0) return;
+      if (event.button !== 0 || this.montador) return; // montando o cenário: o clique é do Montador3D
 
       // Modo "colocar luz": o clique cria um ponto de luz em vez de mover a câmera.
       if (this.lightEdit.placing) {
@@ -1320,7 +1384,7 @@ export class CanvasEngine {
     if (this.touches.size !== 1) return;
     // O Android já abre o menu sozinho (evento contextmenu): não abre duas vezes.
     if (performance.now() - (this.lastContextMenuAt || 0) < 800) return;
-    if (this.targeting?.isActive) return;
+    if (this.targeting?.isActive || this.montador) return;
 
     const token = this.getTokenAt(start.clientX, start.clientY);
     if (!token || !this.canMoveToken(token.data)) return;
@@ -1379,6 +1443,7 @@ export class CanvasEngine {
     this.attackFx?.destroy();
     this.attackFx = null;
     this.propFx?.destroy();
+    this.cena?.destroy();
     this.blood?.destroy();
     this.propFx = null;
     this.clearGround();

@@ -54,7 +54,7 @@ export class DangerZone {
       const c = characters[t.data.character_id];
       return `${t.data.id}:${Math.floor(t.container.x / this.g)},${Math.floor(t.container.y / this.g)}:${c?.hp_current ?? ''}:${c?.updated_at ?? ''}`;
     });
-    return `${parts.sort().join('|')}#${terrain?.cells.size || 0}#${this.g}#${this.engine.fog?.version || 0}`;
+    return `${parts.sort().join('|')}#${terrain?.cells.size || 0}#${this.g}#${this.engine.fog?.version || 0}#${this.engine.cena?.versao || 0}`;
   }
 
   cellOf(token) {
@@ -68,6 +68,7 @@ export class DangerZone {
 
     // Quem ocupa cada bloco.
     const occupied = new Map();
+    this.engine.cena?.bloqueios.forEach((bloco) => occupied.set(bloco, 'prop'));
     all.forEach((token) => {
       if (token.mode === 'prop' && token.sprite?.blocks === false) return;
       const character = characters[token.data.character_id];

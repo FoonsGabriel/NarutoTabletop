@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { supabase } from '../services/supabase/client';
+import { patchSceneEnv } from '../services/SceneEnv';
 import { publicFolderUrl, uploadImage, uploadToPath } from '../services/Storage';
 import { uid } from '../services/Uid';
+import { CENAS_PRONTAS, CHAOS, TAMANHOS_MAPA, chaoRepetido, cenaPronta, urlChao } from '../data/Cenas3D';
 
 /**
  * Biblioteca de mapas da sala (rooms.scene_env.saved_maps).
@@ -18,6 +20,7 @@ export default function MapLibrary({ roomId }) {
   const [progresso, setProgresso] = useState(''); // envio de pasta de pedaços
   const [loose, setLoose] = useState([]); // itens/NPCs antigos sem mapa definido
   const [looseTarget, setLooseTarget] = useState('');
+  const [novo, setNovo] = useState({ chao: 'grama', tamanho: '30x20' });
 
   // Itens de cenário e NPCs colocados antes da biblioteca existir não têm mapa:
   // aparecem em todos. O Mestre diz a qual mapa eles pertencem.
@@ -81,6 +84,8 @@ export default function MapLibrary({ roomId }) {
       });
     }
     if (!map?.map_url) return Promise.resolve(null);
+    const repete = chaoRepetido(map.map_url);
+    if (repete) return Promise.resolve({ w: repete.cols * (room.grid_size || 64), h: repete.rows * (room.grid_size || 64) });
     return new Promise((resolve) => {
       const img = new Image();
       const fim = setTimeout(() => resolve(null), 8000);
@@ -138,6 +143,13 @@ export default function MapLibrary({ roomId }) {
     const { data: fresh, error: lerErro } = await supabase.from('rooms').select('scene_env').eq('id', roomId).single();
     if (lerErro) { setError(lerErro.message); setBusy(false); return; } // sem ler a sala, não grava nada por cima
     const sceneEnv = { ...(fresh?.scene_env || {}), saved_maps: list };
+    if (sceneEnv.cenas3d) { // mapa tirado da lista leva junto as peças 3D dele
+      const ficam = new Set([...list.map((x) => x.id), next?.id, sceneEnv.active_map_id, '_']);
+      sceneEnv.cenas3d = Object.fromEntries(Object.entries(sceneEnv.cenas3d).filter(([k]) => ficam.has(k)));
+      // '_' = peças do mapa que ainda não estava na lista: agora que entrou, ficam com ele.
+      const entrou = !activeSaved && list.find((x) => sameMap(x, active));
+      if (entrou && sceneEnv.cenas3d._) { sceneEnv.cenas3d[entrou.id] = sceneEnv.cenas3d._; delete sceneEnv.cenas3d._; }
+    }
     const patch = { scene_env: sceneEnv };
     if (next && next.id !== fresh?.scene_env?.active_map_id) {
       try { await levarPersonagens(sceneEnv, fresh?.scene_env?.active_map_id, next); } catch (e) { console.warn('Levar personagens:', e); }
@@ -270,6 +282,35 @@ export default function MapLibrary({ roomId }) {
     await save({ next: entry, list: [...withCurrent(saved), entry] });
   };
 
+  // ---------- Mapas 3D ----------
+  const montar = () => window.dispatchEvent(new CustomEvent('vtt:montar3d'));
+  const pecasDe = (map) => room.scene_env?.cenas3d?.[map.id]?.pecas || cenaPronta(map.map_url)?.pecas || null;
+  const prontosFora = Object.entries(CENAS_PRONTAS).filter(([arquivo]) => !saved.some((m) => (m.map_url || '').endsWith(`/mapas/${arquivo}.webp`)));
+
+  const criar3D = async () => {
+    const id = uid();
+    const { nome } = CHAOS.find((c) => c.key === novo.chao);
+    const entry = { id, name: `Mapa 3D (${nome.toLowerCase()})`, map_url: urlChao(novo.chao, novo.tamanho, id.slice(0, 8)), map_layout: null };
+    await save({ next: entry, list: [...withCurrent(saved), entry] });
+    setTimeout(montar, 600); // a mesa troca de mapa antes de o montador abrir
+  };
+
+  const adicionarPronto = (arquivo) => {
+    const entry = { id: uid(), name: CENAS_PRONTAS[arquivo].nome, map_url: `/mapas/${arquivo}.webp`, map_layout: null };
+    save({ next: entry, list: [...withCurrent(saved), entry] });
+  };
+
+  const voltarOriginal = async () => {
+    if (!window.confirm('Voltar às peças originais deste mapa? O que você montou nele some.')) return;
+    const { env, error: e } = await patchSceneEnv(roomId, (atual) => {
+      const cenas3d = { ...(atual.cenas3d || {}) };
+      delete cenas3d[activeId];
+      return { cenas3d };
+    });
+    if (e) setError(e.message);
+    else { setRoom((r) => ({ ...r, scene_env: env })); window.dispatchEvent(new CustomEvent('vtt:scene-env-local', { detail: env })); }
+  };
+
   const use = (map) => save({ next: map, list: withCurrent(saved) });
 
   // Mapas especiais (ex.: Konoha de 1 km): fora da lista normal, num botão próprio. Só carregam se alguém pedir.
@@ -345,7 +386,7 @@ export default function MapLibrary({ roomId }) {
           const isActive = activeSaved?.id === map.id;
           return (
             <li key={map.id} className={`flex items-center gap-2 rounded border px-2 py-1.5 text-xs ${isActive ? 'border-emerald-700 bg-emerald-950/30' : 'border-zinc-800'}`}>
-              <span className="shrink-0">{hasTiles(map) ? '🧩' : '🗺️'}</span>
+              <span className="shrink-0" title={pecasDe(map) ? 'Tem peças em 3D' : undefined}>{pecasDe(map) ? '🧱' : hasTiles(map) ? '🧩' : '🗺️'}</span>
               <button type="button" onClick={() => rename(map)} title="Renomear" className="min-w-0 flex-1 truncate text-left font-bold hover:underline">{map.name}</button>
               {isActive
                 ? <span className="shrink-0 text-[10px] font-bold text-emerald-300">em uso</span>
@@ -371,6 +412,31 @@ export default function MapLibrary({ roomId }) {
           </li>
         )}
       </ul>
+
+      <div className="space-y-2 rounded border border-zinc-800 bg-zinc-900/40 p-2">
+        <p className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">🧱 Mapas em 3D</p>
+        {!activeIsEmpty && (
+          <div className="flex gap-1">
+            <button type="button" disabled={busy} onClick={montar} className="flex-1 rounded bg-emerald-700 px-2 py-1.5 text-xs font-bold text-white hover:bg-emerald-600 disabled:opacity-40">Montar o mapa em uso</button>
+            {activeId && room.scene_env?.cenas3d?.[activeId] && cenaPronta(room.map_url) && (
+              <button type="button" disabled={busy} onClick={voltarOriginal} className="rounded border border-zinc-700 px-2 py-1 text-[11px] font-bold text-zinc-300 hover:bg-zinc-800">Voltar ao original</button>
+            )}
+          </div>
+        )}
+        <div className="flex flex-wrap items-center gap-1">
+          <select aria-label="Chão do mapa novo" value={novo.chao} onChange={(e) => setNovo({ ...novo, chao: e.target.value })} className="min-w-0 flex-1 rounded border border-zinc-700 bg-zinc-900 px-1 py-1 text-xs text-white">
+            {CHAOS.map((c) => <option key={c.key} value={c.key}>{c.nome}</option>)}
+          </select>
+          <select aria-label="Tamanho do mapa novo" value={novo.tamanho} onChange={(e) => setNovo({ ...novo, tamanho: e.target.value })} className="min-w-0 flex-1 rounded border border-zinc-700 bg-zinc-900 px-1 py-1 text-xs text-white">
+            {TAMANHOS_MAPA.map((t) => <option key={t.key} value={t.key}>{t.nome}</option>)}
+          </select>
+          <button type="button" disabled={busy} onClick={criar3D} className="rounded border border-emerald-700 px-2 py-1 text-xs font-bold text-emerald-200 hover:bg-emerald-900/40 disabled:opacity-40">Criar vazio</button>
+        </div>
+        {prontosFora.map(([arquivo, c]) => (
+          <button key={arquivo} type="button" disabled={busy} onClick={() => adicionarPronto(arquivo)}
+            className="w-full rounded border border-zinc-700 px-2 py-1 text-left text-xs font-bold text-zinc-200 hover:border-emerald-600 disabled:opacity-40">+ {c.nome} <span className="font-normal text-zinc-500">(pronto)</span></button>
+        ))}
+      </div>
 
       {especiais.map((map) => (
         activeSaved?.id === map.id

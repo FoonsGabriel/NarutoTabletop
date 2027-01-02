@@ -172,7 +172,7 @@ export class Fog {
    * que bloqueiam passagem. Fogueira, lanterna e itens baixos não tapam.
    */
   sightBlockers() {
-    const set = new Set();
+    const set = new Set(this.engine.cena?.altos || []);
     Object.values(this.engine.tokens).forEach((token) => {
       if (token.mode !== 'prop') return;
       const sprite = token.sprite || {};

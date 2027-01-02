@@ -60,6 +60,8 @@ export function spawnPoints(count = 1, gridSize = 64) {
     Object.values(engine.tokens || {}).map((t) => `${Math.floor(t.container.x / g)},${Math.floor(t.container.y / g)}`)
   );
 
+  engine.cena?.bloqueios.forEach((bloco) => occupied.add(bloco)); // muros, árvores e móveis da cena
+
   // Espiral quadrada: centro, depois o anel de 1 bloco, depois o de 2…
   const points = [];
   for (let ring = 0; points.length < count && ring < 30; ring += 1) {
@@ -87,6 +89,7 @@ export function pontosPerto(x, y, count = 1) {
   const occupied = new Set(
     Object.values(engine?.tokens || {}).map((t) => `${Math.floor(t.container.x / g)},${Math.floor(t.container.y / g)}`)
   );
+  engine?.cena?.bloqueios.forEach((bloco) => occupied.add(bloco));
   occupied.add(`${start.col},${start.row}`);
   const points = [];
   for (let ring = 1; points.length < count && ring < 30; ring += 1) {

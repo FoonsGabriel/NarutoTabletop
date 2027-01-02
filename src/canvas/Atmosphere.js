@@ -365,7 +365,7 @@ export class Atmosphere {
     const cell = this.engine.gridSize;
     const lights = [];
 
-    Object.values(this.engine.tokens).forEach((token) => {
+    [...Object.values(this.engine.tokens), ...(this.engine.cena?.luzes || [])].forEach((token) => {
       if (token.mode !== 'prop') return;
       const s = token.sprite;
       const fire = ['fogo', 'tocha', 'brasa'].includes(s.fx);
@@ -526,7 +526,7 @@ export class Atmosphere {
 
     Object.values(this.engine.tokens).forEach((token) => {
       const visual = token.visual;
-      if (token.mode === 'disc' || !visual?.texture || token.container.destroyed || token.downStage) return;
+      if (token.mode === 'disc' || token.comModelo || !visual?.texture || token.container.destroyed || token.downStage) return;
       const feetX = token.container.x;
       const feetY = token.container.y + token.footY;
 

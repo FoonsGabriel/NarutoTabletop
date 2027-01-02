@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import BarraTopo from '../components/BarraTopo.jsx';
 import FichasRecebidas from '../components/FichasRecebidas.jsx';
+import Montador from '../components/Montador.jsx';
 import BarraFerramentas from '../components/BarraFerramentas.jsx';
 import { useParams, useNavigate } from 'react-router-dom';
 import { supabase } from '../services/supabase/client';
@@ -108,6 +109,13 @@ export default function Room() {
   const [em3d, setEm3d] = useState(mapa3DLigado);
   const [gravandoMapa, setGravandoMapa] = useState(false);
   const [mesaPronta, setMesaPronta] = useState(0);
+  // 🧱 Montar o mapa com peças 3D (Mestre): liga o 3D e troca o menu pela lista de peças.
+  const [montando, setMontando] = useState(false);
+  useEffect(() => {
+    const abrir = () => { if (!mapa3DLigado()) definirMapa3D(true); setPanelOpen(false); setMontando(true); };
+    window.addEventListener('vtt:montar3d', abrir);
+    return () => window.removeEventListener('vtt:montar3d', abrir);
+  }, []);
   useEffect(() => onGravacao((g) => setGravandoMapa(g.estado === 'gravando')), []);
   const mostra3d = em3d && !gravandoMapa;
   useEffect(() => {
@@ -1108,6 +1116,7 @@ export default function Room() {
             }}
             extra={<MusicToggle />}
           />
+          {montando && isGM && <Montador roomId={id} engineRef={engineRef} onFechar={() => setMontando(false)} />}
           <VoiceChat roomId={id} playerId={playerId} playerName={playerName} isGM={isGM} />
           <CamerasMesa isGM={isGM} />
           {diagnosticoLigado() && <Diagnostico />}

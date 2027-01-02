@@ -68,6 +68,7 @@ export class MovePlanner {
   /** Quem ocupa cada célula (menos o próprio token que está andando). */
   buildOccupancy(movingToken) {
     const occupied = new Map();
+    this.engine.cena?.bloqueios.forEach((bloco) => occupied.set(bloco, { prop: true, side: null }));
     const side = (token) => {
       const character = this.engine.characters[token.data.character_id];
       if (!character) return 'neutro';

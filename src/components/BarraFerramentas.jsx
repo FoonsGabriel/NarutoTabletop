@@ -68,6 +68,11 @@ export default function BarraFerramentas({ engineRef, isGM, perigo = false, onPe
             </button>
           ))}
         </div>
+        {em3d && isGM && (
+          <button type="button" onClick={() => window.dispatchEvent(new CustomEvent('vtt:montar3d'))}
+            title="Montar o mapa com peças 3D: árvores, muros, casas, móveis"
+            className="rounded-lg border border-zinc-700 bg-zinc-950/90 px-2 py-1.5 text-xs font-bold text-zinc-200 shadow-xl hover:bg-zinc-800 md:w-full">🧱<span className="hidden md:inline"> Montar</span></button>
+        )}
         {em3d && (
           <div className="flex gap-1 rounded-lg border border-zinc-700 bg-zinc-950/90 p-1 shadow-xl md:w-full" title="Girar a câmera. No PC: arraste com o botão direito. No celular: torça com dois dedos.">
             {[['↺', 'Girar para a esquerda', -1], ['↻', 'Girar para a direita', 1]].map(([icone, nome, lado]) => (

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import * as PIXI from 'pixi.js';
 import { Golpes3D, Nuvem3D } from './Ar3D.js';
+import { Cena3D } from './Cena3D.js';
 import { FAIXA, Folhas3D } from './Folhas3D.js';
 
 /**
@@ -8,7 +9,8 @@ import { FAIXA, Folhas3D } from './Folhas3D.js';
  *
  * O mapa 2D continua funcionando por baixo e vira o CHÃO da cena: ele desenha grade, névoa, terreno,
  * mira e caminho num quadrado em volta da câmera, e esse desenho é a textura do chão. Assim nenhuma
- * regra precisa de versão 3D. Em pé na cena ficam só os personagens e os itens, como cartas.
+ * regra precisa de versão 3D. Em pé na cena ficam os personagens, como cartas, e o cenário com volume
+ * (Cena3D.js). Item de cenário sem modelo também é carta.
  *
  * O clique faz o caminho contrário: o ponto da tela vira um ponto do chão (ou a carta tocada), e o
  * mapa 2D recebe esse ponto como se fosse o clique dele (mapPositionToPoint).
@@ -65,6 +67,7 @@ export class Vista3D {
 
     this.nuvem = new Nuvem3D(this.cena, engine.lowPower ? 700 : 1600);
     this.golpes = new Golpes3D(this);
+    this.cenario = new Cena3D(this);
     this.textos = new Map(); // texto do PIXI → etiqueta em pé
 
     this.montarTela();
@@ -101,7 +104,8 @@ export class Vista3D {
     // O fundo do desenho fica transparente para as folhas (Folhas3D.js); o mapa é recortado para não invadi-las.
     app.renderer.background.alpha = 0;
     this.recorte = new PIXI.Graphics();
-    app.stage.addChild(this.recorte);
+    this.recorte.eventMode = 'none';
+    this.engine.viewport.addChild(this.recorte); // dentro do mapa: o desenho e o clique usam a mesma conta
     this.engine.viewport.mask = this.recorte;
   }
 
@@ -157,6 +161,7 @@ export class Vista3D {
     // Antes do 2D ver o toque: guarda a distância entre a carta e o chão atrás dela (arrastar sem pulo).
     this.aoApertar = (e) => {
       if (e.button === 2) { this.girando = { x: e.clientX, y: e.clientY, andou: 0 }; return; }
+      if (this.montador) { this.montador.apertar(e); return; }
       const token = this.cartaEm(e.clientX, e.clientY);
       const chao = this.chaoEm(e.clientX, e.clientY);
       this.apertado = true;
@@ -177,8 +182,8 @@ export class Vista3D {
     this.aoMenu = (e) => {
       // Terminou de girar, ou o botão direito caiu no chão: sem menu do navegador.
       const girou = this.girando?.andou > 5 || performance.now() - (this.girouEm || 0) < 250;
-      if (girou || !this.cartaEm(e.clientX, e.clientY)) e.preventDefault();
-      if (girou) e.stopImmediatePropagation();
+      if (girou || this.montador || !this.cartaEm(e.clientX, e.clientY)) e.preventDefault();
+      if (girou || this.montador) e.stopImmediatePropagation();
     };
     container.addEventListener('pointerdown', this.aoApertar, true);
     container.addEventListener('contextmenu', this.aoMenu, true);
@@ -261,6 +266,10 @@ export class Vista3D {
     const escala = this.lado / (lado * this.g);
     viewport.scale.set(escala);
     viewport.position.set(this.lado / 2 - cx * this.g * escala, this.lado / 2 - cz * this.g * escala);
+    // O recorte fica dentro do mapa: desfaz a câmera nele, para cobrir sempre o canvas inteiro
+    // (sem isso, com a câmera longe ou no modo leve, metade do chão sumia).
+    this.recorte.scale.set(1 / escala);
+    this.recorte.position.set(-viewport.x / escala, -viewport.y / escala);
     this.chao.position.set(cx, 0, cz);
     // O desenho é quadrado, mas o chão mostra só a parte dentro do mapa (sem cobrir a borda do tabuleiro).
     const [l, a] = [(x1 - x0) / lado, (z1 - z0) / lado];
@@ -277,10 +286,15 @@ export class Vista3D {
   // Da tela para o mapa
   // ---------------------------------------------------------------
 
-  /** Ponto do chão (coordenadas do mapa) embaixo do mouse; null acima do horizonte. */
-  chaoEm(clientX, clientY) {
+  /** Aponta o raio da câmera para este ponto da tela. */
+  mirar(clientX, clientY) {
     const r = this.engine.container.getBoundingClientRect();
     this.raio.setFromCamera(new THREE.Vector2(((clientX - r.left) / r.width) * 2 - 1, 1 - ((clientY - r.top) / r.height) * 2), this.camera);
+  }
+
+  /** Ponto do chão (coordenadas do mapa) embaixo do mouse; null acima do horizonte. */
+  chaoEm(clientX, clientY) {
+    this.mirar(clientX, clientY);
     const { origin, direction } = this.raio.ray;
     if (direction.y > -0.001) return null;
     const t = -origin.y / direction.y;
@@ -335,8 +349,10 @@ export class Vista3D {
     const tokens = Object.values(this.engine.tokens);
     const vivos = new Set(tokens);
     for (const token of [...this.cartas.keys()]) if (!vivos.has(token)) this.tirar(token);
+    this.cenario.modelos.forEach((k, token) => { if (!vivos.has(token)) this.cenario.esquecer(token); });
     this.nuvem.limpar();
     tokens.forEach((token) => { this.atualizarCarta(token); this.atualizarEtiqueta(token); });
+    this.cenario.atualizar(Math.min(ticker.deltaMS, 100) / 1000);
     this.golpes.tick(Math.min(ticker.deltaMS, 100));
     this.particulasDoMapa();
     this.nuvem.enviar((this.altura * this.renderer.getPixelRatio()) / (2 * Math.tan((FOV * Math.PI) / 360)));
@@ -350,13 +366,14 @@ export class Vista3D {
 
   /** Fogo, fumaça e folhas dos itens, e sangue no ar: as partículas do 2D, postas em pé. */
   particulasDoMapa() {
-    const { propFx, blood, tokens } = this.engine;
+    const { propFx, blood, tokens, cena } = this.engine;
+    const pecas = new Map((cena?.efeitos || []).map((t) => [t.data.id, t]));
     const g = this.g;
     const [dx, dz] = [Math.cos(this.giro), -Math.sin(this.giro)]; // "para o lado" na tela
     const donos = new Map();
     Object.entries(propFx.emitters).forEach(([id, e]) => {
       e.container.renderable = false; // o desenho 2D ficaria deitado no chão
-      const t = tokens[id];
+      const t = tokens[id] || pecas.get(id);
       if (t && !this.engine.fog?.hidesToken(t)) donos.set(e.container, { x: t.container.x, pe: t.container.y + t.footY });
       if (donos.has(e.container) && e.glow?.visible) this.bolinha(e.glow, donos.get(e.container), 64, dx, dz, true);
     });
@@ -419,6 +436,20 @@ export class Vista3D {
     } else if (deitado) this.devolverClique(token);
 
     let carta = this.cartas.get(token);
+    if (this.cenario.usaModelo(token)) {
+      // Item com volume: quem desenha é a Cena3D; aqui fica só o que o clique precisa saber.
+      if (carta?.fonte !== 'modelo') {
+        if (carta) this.tirarCarta(token);
+        carta = { fonte: 'modelo', mesh: { visible: true, position: new THREE.Vector3(), scale: new THREE.Vector3(1, 1, 1) } };
+        this.cartas.set(token, carta);
+      }
+      body.visible = false;
+      token.shadow.visible = false; // a sombra é a do modelo
+      token.comModelo = true;
+      carta.mesh.visible = !escondido && container.visible;
+      carta.mesh.position.set(container.x / this.g, 0, container.y / this.g);
+      return;
+    }
     if (!fonte) { if (carta) this.tirarCarta(token); return; }
     if (!carta || carta.fonte !== fonte) {
       if (carta) this.tirarCarta(token);
@@ -471,12 +502,17 @@ export class Vista3D {
 
   /** Mesma luz do chão: a cor do horário, clareada pelas luzes perto. */
   iluminar(cor, token, tint) {
+    this.luzEm(cor, token.container.x, token.container.y, tint);
+  }
+
+  /** Cor da luz num ponto do mapa (px). */
+  luzEm(cor, x, y, tint = 0xffffff) {
     const { currentTint: c, sceneLights = [] } = this.engine.atmosphere;
     let luz = 0;
     if (c.r + c.g + c.b < 740) {
       sceneLights.forEach((l) => {
         const alcance = (Number(l.radius) || 3) * this.g;
-        const d = Math.hypot(l.x - token.container.x, l.y - token.container.y);
+        const d = Math.hypot(l.x - x, l.y - y);
         luz += Math.max(0, 1 - d / alcance);
       });
     }
@@ -494,6 +530,10 @@ export class Vista3D {
   tirarCarta(token) {
     const carta = this.cartas.get(token);
     if (!carta) return;
+    if (carta.fonte === 'modelo') {
+      token.comModelo = false;
+      if (!token.shadow.destroyed) token.shadow.visible = true;
+      this.cartas.delete(token); this.cenario.esquecer(token); return; }
     this.cena.remove(carta.mesh);
     this.soltarTextura(carta.fonte);
     carta.mesh.material.dispose();
@@ -596,7 +636,8 @@ export class Vista3D {
 
   atualizarClima(dt) {
     const { env, windDir, currentTint: c } = this.engine.atmosphere;
-    this.cena.background.setRGB((0.067 * c.r) / 255, (0.067 * c.g) / 255, (0.075 * c.b) / 255, THREE.SRGBColorSpace);
+    const { red: r, green: g, blue: b } = new PIXI.Color(this.engine.cena?.atual?.fundo || FUNDO);
+    this.cena.background.setRGB((r * c.r) / 255, (g * c.g) / 255, (b * c.b) / 255, THREE.SRGBColorSpace);
     this.cena.fog.color.copy(this.cena.background);
 
     const tipo = ['rain', 'storm', 'snow'].includes(env.weather) ? env.weather : null;
@@ -643,6 +684,7 @@ export class Vista3D {
   /** Volta ao 2D, olhando para o mesmo lugar. */
   destroy() {
     this.acabou = true;
+    this.montador?.destroy();
     clearTimeout(this.fecharFaixa);
     const { app, container, viewport } = this.engine;
     app?.ticker.remove(this.antes, this);
@@ -655,6 +697,7 @@ export class Vista3D {
     this.observador.disconnect();
     Object.values(this.engine.tokens).forEach((t) => { this.devolverClique(t); if (!t.container.destroyed) t.body.visible = true; });
     [...this.cartas.keys()].forEach((t) => this.tirar(t));
+    this.cenario.destroy();
     this.folhas.destroy();
     this.golpes.destroy();
     this.nuvem.destroy();

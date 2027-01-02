@@ -100,7 +100,7 @@ export class PropFx {
     const k = g / 64; // tamanho relativo ao bloco
     const seen = new Set();
 
-    Object.values(tokens).forEach((token) => {
+    [...Object.values(tokens), ...(this.engine.cena?.efeitos || [])].forEach((token) => {
       const fx = token.mode === 'prop' ? token.sprite.fx : null;
       if (!fx || fx === 'nenhum' || token.container.destroyed) return;
       seen.add(token.data.id);

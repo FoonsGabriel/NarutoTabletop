@@ -12,6 +12,13 @@
 - **Névoa de guerra**: ligue para esconder o mapa. Os personagens descobrem ao andar; árvores e casas altas tapam a visão. Você vê transparente; os jogadores veem preto.
 - **Cenas prontas**: monte tudo e **💾 Salvar o mapa atual como cena**. Depois é só **Carregar** (ex.: "Emboscada na Floresta da Morte").
 
+## Mapa em 3D
+- **🧊 Ver 3D** (barra da esquerda): cada um liga na própria tela. Botão direito gira, roda do mouse aproxima. No celular, dois dedos.
+- **Mapas prontos em 3D**: Pátio de Treinamento, Sala de Aula, Sala do Hokage, Hospital, Casa Senju e Casa Sarutobi (☰ → Mapas).
+- **🧱 Montar**: escolha a peça embaixo e clique no mapa. Clique numa peça para arrastar, girar (Q e E), aumentar ou apagar. Grava sozinho.
+- **Mapa novo**: ☰ → Mapas → escolha o chão e o tamanho → **Criar vazio**.
+- Muros, árvores e móveis bloqueiam a passagem também para quem está no 2D. Paredes e árvores tapam a visão na névoa.
+
 ## Inimigos e cenário (☰ → 👤 Tokens)
 - **⚡ Gerador rápido**: vila + graduação + papel + quantidade → **Gerar e colocar no mapa**.
 - **Bestiário**: inimigos e criaturas padrão do livro, com ajuste de força.
